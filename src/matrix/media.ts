@@ -112,6 +112,16 @@ class MediaStore {
     return URL.createObjectURL(new Blob([blob], { type: "application/octet-stream" }));
   }
 
+  /** Drop a cached blob that turned out to be unusable (it won't decode), so the next acquire refetches. */
+  evict(httpUrl: string, kind: MediaKind) {
+    const key = `${kind} ${httpUrl}`;
+    const e = this.entries.get(key);
+    if (!e) return;
+    this.entries.delete(key);
+    if (e.timer) clearTimeout(e.timer);
+    if (e.url) URL.revokeObjectURL(e.url);
+  }
+
   dispose() {
     this.disposed = true;
     this.abort.abort();
@@ -183,13 +193,24 @@ export async function downloadMxc(client: MatrixClient, mxc: unknown, filename: 
 
 export type MediaState =
   | { status: "none" | "loading"; url: null }
-  | { status: "ready"; url: string }
-  | { status: "failed"; url: null; reason: "refused" | "error"; mediaType?: string; retry(): void };
+  /** `broken()`: call from <img onError> when the browser can't decode it; the state becomes failed. */
+  | { status: "ready"; url: string; broken(): void }
+  | {
+      status: "failed";
+      url: null;
+      /** refused: not a type we display; invalid: not a usable mxc:// URI; error: the load or decode failed. */
+      reason: "refused" | "invalid" | "error";
+      mediaType?: string;
+      retry(): void;
+    };
+
+type Result = { url?: string; error?: unknown };
 
 /**
- * Load an mxc:// URI from event content (untrusted: anything that isn't a
- * string gives status "none"; so does null, to fetch nothing) as a blob: URL,
- * with its loading state. With a size, the server's thumbnail; without, the original.
+ * Load an mxc:// URI from event content as a blob: URL, with its loading
+ * state. null or undefined means no media (status "none"); any other value
+ * that isn't a valid mxc:// URI is untrusted junk and fails as "invalid".
+ * With a size, the server's thumbnail; without, the original.
  */
 export function useMxcMedia(client: MatrixClient, mxc: unknown, kind: MediaKind, size?: Size): MediaState {
   const httpUrl = useMemo(
@@ -198,8 +219,16 @@ export function useMxcMedia(client: MatrixClient, mxc: unknown, kind: MediaKind,
     [client, mxc, size?.width, size?.height, size?.method],
   );
   const [attempt, setAttempt] = useState(0);
-  const [result, setResult] = useState<{ key: string; url?: string; error?: unknown } | null>(null);
-  const key = `${kind} ${httpUrl} ${attempt}`;
+  const [result, setResult] = useState<Result | null>(null);
+
+  // Forget the result whenever what we're loading changes (client, URL,
+  // kind or attempt), during render, so an earlier load's result, even one
+  // for the same URL a few changes ago, is never shown for this one.
+  const [shown, setShown] = useState({ client, httpUrl, kind, attempt });
+  if (shown.client !== client || shown.httpUrl !== httpUrl || shown.kind !== kind || shown.attempt !== attempt) {
+    setShown({ client, httpUrl, kind, attempt });
+    setResult(null);
+  }
 
   useEffect(() => {
     const store = storeFor(client);
@@ -207,27 +236,42 @@ export function useMxcMedia(client: MatrixClient, mxc: unknown, kind: MediaKind,
     let cancelled = false;
     const { promise, release } = store.acquire(httpUrl, kind);
     promise.then(
-      (url) => !cancelled && setResult({ key, url }),
-      (error) => !cancelled && setResult({ key, error }),
+      (url) => !cancelled && setResult({ url }),
+      (error) => !cancelled && setResult({ error }),
     );
     return () => {
       cancelled = true;
       release();
     };
-  }, [client, httpUrl, kind, key]);
+  }, [client, httpUrl, kind, attempt]);
 
-  if (!httpUrl) return { status: "none", url: null };
-  // A result for an earlier URL or attempt is stale: we're loading again.
-  if (!result || result.key !== key) return { status: "loading", url: null };
-  if (result.url) return { status: "ready", url: result.url };
+  const retry = () => setAttempt((n) => n + 1);
+  if (!httpUrl) {
+    if (mxc === null || mxc === undefined) return { status: "none", url: null };
+    return { status: "failed", url: null, reason: "invalid", retry };
+  }
+  const current = shown.client === client && shown.httpUrl === httpUrl && shown.kind === kind && shown.attempt === attempt;
+  if (!result || !current) return { status: "loading", url: null };
+  if (result.url) {
+    const url = result.url;
+    return {
+      status: "ready",
+      url,
+      broken: () => {
+        // Evict the bad blob so a retry refetches it rather than reusing it.
+        storeFor(client).evict(httpUrl, kind);
+        setResult({ error: new Error("image could not be decoded") });
+      },
+    };
+  }
   const refused = result.error instanceof MediaRefusedError;
   return {
     status: "failed",
     url: null,
     reason: refused ? "refused" : "error",
     mediaType: refused ? (result.error as MediaRefusedError).mediaType : undefined,
-    // A failed load isn't cached, so the next attempt fetches again.
-    retry: () => setAttempt((n) => n + 1),
+    // Failed loads aren't cached, so the next attempt fetches again.
+    retry,
   };
 }
 

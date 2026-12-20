@@ -296,7 +296,9 @@ function ImageBody({ content }: { content: Record<string, unknown> }) {
   const [viewing, setViewing] = useState(false);
   const info = infoOf(content);
   const url = typeof content.url === "string" ? content.url : undefined;
-  const thumbMxc = typeof info.thumbnail_url === "string" ? info.thumbnail_url : url;
+  // A thumbnail that isn't a valid mxc:// URI is ignored in favour of the original's thumbnail.
+  const thumbMxc =
+    typeof info.thumbnail_url === "string" && info.thumbnail_url.startsWith("mxc://") ? info.thumbnail_url : url;
   const iw = num(info.w);
   const ih = num(info.h);
   const maxW = 360;
@@ -307,7 +309,8 @@ function ImageBody({ content }: { content: Record<string, unknown> }) {
   const alt = text(content.body, "Image");
   const thumb = useMxcMedia(client, thumbMxc, "image", { width: 720, height: 640, method: "scale" });
 
-  if (!url) return <p className="msg-muted">Encrypted image. Aether can't decrypt media yet.</p>;
+  if (!url && content.file) return <p className="msg-muted">Encrypted image. Aether can't decrypt media yet.</p>;
+  if (!url) return <p className="msg-muted">This image is missing its address, so it can't be shown.</p>;
   return (
     <>
       <button
@@ -318,7 +321,7 @@ function ImageBody({ content }: { content: Record<string, unknown> }) {
         style={{ width: w, aspectRatio: w && h ? `${w} / ${h}` : undefined }}
       >
         {thumb.status === "ready" ? (
-          <img src={thumb.url} alt={alt} />
+          <img src={thumb.url} alt={alt} onError={thumb.broken} />
         ) : thumb.status === "failed" ? (
           // Still clickable: the lightbox explains and offers a retry or download.
           <span className="msg-image-failed">{alt}: preview unavailable</span>
@@ -355,7 +358,7 @@ function Lightbox({ mxc, alt, onClose }: { mxc: string; alt: string; onClose(): 
   return (
     <div className="lightbox" role="dialog" aria-modal="true" aria-label={alt} onClick={onClose}>
       {full.status === "ready" ? (
-        <img src={full.url} alt={alt} />
+        <img src={full.url} alt={alt} onError={full.broken} />
       ) : full.status === "failed" ? (
         // Clicks inside the panel shouldn't close the lightbox.
         <div className="lightbox-panel" role="alert" onClick={(e) => e.stopPropagation()}>
@@ -364,12 +367,14 @@ function Lightbox({ mxc, alt, onClose }: { mxc: string; alt: string; onClose(): 
               Aether can't show this image here{full.mediaType ? ` (${full.mediaType})` : ""}. You can save the original
               file instead.
             </p>
+          ) : full.reason === "invalid" ? (
+            <p>This image's address isn't valid, so it can't be loaded.</p>
           ) : (
             <p>Couldn't load the full-size image.</p>
           )}
           {download === "failed" && <p className="form-error">The download failed too.</p>}
           <div className="lightbox-actions">
-            {full.reason === "refused" ? (
+            {full.reason === "invalid" ? null : full.reason === "refused" ? (
               <button className="btn btn-primary btn-sm" onClick={saveOriginal} disabled={download === "busy"}>
                 {download === "busy" ? "Downloading…" : "Download"}
               </button>
