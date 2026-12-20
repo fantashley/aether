@@ -113,8 +113,8 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
     }
     lastTs = ts;
     if (kind === "state") {
-      const text = describeState(room, event);
-      if (text) rows.push(<div key={event.getId()} className="state-line">{text}</div>);
+      const line = describeStateSafely(room, event);
+      if (line) rows.push(<div key={event.getId()} className="state-line">{line}</div>);
       prev = null;
       continue;
     }
@@ -187,4 +187,13 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
       )}
     </section>
   );
+}
+
+/** A state line, or nothing if the event is too malformed to describe. */
+function describeStateSafely(room: Room, event: MatrixEvent): string | null {
+  try {
+    return describeState(room, event);
+  } catch {
+    return null;
+  }
 }

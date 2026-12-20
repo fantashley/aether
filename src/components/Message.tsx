@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { EventStatus, EventType, MsgType, RelationType, type MatrixEvent, type Room } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
-import { useMxcUrl } from "../matrix/media";
+import { downloadMxc, useMxcUrl } from "../matrix/media";
 import {
   colourSlot,
   formatTime,
@@ -10,6 +10,7 @@ import {
   replyTargetId,
   senderName,
   stripReplyFallback,
+  text,
 } from "../matrix/events";
 import { Avatar } from "./Avatar";
 
@@ -41,12 +42,15 @@ export function Message({ room, event, continuation, onReply }: Props) {
    * hides, so the "Not sent" controls never show for them: on failure, drop
    * the echo (so the reaction or pending deletion is reverted) and offer a retry.
    */
-  async function act(failure: string, run: () => Promise<unknown>) {
+  async function act(failure: string, run: (txnId: string) => Promise<unknown>) {
     setActionError(null);
+    // Our own transaction id finds the echo whatever the failure: the SDK only
+    // attaches it to the error (err.event) for server errors, not for network ones.
+    const txnId = client.makeTxnId();
     try {
-      await run();
+      await run(txnId);
     } catch (err) {
-      const echo = (err as { event?: MatrixEvent }).event;
+      const echo = (err as { event?: MatrixEvent }).event ?? room.getEventForTxnId(txnId);
       if (echo?.status === EventStatus.NOT_SENT) {
         try {
           client.cancelPendingEvent(echo);
@@ -63,12 +67,15 @@ export function Message({ room, event, continuation, onReply }: Props) {
     if (!eventId) return;
     const mine = myReaction(room, eventId, key, client.getUserId()!);
     if (mine?.getId() && !mine.status) {
-      void act(`Couldn't remove your ${key} reaction.`, () => client.redactEvent(room.roomId, mine.getId()!));
+      void act(`Couldn't remove your ${key} reaction.`, (txnId) => client.redactEvent(room.roomId, mine.getId()!, txnId));
     } else if (!mine) {
-      void act(`Couldn't react with ${key}.`, () =>
-        client.sendEvent(room.roomId, EventType.Reaction, {
-          "m.relates_to": { rel_type: RelationType.Annotation, event_id: eventId, key },
-        }),
+      void act(`Couldn't react with ${key}.`, (txnId) =>
+        client.sendEvent(
+          room.roomId,
+          EventType.Reaction,
+          { "m.relates_to": { rel_type: RelationType.Annotation, event_id: eventId, key } },
+          txnId,
+        ),
       );
     }
   }
@@ -142,7 +149,7 @@ export function Message({ room, event, continuation, onReply }: Props) {
               className="icon-btn danger"
               onClick={() => {
                 if (confirm("Delete this message for everyone?"))
-                  void act("Couldn't delete this message.", () => client.redactEvent(room.roomId, eventId!));
+                  void act("Couldn't delete this message.", (txnId) => client.redactEvent(room.roomId, eventId!, txnId));
               }}
               aria-label="Delete"
               title="Delete"
@@ -277,9 +284,6 @@ function TextBody({ content, isReply }: { content: Record<string, unknown>; isRe
 }
 
 /** Event content is untrusted: read fields by their runtime type, not a type assertion. */
-function text(v: unknown, fallback = ""): string {
-  return typeof v === "string" ? v : fallback;
-}
 function num(v: unknown): number | undefined {
   return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : undefined;
 }
@@ -289,6 +293,7 @@ function infoOf(content: Record<string, unknown>): Record<string, unknown> {
 
 function ImageBody({ content }: { content: Record<string, unknown> }) {
   const client = useClient();
+  const [viewing, setViewing] = useState(false);
   const info = infoOf(content);
   const url = typeof content.url === "string" ? content.url : undefined;
   const thumbMxc = typeof info.thumbnail_url === "string" ? info.thumbnail_url : url;
@@ -299,38 +304,67 @@ function ImageBody({ content }: { content: Record<string, unknown> }) {
   const scale = iw && ih ? Math.min(1, maxW / iw, maxH / ih) : 1;
   const w = iw ? Math.round(iw * scale) : undefined;
   const h = ih ? Math.round(ih * scale) : undefined;
+  const alt = text(content.body, "Image");
   const thumb = useMxcUrl(client, thumbMxc, "image", { width: 720, height: 640, method: "scale" });
-  // The original is only linked once it has checked out as a plain raster image.
-  const full = useMxcUrl(client, url, "image");
 
   if (!url) return <p className="msg-muted">Encrypted image. Aether can't decrypt media yet.</p>;
   return (
-    <a
-      className="msg-image"
-      href={full ?? undefined}
-      target="_blank"
-      rel="noreferrer noopener"
-      style={{ width: w, aspectRatio: w && h ? `${w} / ${h}` : undefined }}
-    >
-      {thumb ? <img src={thumb} alt={text(content.body, "Image")} /> : <span className="msg-image-loading" />}
-    </a>
+    <>
+      <button
+        type="button"
+        className="msg-image"
+        onClick={() => setViewing(true)}
+        aria-label={`View ${alt} full size`}
+        style={{ width: w, aspectRatio: w && h ? `${w} / ${h}` : undefined }}
+      >
+        {thumb ? <img src={thumb} alt={alt} /> : <span className="msg-image-loading" />}
+      </button>
+      {viewing && <Lightbox mxc={url} alt={alt} onClose={() => setViewing(false)} />}
+    </>
+  );
+}
+
+/** The original image, fetched only once someone asks to see it, shown in place (never a new tab). */
+function Lightbox({ mxc, alt, onClose }: { mxc: string; alt: string; onClose(): void }) {
+  const client = useClient();
+  const full = useMxcUrl(client, mxc, "image");
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <div className="lightbox" role="dialog" aria-modal="true" aria-label={alt} onClick={onClose}>
+      {full ? <img src={full} alt={alt} /> : <span className="msg-image-loading" />}
+    </div>
   );
 }
 
 function FileBody({ content }: { content: Record<string, unknown> }) {
   const client = useClient();
-  // Always an inert download: never opened in a tab on Aether's origin.
-  const url = useMxcUrl(client, content.url, "download");
+  const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
   const bytes = num(infoOf(content).size);
   const size = bytes ? ` (${(bytes / 1024 / 1024).toFixed(bytes > 10_485_760 ? 0 : 1)} MB)` : "";
   const name = text(content.body, "file");
+
+  async function download() {
+    setState("busy");
+    try {
+      // Fetched on click only, and always as an inert download.
+      await downloadMxc(client, content.url, name);
+      setState("idle");
+    } catch {
+      setState("failed");
+    }
+  }
+
   return (
-    <a className="msg-file" href={url ?? undefined} download={name}>
+    <button type="button" className="msg-file" onClick={download} disabled={state === "busy"}>
       <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden><path d="M7 3h7l5 5v13H7zM14 3v5h5" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round"/></svg>
       <span>
         <strong>{name}</strong>
-        <small>{url ? `Download${size}` : "Preparing…"}</small>
+        <small>{state === "busy" ? "Downloading…" : state === "failed" ? "Download failed. Try again" : `Download${size}`}</small>
       </span>
-    </a>
+    </button>
   );
 }

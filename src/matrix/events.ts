@@ -1,6 +1,15 @@
 import DOMPurify from "dompurify";
 import { EventType, MsgType, RelationType, type MatrixEvent, type Room } from "matrix-js-sdk";
 
+/**
+ * Event content is untrusted (anyone in a room can send any JSON): read a
+ * field as a string only if it is one. Never String() or interpolate it
+ * directly, since an object with a broken toString throws.
+ */
+export function text(v: unknown, fallback = ""): string {
+  return typeof v === "string" ? v : fallback;
+}
+
 export function senderName(room: Room, userId: string): string {
   return room.getMember(userId)?.name ?? userId;
 }
@@ -62,10 +71,10 @@ export function previewText(event: MatrixEvent | undefined): string {
     case MsgType.Audio:
       return "Audio";
     case MsgType.File:
-      return `File: ${content.body ?? ""}`;
+      return `File: ${text(content.body)}`;
   }
   if (event.getType() === EventType.Sticker) return "Sticker";
-  return stripReplyFallback(String(content.body ?? ""), !!replyTargetId(event)).split("\n")[0];
+  return stripReplyFallback(text(content.body), !!replyTargetId(event)).split("\n")[0];
 }
 
 export function isEdit(event: MatrixEvent): boolean {
@@ -100,28 +109,29 @@ export function describeState(room: Room, event: MatrixEvent): string | null {
     case EventType.RoomCreate:
       return `${who} created the room`;
     case EventType.RoomName:
-      return content.name ? `${who} renamed the room to “${content.name}”` : `${who} removed the room name`;
+      return text(content.name) ? `${who} renamed the room to “${text(content.name)}”` : `${who} removed the room name`;
     case EventType.RoomTopic:
-      return content.topic ? `${who} changed the topic` : `${who} removed the topic`;
+      return text(content.topic) ? `${who} changed the topic` : `${who} removed the topic`;
     case EventType.RoomAvatar:
       return `${who} changed the room picture`;
     case EventType.RoomMember: {
-      const target = content.displayname ?? event.getStateKey() ?? "";
+      const key = event.getStateKey() ?? "";
+      const target = text(content.displayname, key);
+      const prevName = text(prev.displayname, target);
       const before = prev.membership;
       switch (content.membership) {
         case "join":
           if (before === "join") {
-            if (prev.displayname !== content.displayname)
-              return `${prev.displayname ?? event.getStateKey()} is now ${content.displayname ?? event.getStateKey()}`;
+            if (text(prev.displayname, key) !== target) return `${text(prev.displayname, key)} is now ${target}`;
             return null; // avatar changes etc.
           }
           return `${target} joined`;
         case "leave":
-          return event.getSender() === event.getStateKey() ? `${prev.displayname ?? target} left` : `${who} removed ${prev.displayname ?? target}`;
+          return event.getSender() === key ? `${prevName} left` : `${who} removed ${prevName}`;
         case "invite":
           return `${who} invited ${target}`;
         case "ban":
-          return `${who} banned ${prev.displayname ?? target}`;
+          return `${who} banned ${prevName}`;
       }
       return null;
     }

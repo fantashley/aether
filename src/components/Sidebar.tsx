@@ -3,6 +3,7 @@ import { KnownMembership } from "matrix-js-sdk";
 import { useClient, type RoomGroup, type RoomSummary } from "../matrix/hooks";
 import { previewText, timelineKind } from "../matrix/events";
 import { Avatar, RoomAvatar } from "./Avatar";
+import { ErrorBoundary } from "./ErrorBoundary";
 
 const GROUP_TITLES: Record<RoomGroup, string> = {
   invites: "Invites",
@@ -52,7 +53,9 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onSignO
             <h2 className="room-group-title">{GROUP_TITLES[group]}</h2>
             <ul>
               {items.map((s) => (
-                <RoomRow key={s.room.roomId} summary={s} selected={s.room.roomId === selectedId} onSelect={onSelect} />
+                <ErrorBoundary key={s.room.roomId} fallback={<li className="room-row">{s.room.roomId}</li>}>
+                  <RoomRow summary={s} selected={s.room.roomId === selectedId} onSelect={onSelect} />
+                </ErrorBoundary>
               ))}
             </ul>
           </section>

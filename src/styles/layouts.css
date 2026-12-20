@@ -42,11 +42,23 @@
   background: color-mix(in srgb, var(--text) 8%, transparent);
 }
 .msg-image img { display: block; width: 100%; height: 100%; object-fit: cover; }
+button.msg-image, button.msg-file { border: 0; padding: 0; font: inherit; text-align: left; cursor: pointer; }
+button.msg-image { cursor: zoom-in; }
+
+.lightbox {
+  position: fixed; inset: 0; z-index: 50;
+  display: grid; place-items: center; padding: 24px;
+  background: color-mix(in srgb, black 78%, transparent);
+  cursor: zoom-out;
+}
+.lightbox img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: var(--radius-lg); }
 
 .msg-file {
   display: flex; align-items: center; gap: 10px;
   padding: 6px 4px; color: inherit; text-decoration: none;
 }
+button.msg-file { padding: 6px 4px; background: none; }
+button.msg-file:disabled { cursor: progress; }
 .msg-file span { display: grid; line-height: 1.3; }
 .msg-file small { opacity: 0.75; }
 

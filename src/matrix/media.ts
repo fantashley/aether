@@ -132,33 +132,65 @@ export function disposeMedia(client: MatrixClient) {
   stores.get(client)?.dispose();
 }
 
+type Size = { width: number; height: number; method?: "crop" | "scale" };
+
+function httpUrlFor(client: MatrixClient, mxc: unknown, size?: Size): string | null {
+  if (typeof mxc !== "string" || !mxc.startsWith("mxc://")) return null;
+  return (
+    client.mxcUrlToHttp(
+      mxc,
+      size?.width,
+      size?.height,
+      // Any resize method turns the request into a thumbnail request.
+      size ? (size.method ?? "scale") : undefined,
+      false,
+      true,
+      true,
+    ) || null
+  );
+}
+
+/**
+ * Fetch an original attachment and hand it to the browser as a download.
+ * Only ever on an explicit click: originals can be huge.
+ */
+export async function downloadMxc(client: MatrixClient, mxc: unknown, filename: string): Promise<void> {
+  const httpUrl = httpUrlFor(client, mxc);
+  const store = storeFor(client);
+  if (!httpUrl || store.disposed) throw new Error("This file can't be downloaded.");
+  const { promise, release } = store.acquire(httpUrl, "download");
+  try {
+    const url = await promise;
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.rel = "noopener";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  } finally {
+    // The blob stays until the idle timeout, long after the download has started.
+    release();
+  }
+}
+
 /**
  * A blob: URL for an mxc:// URI from event content (untrusted: anything that
- * isn't a string is ignored). With a size, the server's thumbnail; without,
- * the original.
+ * isn't a string is ignored; pass null to fetch nothing). With a size, the
+ * server's thumbnail; without, the original.
  */
 export function useMxcUrl(
   client: MatrixClient,
   mxc: unknown,
   kind: MediaKind,
-  size?: { width: number; height: number; method?: "crop" | "scale" },
+  size?: Size,
 ): string | null {
   const [url, setUrl] = useState<string | null>(null);
-  const httpUrl = useMemo(() => {
-    if (typeof mxc !== "string" || !mxc.startsWith("mxc://")) return null;
-    return (
-      client.mxcUrlToHttp(
-        mxc,
-        size?.width,
-        size?.height,
-        // Any resize method turns the request into a thumbnail request.
-        size ? (size.method ?? "scale") : undefined,
-        false,
-        true,
-        true,
-      ) || null
-    );
-  }, [client, mxc, size?.width, size?.height, size?.method]);
+  const httpUrl = useMemo(
+    () => httpUrlFor(client, mxc, size),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [client, mxc, size?.width, size?.height, size?.method],
+  );
 
   useEffect(() => {
     setUrl(null);
