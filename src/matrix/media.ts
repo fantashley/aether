@@ -18,6 +18,13 @@ import type { MatrixClient } from "matrix-js-sdk";
 
 export type MediaKind = "image" | "download";
 
+/** Why media couldn't be loaded: refused (not a type we will display) or failed (network, server error). */
+export class MediaRefusedError extends Error {
+  constructor(readonly mediaType: string) {
+    super(`refusing to display media of type ${mediaType || "unknown"}`);
+  }
+}
+
 const SAFE_IMAGE_TYPES = new Set([
   "image/png",
   "image/jpeg",
@@ -99,7 +106,7 @@ class MediaStore {
     const blob = await res.blob();
     if (kind === "image") {
       const type = blob.type.split(";")[0].trim().toLowerCase();
-      if (!SAFE_IMAGE_TYPES.has(type)) throw new Error(`refusing to display media of type ${type || "unknown"}`);
+      if (!SAFE_IMAGE_TYPES.has(type)) throw new MediaRefusedError(type);
       return URL.createObjectURL(new Blob([blob], { type }));
     }
     return URL.createObjectURL(new Blob([blob], { type: "application/octet-stream" }));
@@ -174,39 +181,57 @@ export async function downloadMxc(client: MatrixClient, mxc: unknown, filename: 
   }
 }
 
+export type MediaState =
+  | { status: "none" | "loading"; url: null }
+  | { status: "ready"; url: string }
+  | { status: "failed"; url: null; reason: "refused" | "error"; mediaType?: string; retry(): void };
+
 /**
- * A blob: URL for an mxc:// URI from event content (untrusted: anything that
- * isn't a string is ignored; pass null to fetch nothing). With a size, the
- * server's thumbnail; without, the original.
+ * Load an mxc:// URI from event content (untrusted: anything that isn't a
+ * string gives status "none"; so does null, to fetch nothing) as a blob: URL,
+ * with its loading state. With a size, the server's thumbnail; without, the original.
  */
-export function useMxcUrl(
-  client: MatrixClient,
-  mxc: unknown,
-  kind: MediaKind,
-  size?: Size,
-): string | null {
-  const [url, setUrl] = useState<string | null>(null);
+export function useMxcMedia(client: MatrixClient, mxc: unknown, kind: MediaKind, size?: Size): MediaState {
   const httpUrl = useMemo(
     () => httpUrlFor(client, mxc, size),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [client, mxc, size?.width, size?.height, size?.method],
   );
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<{ key: string; url?: string; error?: unknown } | null>(null);
+  const key = `${kind} ${httpUrl} ${attempt}`;
 
   useEffect(() => {
-    setUrl(null);
     const store = storeFor(client);
     if (!httpUrl || store.disposed) return;
     let cancelled = false;
     const { promise, release } = store.acquire(httpUrl, kind);
     promise.then(
-      (u) => !cancelled && setUrl(u),
-      () => {},
+      (url) => !cancelled && setResult({ key, url }),
+      (error) => !cancelled && setResult({ key, error }),
     );
     return () => {
       cancelled = true;
       release();
     };
-  }, [client, httpUrl, kind]);
+  }, [client, httpUrl, kind, key]);
 
-  return url;
+  if (!httpUrl) return { status: "none", url: null };
+  // A result for an earlier URL or attempt is stale: we're loading again.
+  if (!result || result.key !== key) return { status: "loading", url: null };
+  if (result.url) return { status: "ready", url: result.url };
+  const refused = result.error instanceof MediaRefusedError;
+  return {
+    status: "failed",
+    url: null,
+    reason: refused ? "refused" : "error",
+    mediaType: refused ? (result.error as MediaRefusedError).mediaType : undefined,
+    // A failed load isn't cached, so the next attempt fetches again.
+    retry: () => setAttempt((n) => n + 1),
+  };
+}
+
+/** Just the blob: URL from {@link useMxcMedia}, or null while loading or on failure. */
+export function useMxcUrl(client: MatrixClient, mxc: unknown, kind: MediaKind, size?: Size): string | null {
+  return useMxcMedia(client, mxc, kind, size).url;
 }

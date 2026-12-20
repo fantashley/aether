@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { EventStatus, EventType, MsgType, RelationType, type MatrixEvent, type Room } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
-import { downloadMxc, useMxcUrl } from "../matrix/media";
+import { downloadMxc, useMxcMedia } from "../matrix/media";
 import {
   colourSlot,
   formatTime,
@@ -305,7 +305,7 @@ function ImageBody({ content }: { content: Record<string, unknown> }) {
   const w = iw ? Math.round(iw * scale) : undefined;
   const h = ih ? Math.round(ih * scale) : undefined;
   const alt = text(content.body, "Image");
-  const thumb = useMxcUrl(client, thumbMxc, "image", { width: 720, height: 640, method: "scale" });
+  const thumb = useMxcMedia(client, thumbMxc, "image", { width: 720, height: 640, method: "scale" });
 
   if (!url) return <p className="msg-muted">Encrypted image. Aether can't decrypt media yet.</p>;
   return (
@@ -317,7 +317,14 @@ function ImageBody({ content }: { content: Record<string, unknown> }) {
         aria-label={`View ${alt} full size`}
         style={{ width: w, aspectRatio: w && h ? `${w} / ${h}` : undefined }}
       >
-        {thumb ? <img src={thumb} alt={alt} /> : <span className="msg-image-loading" />}
+        {thumb.status === "ready" ? (
+          <img src={thumb.url} alt={alt} />
+        ) : thumb.status === "failed" ? (
+          // Still clickable: the lightbox explains and offers a retry or download.
+          <span className="msg-image-failed">{alt}: preview unavailable</span>
+        ) : (
+          <span className="msg-image-loading" />
+        )}
       </button>
       {viewing && <Lightbox mxc={url} alt={alt} onClose={() => setViewing(false)} />}
     </>
@@ -327,15 +334,58 @@ function ImageBody({ content }: { content: Record<string, unknown> }) {
 /** The original image, fetched only once someone asks to see it, shown in place (never a new tab). */
 function Lightbox({ mxc, alt, onClose }: { mxc: string; alt: string; onClose(): void }) {
   const client = useClient();
-  const full = useMxcUrl(client, mxc, "image");
+  const full = useMxcMedia(client, mxc, "image");
+  const [download, setDownload] = useState<"idle" | "busy" | "failed">("idle");
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
+
+  async function saveOriginal() {
+    setDownload("busy");
+    try {
+      await downloadMxc(client, mxc, alt);
+      setDownload("idle");
+    } catch {
+      setDownload("failed");
+    }
+  }
+
   return (
     <div className="lightbox" role="dialog" aria-modal="true" aria-label={alt} onClick={onClose}>
-      {full ? <img src={full} alt={alt} /> : <span className="msg-image-loading" />}
+      {full.status === "ready" ? (
+        <img src={full.url} alt={alt} />
+      ) : full.status === "failed" ? (
+        // Clicks inside the panel shouldn't close the lightbox.
+        <div className="lightbox-panel" role="alert" onClick={(e) => e.stopPropagation()}>
+          {full.reason === "refused" ? (
+            <p>
+              Aether can't show this image here{full.mediaType ? ` (${full.mediaType})` : ""}. You can save the original
+              file instead.
+            </p>
+          ) : (
+            <p>Couldn't load the full-size image.</p>
+          )}
+          {download === "failed" && <p className="form-error">The download failed too.</p>}
+          <div className="lightbox-actions">
+            {full.reason === "refused" ? (
+              <button className="btn btn-primary btn-sm" onClick={saveOriginal} disabled={download === "busy"}>
+                {download === "busy" ? "Downloading…" : "Download"}
+              </button>
+            ) : (
+              <button className="btn btn-primary btn-sm" onClick={full.retry} autoFocus>
+                Try again
+              </button>
+            )}
+            <button className="btn btn-sm" onClick={onClose}>
+              Close
+            </button>
+          </div>
+        </div>
+      ) : (
+        <span className="msg-image-loading" aria-label="Loading image" />
+      )}
     </div>
   );
 }
