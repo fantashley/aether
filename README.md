@@ -1,0 +1,31 @@
+# Aether
+
+A Matrix chat client with a focus on looks: five theme presets (Aether, Daylight, Moss, Rosewater, Graphite) and three message layouts (Bubbles, Cards, Compact), all switchable from **Appearance** in the bottom-left corner.
+
+Built with React, TypeScript, Vite and [matrix-js-sdk](https://github.com/matrix-org/matrix-js-sdk). A Tauri desktop wrapper is planned.
+
+## Run it
+
+Needs Node 22 or newer (`.nvmrc` pins 24).
+
+```bash
+nvm use
+npm install
+npm run dev
+```
+
+Then open http://localhost:5173 and sign in with a homeserver, username and password, or an access token.
+
+## What works
+
+- Password or access-token sign-in, with homeserver discovery
+- Room list grouped into invites, favourites, people, rooms and low priority, with unread badges and a filter
+- Timeline with day dividers, grouping, membership and room changes, scrolling back through history
+- Sending text, images and files; replies, reactions, deleting your own messages; typing notices and read receipts
+- Sanitised rich text, big emoji, authenticated media
+
+## Not yet
+
+- End-to-end encryption: encrypted rooms show placeholders and the composer is disabled
+- Browser sign-in (OIDC/SSO), which matrix.org and servers using Matrix Authentication Service require
+- Editing, threads, spaces, notifications, the Tauri app

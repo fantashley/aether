@@ -1,0 +1,151 @@
+import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
+import { MsgType, type MatrixEvent, type Room } from "matrix-js-sdk";
+import type { RoomMessageEventContent } from "matrix-js-sdk/lib/@types/events";
+import { useClient } from "../matrix/hooks";
+import { previewText, senderName } from "../matrix/events";
+
+interface Props {
+  room: Room;
+  replyTo: MatrixEvent | null;
+  onCancelReply(): void;
+}
+
+export function Composer({ room, replyTo, onCancelReply }: Props) {
+  const client = useClient();
+  const [text, setText] = useState("");
+  const [uploading, setUploading] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const file = useRef<HTMLInputElement>(null);
+  const typingSent = useRef(0);
+
+  useEffect(() => {
+    if (replyTo) input.current?.focus();
+  }, [replyTo]);
+
+  // Autosize the textarea up to a cap.
+  useEffect(() => {
+    const el = input.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+  }, [text]);
+
+  function withReply(content: RoomMessageEventContent): RoomMessageEventContent {
+    if (!replyTo?.getId()) return content;
+    return { ...content, "m.relates_to": { "m.in_reply_to": { event_id: replyTo.getId()! } } } as RoomMessageEventContent;
+  }
+
+  async function send() {
+    const body = text.trim();
+    if (!body) return;
+    setText("");
+    onCancelReply();
+    stopTyping();
+    const content: RoomMessageEventContent = { msgtype: MsgType.Text, body };
+    try {
+      await client.sendMessage(room.roomId, withReply(content));
+    } catch {
+      // Failed sends stay in the timeline with a "Not sent" retry control.
+    }
+  }
+
+  function stopTyping() {
+    if (typingSent.current) {
+      typingSent.current = 0;
+      client.sendTyping(room.roomId, false, 0).catch(() => {});
+    }
+  }
+
+  function onChange(e: ChangeEvent<HTMLTextAreaElement>) {
+    setText(e.target.value);
+    if (!e.target.value) return stopTyping();
+    const now = Date.now();
+    if (now - typingSent.current > 4000) {
+      typingSent.current = now;
+      client.sendTyping(room.roomId, true, 6000).catch(() => {});
+    }
+  }
+
+  function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      void send();
+    } else if (e.key === "Escape" && replyTo) {
+      onCancelReply();
+    }
+  }
+
+  async function onFile(e: ChangeEvent<HTMLInputElement>) {
+    const f = e.target.files?.[0];
+    e.target.value = "";
+    if (!f) return;
+    setError(null);
+    setUploading(f.name);
+    try {
+      const { content_uri } = await client.uploadContent(f, { name: f.name, type: f.type });
+      let content: RoomMessageEventContent;
+      if (f.type.startsWith("image/")) {
+        const dims = await imageSize(f).catch(() => null);
+        content = {
+          msgtype: MsgType.Image,
+          body: f.name,
+          url: content_uri,
+          info: { mimetype: f.type, size: f.size, ...(dims ?? {}) },
+        };
+      } else {
+        content = { msgtype: MsgType.File, body: f.name, url: content_uri, info: { mimetype: f.type, size: f.size } };
+      }
+      await client.sendMessage(room.roomId, withReply(content));
+      onCancelReply();
+    } catch (err) {
+      setError(`Couldn't upload ${f.name}: ${(err as Error).message}`);
+    } finally {
+      setUploading(null);
+    }
+  }
+
+  return (
+    <div className="composer-wrap">
+      {replyTo && (
+        <div className="composer-reply">
+          <span>
+            Replying to <strong>{senderName(room, replyTo.getSender() ?? "")}</strong>
+            <em>{previewText(replyTo)}</em>
+          </span>
+          <button className="icon-btn" onClick={onCancelReply} aria-label="Cancel reply">
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
+          </button>
+        </div>
+      )}
+      {uploading && <div className="composer-status">Uploading {uploading}…</div>}
+      {error && <div className="composer-status form-error" role="alert">{error}</div>}
+      <div className="composer">
+        <button className="icon-btn" onClick={() => file.current?.click()} aria-label="Attach a file" title="Attach a file" disabled={!!uploading}>
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden><path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round"/></svg>
+        </button>
+        <input ref={file} type="file" hidden onChange={onFile} />
+        <textarea
+          ref={input}
+          rows={1}
+          value={text}
+          onChange={onChange}
+          onKeyDown={onKeyDown}
+          onBlur={stopTyping}
+          placeholder={`Message ${room.name}`}
+          aria-label={`Message ${room.name}`}
+        />
+        <button className="send-btn" onClick={send} disabled={!text.trim()} aria-label="Send">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d="M5 12h13M13 6l6 6-6 6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+async function imageSize(f: File): Promise<{ w: number; h: number }> {
+  const bmp = await createImageBitmap(f);
+  const size = { w: bmp.width, h: bmp.height };
+  bmp.close();
+  return size;
+}
