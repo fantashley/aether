@@ -14,7 +14,9 @@ npm install
 npm run dev
 ```
 
-Then open http://localhost:5173 and sign in with a homeserver, username and password, or an access token.
+Then open http://localhost:5173, enter your homeserver, and sign in in the browser (OAuth), with a username and password, or with an access token.
+
+For browser sign-in during development, Aether registers itself with the sign-in server as a native app redirecting to `http://localhost:5173`. When served over HTTPS, it registers as a web app at its own origin.
 
 Aether only talks to homeservers over HTTPS. The one exception is a homeserver on your own machine (`localhost`, `127.0.0.1` or `[::1]`), which may use plain HTTP for development. If a domain's `.well-known/matrix/client` can't be fetched or is invalid, sign-in stops rather than guessing; enter the homeserver's full `https://` address instead.
 
@@ -29,7 +31,7 @@ CI runs the typecheck, tests and build on every pull request and on main.
 
 ## What works
 
-- Password or access-token sign-in, with homeserver discovery
+- Browser sign-in through the homeserver's OAuth 2.0 API (Matrix Authentication Service, matrix.org), with password and access-token sign-in as fallbacks; homeserver discovery
 - Room list grouped into invites, favourites, people, rooms and low priority, with unread badges and a filter
 - Timeline with day dividers, grouping, membership and room changes, scrolling back through history
 - Sending text, images and files; replies, reactions, deleting your own messages; typing notices and read receipts
@@ -38,5 +40,4 @@ CI runs the typecheck, tests and build on every pull request and on main.
 ## Not yet
 
 - End-to-end encryption: encrypted rooms show placeholders and the composer is disabled
-- Browser sign-in (OIDC/SSO), which matrix.org and servers using Matrix Authentication Service require
 - Editing, threads, spaces, notifications, the Tauri app

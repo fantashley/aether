@@ -1,0 +1,379 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MatrixClient, OAuth2, OAuth2HTTPError, type ValidatedAuthMetadata } from "matrix-js-sdk";
+import {
+  OAuthTokens,
+  beginOAuthSignIn,
+  browserAdapter,
+  captureOAuthCallback,
+  completeOAuthSignIn,
+  discoverOAuth,
+  revokeOAuthSession,
+  type SignInAdapter,
+} from "./oauth";
+import { readSession, saveSession, type Session } from "./storage";
+
+const metadata: ValidatedAuthMetadata = {
+  issuer: "https://auth.example.org/",
+  authorization_endpoint: "https://auth.example.org/authorize",
+  token_endpoint: "https://auth.example.org/oauth2/token",
+  registration_endpoint: "https://auth.example.org/oauth2/registration",
+  revocation_endpoint: "https://auth.example.org/oauth2/revoke",
+  account_management_uri: "https://auth.example.org/account/",
+  code_challenge_methods_supported: ["S256"],
+  grant_types_supported: ["authorization_code", "refresh_token"],
+  response_modes_supported: ["query", "fragment"],
+  response_types_supported: ["code"],
+};
+
+/** Web Locks, serialising like the real thing. */
+function installLocks() {
+  let tail: Promise<unknown> = Promise.resolve();
+  const request = vi.fn((_name: string, _opts: unknown, fn: () => Promise<unknown>) => {
+    const run = tail.then(fn, fn);
+    tail = run.catch(() => {});
+    return run;
+  });
+  Object.defineProperty(navigator, "locks", { value: { request }, configurable: true });
+  return request;
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+  installLocks();
+  history.replaceState(null, "", "/");
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("discoverOAuth", () => {
+  it("returns null when the homeserver has no OAuth API", async () => {
+    vi.spyOn(MatrixClient.prototype, "getAuthMetadata").mockRejectedValue(
+      Object.assign(new Error("not found"), { httpStatus: 404, errcode: "M_UNRECOGNIZED" }),
+    );
+    await expect(discoverOAuth("https://hs.example.org")).resolves.toBeNull();
+  });
+
+  it("accepts metadata that meets Aether's requirements", async () => {
+    vi.spyOn(MatrixClient.prototype, "getAuthMetadata").mockResolvedValue(metadata);
+    await expect(discoverOAuth("https://hs.example.org")).resolves.toEqual(metadata);
+  });
+
+  it.each([
+    ["an http issuer", { issuer: "http://auth.example.org/" }, /HTTPS/],
+    ["an http token endpoint", { token_endpoint: "http://auth.example.org/token" }, /HTTPS/],
+    ["no S256", { code_challenge_methods_supported: ["plain"] }, /PKCE/],
+    ["no fragment mode", { response_modes_supported: ["query"] }, /fragment/],
+    ["no refresh tokens", { grant_types_supported: ["authorization_code"] }, /refresh/],
+  ])("rejects %s", async (_what, patch, message) => {
+    vi.spyOn(MatrixClient.prototype, "getAuthMetadata").mockResolvedValue({ ...metadata, ...patch });
+    await expect(discoverOAuth("https://hs.example.org")).rejects.toThrow(message);
+  });
+});
+
+describe("browserAdapter.registration", () => {
+  it("registers a native client with a loopback redirect in local development", () => {
+    // jsdom runs at http://localhost:3000.
+    const reg = browserAdapter.registration("http://localhost:3000/?oauth_callback=abc");
+    expect(reg.application_type).toBe("native");
+    expect(reg.client_uri).toMatch(/^https:\/\//);
+    expect(reg.redirect_uris).toEqual(["http://localhost:3000/?oauth_callback=abc"]);
+  });
+});
+
+/** Start a sign-in with registration and navigation stubbed; return the authorization URL it opened. */
+async function begin(): Promise<URL> {
+  vi.spyOn(OAuth2, "registerClient").mockResolvedValue("client-1");
+  let opened = "";
+  const adapter: SignInAdapter = { ...browserAdapter, launch: (url) => (opened = url) };
+  await beginOAuthSignIn("https://hs.example.org", metadata, adapter);
+  return new URL(opened);
+}
+
+/** The callback as captured after the issuer redirects back. */
+function callbackFor(auth: URL, fragment: Record<string, string>) {
+  return { url: auth.searchParams.get("redirect_uri")!, params: new URLSearchParams(fragment) };
+}
+
+describe("beginOAuthSignIn", () => {
+  it("sends the browser to the issuer with PKCE, state and the Matrix scopes", async () => {
+    const auth = await begin();
+    expect(auth.origin + auth.pathname).toBe(metadata.authorization_endpoint);
+    expect(auth.searchParams.get("client_id")).toBe("client-1");
+    expect(auth.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(auth.searchParams.get("response_mode")).toBe("fragment");
+    expect(auth.searchParams.get("state")!.length).toBeGreaterThanOrEqual(40);
+    expect(auth.searchParams.get("scope")).toMatch(/urn:matrix:client:api:\*/);
+    expect(auth.searchParams.get("redirect_uri")).toMatch(/^http:\/\/localhost:3000\/\?oauth_callback=[0-9a-f]{16}$/);
+  });
+
+  it("reuses the registered client for the same issuer", async () => {
+    await begin();
+    await begin();
+    expect(OAuth2.registerClient).toHaveBeenCalledOnce();
+  });
+});
+
+describe("captureOAuthCallback", () => {
+  it("ignores ordinary page loads", () => {
+    expect(captureOAuthCallback()).toBeNull();
+  });
+
+  it("takes the result and scrubs it from the address bar", () => {
+    history.replaceState(null, "", "/?oauth_callback=abc#code=c1&state=s1");
+    const cb = captureOAuthCallback()!;
+    expect(cb.url).toBe("http://localhost:3000/?oauth_callback=abc");
+    expect(cb.params.get("code")).toBe("c1");
+    expect(location.href).toBe("http://localhost:3000/");
+  });
+});
+
+describe("completeOAuthSignIn", () => {
+  function stubExchange(deviceId?: string) {
+    // Read now: completing the sign-in consumes the pending record.
+    const device = deviceId ?? pendingDeviceId();
+    const exchange = vi.spyOn(OAuth2.prototype, "completeAuthorizationCodeGrant").mockResolvedValue({
+      token_type: "Bearer",
+      access_token: "at-1",
+      refresh_token: "rt-1",
+      expires_in: 300,
+    });
+    vi.spyOn(MatrixClient.prototype, "whoami").mockImplementation(async function (this: MatrixClient) {
+      return { user_id: "@alice:example.org", device_id: device };
+    });
+    return exchange;
+  }
+  const pendingDeviceId = () => JSON.parse(sessionStorage.getItem("aether.oauth.pending")!).deviceId;
+
+  it("exchanges the code and saves an OAuth session", async () => {
+    const auth = await begin();
+    const exchange = stubExchange();
+    const session = await completeOAuthSignIn(callbackFor(auth, { code: "c1", state: auth.searchParams.get("state")! }));
+    expect(exchange).toHaveBeenCalledWith("c1", auth.searchParams.get("redirect_uri"));
+    expect(session).toMatchObject({
+      baseUrl: "https://hs.example.org",
+      userId: "@alice:example.org",
+      accessToken: "at-1",
+      oauth: { issuer: metadata.issuer, clientId: "client-1", refreshToken: "rt-1", accountUrl: metadata.account_management_uri },
+    });
+    expect(readSession()).toEqual(session);
+  });
+
+  it("can only be completed once", async () => {
+    const auth = await begin();
+    stubExchange();
+    const cb = callbackFor(auth, { code: "c1", state: auth.searchParams.get("state")! });
+    await completeOAuthSignIn(cb);
+    await expect(completeOAuthSignIn(cb)).rejects.toThrow(/already been used/);
+  });
+
+  it.each([
+    ["a different state", (s: string) => ({ code: "c1", state: s + "x" }), /didn't match/],
+    ["a different issuer", (s: string) => ({ code: "c1", state: s, iss: "https://evil.example.org/" }), /wrong server/],
+    ["both a code and an error", (s: string) => ({ code: "c1", error: "x", state: s }), /malformed/],
+    ["a cancelled sign-in", (s: string) => ({ error: "access_denied", state: s }), /cancelled/],
+    ["no code", (s: string) => ({ state: s }), /malformed/],
+  ])("rejects %s without exchanging the code", async (_what, fragment, message) => {
+    const auth = await begin();
+    const exchange = stubExchange();
+    await expect(completeOAuthSignIn(callbackFor(auth, fragment(auth.searchParams.get("state")!)))).rejects.toThrow(message);
+    expect(exchange).not.toHaveBeenCalled();
+    expect(readSession()).toBeNull();
+  });
+
+  it("rejects duplicated parameters", async () => {
+    const auth = await begin();
+    const exchange = stubExchange();
+    const state = auth.searchParams.get("state")!;
+    const params = new URLSearchParams([["code", "c1"], ["code", "c2"], ["state", state]]);
+    await expect(completeOAuthSignIn({ url: auth.searchParams.get("redirect_uri")!, params })).rejects.toThrow(/malformed/);
+    expect(exchange).not.toHaveBeenCalled();
+  });
+
+  it("rejects a callback to a different redirect URI", async () => {
+    const auth = await begin();
+    stubExchange();
+    const params = new URLSearchParams({ code: "c1", state: auth.searchParams.get("state")! });
+    await expect(completeOAuthSignIn({ url: "http://localhost:3000/?oauth_callback=0000", params })).rejects.toThrow(
+      /wrong address/,
+    );
+  });
+
+  it("rejects an expired attempt", async () => {
+    const auth = await begin();
+    stubExchange();
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 16 * 60_000);
+    await expect(
+      completeOAuthSignIn(callbackFor(auth, { code: "c1", state: auth.searchParams.get("state")! })),
+    ).rejects.toThrow(/expired/);
+  });
+
+  it("rejects a token for a different device", async () => {
+    const auth = await begin();
+    stubExchange("OTHERDEVICE");
+    vi.spyOn(OAuth2.prototype, "revokeToken").mockResolvedValue();
+    await expect(
+      completeOAuthSignIn(callbackFor(auth, { code: "c1", state: auth.searchParams.get("state")! })),
+    ).rejects.toThrow(/different device/);
+    expect(readSession()).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+function oauthSession(overrides: Partial<Session> = {}): Session {
+  return {
+    id: "s1",
+    baseUrl: "https://hs.example.org",
+    userId: "@alice:example.org",
+    accessToken: "at-1",
+    deviceId: "DEV",
+    oauth: {
+      issuer: metadata.issuer,
+      clientId: "client-1",
+      refreshToken: "rt-1",
+      expiresAt: Date.now() + 3_600_000,
+      tokenEndpoint: metadata.token_endpoint,
+      revocationEndpoint: metadata.revocation_endpoint,
+    },
+    ...overrides,
+  };
+}
+
+function json(status: number, body: unknown) {
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+}
+
+const authed = { headers: { Authorization: "Bearer at-1" } };
+
+describe("OAuthTokens", () => {
+  it("refreshes after M_UNKNOWN_TOKEN, saves the rotated tokens and retries once", async () => {
+    saveSession(oauthSession());
+    const fetchMock = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) =>
+      new Headers(init?.headers).get("Authorization") === "Bearer at-2"
+        ? json(200, { ok: true })
+        : json(401, { errcode: "M_UNKNOWN_TOKEN" }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const grant = vi
+      .spyOn(OAuth2.prototype, "performRefreshTokenGrant")
+      .mockResolvedValue({ token_type: "Bearer", access_token: "at-2", refresh_token: "rt-2", expires_in: 300 });
+
+    const tokens = new OAuthTokens(oauthSession(), () => {});
+    const res = await tokens.fetch("https://hs.example.org/_matrix/client/v3/sync", authed);
+
+    expect(res.status).toBe(200);
+    expect(grant).toHaveBeenCalledWith("rt-1");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(readSession()).toMatchObject({ accessToken: "at-2", oauth: { refreshToken: "rt-2" } });
+  });
+
+  it("spends a refresh token once when requests fail together", async () => {
+    saveSession(oauthSession());
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_u: RequestInfo | URL, init?: RequestInit) =>
+        new Headers(init?.headers).get("Authorization") === "Bearer at-2" ? json(200, {}) : json(401, { errcode: "M_UNKNOWN_TOKEN" }),
+      ),
+    );
+    const grant = vi
+      .spyOn(OAuth2.prototype, "performRefreshTokenGrant")
+      .mockResolvedValue({ token_type: "Bearer", access_token: "at-2", refresh_token: "rt-2" });
+
+    const tokens = new OAuthTokens(oauthSession(), () => {});
+    const results = await Promise.all([1, 2, 3].map(() => tokens.fetch("https://hs.example.org/x", authed)));
+    expect(results.map((r) => r.status)).toEqual([200, 200, 200]);
+    expect(grant).toHaveBeenCalledTimes(1);
+  });
+
+  it("adopts tokens another tab already refreshed instead of spending the refresh token", async () => {
+    // Another tab has rotated the tokens since this one loaded.
+    saveSession(oauthSession({ accessToken: "at-2", oauth: { ...oauthSession().oauth!, refreshToken: "rt-2" } }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_u: RequestInfo | URL, init?: RequestInit) =>
+        new Headers(init?.headers).get("Authorization") === "Bearer at-2" ? json(200, {}) : json(401, { errcode: "M_UNKNOWN_TOKEN" }),
+      ),
+    );
+    const grant = vi.spyOn(OAuth2.prototype, "performRefreshTokenGrant");
+    const tokens = new OAuthTokens(oauthSession(), () => {});
+    const res = await tokens.fetch("https://hs.example.org/x", authed);
+    expect(res.status).toBe(200);
+    expect(grant).not.toHaveBeenCalled();
+    expect(tokens.accessToken).toBe("at-2");
+  });
+
+  it("refreshes ahead of expiry", async () => {
+    const soon = oauthSession({ oauth: { ...oauthSession().oauth!, expiresAt: Date.now() + 10_000 } });
+    saveSession(soon);
+    const fetchMock = vi.fn(async () => json(200, {}));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.spyOn(OAuth2.prototype, "performRefreshTokenGrant").mockResolvedValue({ token_type: "Bearer", access_token: "at-2" });
+    const tokens = new OAuthTokens(soon, () => {});
+    await tokens.fetch("https://hs.example.org/x", authed);
+    const sent = new Headers(((fetchMock.mock.calls[0] as unknown[])[1] as RequestInit).headers);
+    expect(sent.get("Authorization")).toBe("Bearer at-2");
+    // The issuer didn't rotate the refresh token, so the old one is kept.
+    expect(readSession()?.oauth?.refreshToken).toBe("rt-1");
+  });
+
+  it("ends the session when the issuer refuses the refresh", async () => {
+    saveSession(oauthSession());
+    vi.stubGlobal("fetch", vi.fn(async () => json(401, { errcode: "M_UNKNOWN_TOKEN" })));
+    vi.spyOn(OAuth2.prototype, "performRefreshTokenGrant").mockRejectedValue(
+      new OAuth2HTTPError("RefreshTokenFailed" as never, 400, new Headers(), { error: "invalid_grant" }),
+    );
+    const ended = vi.fn();
+    const res = await new OAuthTokens(oauthSession(), ended).fetch("https://hs.example.org/x", authed);
+    expect(res.status).toBe(401);
+    expect(ended).toHaveBeenCalledOnce();
+  });
+
+  it("reports a network failure, not a logout, when the issuer can't be reached", async () => {
+    saveSession(oauthSession());
+    vi.stubGlobal("fetch", vi.fn(async () => json(401, { errcode: "M_UNKNOWN_TOKEN" })));
+    vi.spyOn(OAuth2.prototype, "performRefreshTokenGrant").mockRejectedValue(new TypeError("Failed to fetch"));
+    const ended = vi.fn();
+    await expect(new OAuthTokens(oauthSession(), ended).fetch("https://hs.example.org/x", authed)).rejects.toThrow(TypeError);
+    expect(ended).not.toHaveBeenCalled();
+  });
+
+  it("ends the session if another tab signed in as someone else", async () => {
+    saveSession(oauthSession({ id: "other" }));
+    vi.stubGlobal("fetch", vi.fn(async () => json(401, { errcode: "M_UNKNOWN_TOKEN" })));
+    const grant = vi.spyOn(OAuth2.prototype, "performRefreshTokenGrant");
+    const ended = vi.fn();
+    await new OAuthTokens(oauthSession(), ended).fetch("https://hs.example.org/x", authed);
+    expect(ended).toHaveBeenCalledOnce();
+    expect(grant).not.toHaveBeenCalled();
+  });
+
+  it("leaves requests to other origins and unauthenticated requests alone", async () => {
+    const fetchMock = vi.fn(async () => json(200, {}));
+    vi.stubGlobal("fetch", fetchMock);
+    const tokens = new OAuthTokens(oauthSession(), () => {});
+    await tokens.fetch("https://elsewhere.example.org/x", authed);
+    await tokens.fetch("https://hs.example.org/_matrix/client/versions");
+    expect(new Headers(((fetchMock.mock.calls[0] as unknown[])[1] as RequestInit).headers).get("Authorization")).toBe(
+      "Bearer at-1",
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("revokeOAuthSession", () => {
+  it("revokes the latest saved tokens, even if another tab refreshed", async () => {
+    saveSession(oauthSession({ accessToken: "at-2", oauth: { ...oauthSession().oauth!, refreshToken: "rt-2" } }));
+    const revoke = vi.spyOn(OAuth2.prototype, "revokeToken").mockResolvedValue();
+    await revokeOAuthSession(oauthSession());
+    expect(revoke).toHaveBeenCalledWith("rt-2", "refresh_token");
+    expect(revoke).toHaveBeenCalledWith("at-2", "access_token");
+  });
+
+  it("never throws", async () => {
+    vi.spyOn(OAuth2.prototype, "revokeToken").mockRejectedValue(new Error("offline"));
+    await expect(revokeOAuthSession(oauthSession())).resolves.toBeUndefined();
+  });
+});
