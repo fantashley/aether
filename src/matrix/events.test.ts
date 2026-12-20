@@ -1,0 +1,125 @@
+import { describe, expect, it } from "vitest";
+import { MatrixEvent, type Room } from "matrix-js-sdk";
+import { describeState, formattedHtml, previewText, replyTargetId, stripReplyFallback, text, timelineKind } from "./events";
+
+/** A room stub with no members: names fall back to user IDs. */
+const room = { getMember: () => null } as unknown as Room;
+
+function message(content: Record<string, unknown>, type = "m.room.message") {
+  return new MatrixEvent({ type, content, sender: "@alice:example.org", event_id: "$e", room_id: "!r:example.org" });
+}
+
+describe("text", () => {
+  it("returns strings and falls back for anything else", () => {
+    expect(text("hi")).toBe("hi");
+    expect(text(42, "x")).toBe("x");
+    // An object whose toString is broken would throw if coerced.
+    expect(text({ toString: null }, "safe")).toBe("safe");
+  });
+});
+
+describe("stripReplyFallback", () => {
+  const fallback = "> <@bob:example.org> original\n> more\n\nmy reply";
+
+  it("strips the reply fallback from replies", () => {
+    expect(stripReplyFallback(fallback, true)).toBe("my reply");
+  });
+
+  it("leaves non-replies alone, quotes included", () => {
+    expect(stripReplyFallback(fallback, false)).toBe(fallback);
+    expect(stripReplyFallback("> important", false)).toBe("> important");
+  });
+
+  it("leaves a reply's own quote alone when it isn't a fallback", () => {
+    expect(stripReplyFallback("> just a quote\nok", true)).toBe("> just a quote\nok");
+  });
+});
+
+describe("formattedHtml", () => {
+  const html = (formatted_body: string) => formattedHtml({ format: "org.matrix.custom.html", formatted_body, body: "" });
+
+  it("returns null for plain messages and non-string bodies", () => {
+    expect(formattedHtml({ body: "hi" })).toBeNull();
+    expect(formattedHtml({ format: "org.matrix.custom.html", formatted_body: { evil: true } })).toBeNull();
+  });
+
+  it("removes scripts, event handlers and dangerous URLs", () => {
+    const out = html(
+      `<b>ok</b><script>alert(1)</script><img src=x onerror=alert(1)><a href="javascript:alert(1)">x</a><iframe src="https://e"></iframe>`,
+    )!;
+    expect(out).toContain("<b>ok</b>");
+    expect(out).not.toMatch(/script|onerror|javascript:|iframe|<img/i);
+  });
+
+  it("opens links in a new tab without a referrer", () => {
+    const out = html(`<a href="https://example.org">x</a>`)!;
+    expect(out).toContain('target="_blank"');
+    expect(out).toContain('rel="noreferrer noopener"');
+  });
+
+  it("drops the reply fallback block", () => {
+    expect(html(`<mx-reply><blockquote>old</blockquote></mx-reply>new`)).toBe("new");
+  });
+});
+
+describe("replyTargetId", () => {
+  it("reads a string event id only", () => {
+    expect(replyTargetId(message({ body: "", "m.relates_to": { "m.in_reply_to": { event_id: "$x" } } }))).toBe("$x");
+    expect(replyTargetId(message({ body: "", "m.relates_to": { "m.in_reply_to": { event_id: 7 } } }))).toBeUndefined();
+    expect(replyTargetId(message({ body: "" }))).toBeUndefined();
+  });
+});
+
+describe("previewText", () => {
+  it("summarises media and text", () => {
+    expect(previewText(message({ msgtype: "m.image", body: "a.png" }))).toBe("Image");
+    expect(previewText(message({ msgtype: "m.file", body: "a.pdf" }))).toBe("File: a.pdf");
+    expect(previewText(message({ msgtype: "m.text", body: "line one\nline two" }))).toBe("line one");
+  });
+
+  it("survives malformed bodies", () => {
+    expect(previewText(message({ msgtype: "m.text", body: { toString: null } }))).toBe("");
+    expect(previewText(message({ msgtype: "m.file", body: { toString: null } }))).toBe("File: ");
+  });
+
+  it("keeps quotes in messages that aren't replies", () => {
+    expect(previewText(message({ msgtype: "m.text", body: "> important" }))).toBe("> important");
+  });
+});
+
+describe("timelineKind", () => {
+  it("hides edits and unknown events", () => {
+    expect(timelineKind(message({ body: "hi" }))).toBe("message");
+    expect(timelineKind(message({ body: "* hi", "m.relates_to": { rel_type: "m.replace", event_id: "$x" } }))).toBe("hidden");
+    expect(timelineKind(message({}, "m.room.power_levels"))).toBe("hidden");
+  });
+});
+
+describe("describeState", () => {
+  function state(type: string, content: Record<string, unknown>, prev: Record<string, unknown> = {}, stateKey = "") {
+    return new MatrixEvent({
+      type,
+      content,
+      state_key: stateKey,
+      sender: "@alice:example.org",
+      event_id: "$s",
+      room_id: "!r:example.org",
+      unsigned: { prev_content: prev },
+    });
+  }
+
+  it("describes common changes", () => {
+    expect(describeState(room, state("m.room.name", { name: "Lounge" }))).toBe("@alice:example.org renamed the room to “Lounge”");
+    expect(describeState(room, state("m.room.member", { membership: "join", displayname: "Bob" }, {}, "@bob:example.org"))).toBe(
+      "Bob joined",
+    );
+  });
+
+  it("doesn't throw on malformed names", () => {
+    const evil = { toString: null };
+    expect(describeState(room, state("m.room.name", { name: evil }))).toBe("@alice:example.org removed the room name");
+    expect(
+      describeState(room, state("m.room.member", { membership: "join", displayname: evil }, {}, "@bob:example.org")),
+    ).toBe("@bob:example.org joined");
+  });
+});
