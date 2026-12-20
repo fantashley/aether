@@ -1,0 +1,57 @@
+import { useEffect, useState } from "react";
+import { SyncState } from "matrix-js-sdk";
+import { useClient, useRoomList, useSyncState } from "../matrix/hooks";
+import { Splash } from "../App";
+import { Sidebar } from "./Sidebar";
+import { RoomView } from "./RoomView";
+import { AppearancePanel } from "./AppearancePanel";
+
+const LAST_ROOM_KEY = "aether.lastRoom";
+
+export function Shell({ onSignOut }: { onSignOut(): void }) {
+  const client = useClient();
+  const sync = useSyncState(client);
+  const rooms = useRoomList(client);
+  const [roomId, setRoomId] = useState<string | null>(() => localStorage.getItem(LAST_ROOM_KEY));
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
+
+  useEffect(() => {
+    if (roomId) localStorage.setItem(LAST_ROOM_KEY, roomId);
+  }, [roomId]);
+
+  if (sync === null || (sync !== SyncState.Prepared && sync !== SyncState.Syncing && sync !== SyncState.Catchup && sync !== SyncState.Reconnecting)) {
+    // Sign-out stays reachable here: the sidebar's button isn't shown until the first sync.
+    const signOut = (
+      <button className="btn btn-sm" onClick={onSignOut}>
+        Sign out
+      </button>
+    );
+    if (sync === SyncState.Error) return <Splash text="Can't reach your homeserver. Retrying…">{signOut}</Splash>;
+    return <Splash text="Syncing your rooms">{signOut}</Splash>;
+  }
+
+  const room = roomId ? client.getRoom(roomId) : null;
+
+  return (
+    <div className={`shell ${room ? "has-room" : ""} ${appearanceOpen ? "drawer-open" : ""}`}>
+      <Sidebar
+        rooms={rooms}
+        selectedId={room?.roomId ?? null}
+        onSelect={setRoomId}
+        onOpenAppearance={() => setAppearanceOpen(true)}
+        onSignOut={onSignOut}
+      />
+      <main className="stage">
+        {sync === SyncState.Reconnecting && <div className="banner">Connection lost. Reconnecting…</div>}
+        {room ? (
+          <RoomView key={room.roomId} room={room} onBack={() => setRoomId(null)} />
+        ) : (
+          <div className="empty-stage">
+            <p>Pick a conversation from the list to start reading.</p>
+          </div>
+        )}
+      </main>
+      {appearanceOpen && <AppearancePanel onClose={() => setAppearanceOpen(false)} />}
+    </div>
+  );
+}

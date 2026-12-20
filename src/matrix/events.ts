@@ -1,0 +1,170 @@
+import DOMPurify from "dompurify";
+import { EventType, MsgType, RelationType, type MatrixEvent, type Room } from "matrix-js-sdk";
+
+/**
+ * Event content is untrusted (anyone in a room can send any JSON): read a
+ * field as a string only if it is one. Never String() or interpolate it
+ * directly, since an object with a broken toString throws.
+ */
+export function text(v: unknown, fallback = ""): string {
+  return typeof v === "string" ? v : fallback;
+}
+
+export function senderName(room: Room, userId: string): string {
+  return room.getMember(userId)?.name ?? userId;
+}
+
+/**
+ * Strip the legacy "> <@user> quoted text" reply fallback from a plain body.
+ * Only replies carry one: anything else starting with "> " is a real quote.
+ */
+export function stripReplyFallback(body: string, isReply: boolean): string {
+  if (!isReply || !body.startsWith("> <")) return body;
+  const lines = body.split("\n");
+  let i = 0;
+  while (i < lines.length && lines[i].startsWith("> ")) i++;
+  if (i > 0 && lines[i] === "") i++;
+  return i > 0 ? lines.slice(i).join("\n") : body;
+}
+
+DOMPurify.addHook("afterSanitizeAttributes", (node) => {
+  if (node.tagName === "A") {
+    node.setAttribute("target", "_blank");
+    node.setAttribute("rel", "noreferrer noopener");
+  }
+});
+
+const ALLOWED_TAGS = [
+  "font", "del", "s", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "p", "a", "ul", "ol",
+  "sup", "sub", "li", "b", "i", "u", "strong", "em", "strike", "code", "hr", "br", "div",
+  "table", "thead", "tbody", "tr", "th", "td", "caption", "pre", "span", "details", "summary",
+];
+
+/** Sanitised HTML for formatted messages, or null when the body is plain text. */
+export function formattedHtml(content: Record<string, unknown>): string | null {
+  if (content.format !== "org.matrix.custom.html" || typeof content.formatted_body !== "string") return null;
+  const withoutReply = content.formatted_body.replace(/<mx-reply>[\s\S]*?<\/mx-reply>/gi, "");
+  return DOMPurify.sanitize(withoutReply, {
+    ALLOWED_TAGS,
+    ALLOWED_ATTR: ["href", "data-mx-color", "data-mx-bg-color", "color", "start", "class"],
+    ALLOWED_URI_REGEXP: /^(?:https?|mailto|matrix):/i,
+  });
+}
+
+export function replyTargetId(event: MatrixEvent): string | undefined {
+  const rel = event.getWireContent()["m.relates_to"] as { "m.in_reply_to"?: { event_id?: unknown } } | undefined;
+  const id = rel?.["m.in_reply_to"]?.event_id;
+  return typeof id === "string" && id ? id : undefined;
+}
+
+/** One-line preview of a message, for replies and the room list. */
+export function previewText(event: MatrixEvent | undefined): string {
+  if (!event) return "";
+  if (event.isRedacted()) return "Message deleted";
+  if (event.getType() === EventType.RoomMessageEncrypted || event.isDecryptionFailure()) return "Encrypted message";
+  const content = event.getContent();
+  switch (content.msgtype) {
+    case MsgType.Image:
+      return "Image";
+    case MsgType.Video:
+      return "Video";
+    case MsgType.Audio:
+      return "Audio";
+    case MsgType.File:
+      return `File: ${text(content.body)}`;
+  }
+  if (event.getType() === EventType.Sticker) return "Sticker";
+  return stripReplyFallback(text(content.body), !!replyTargetId(event)).split("\n")[0];
+}
+
+export function isEdit(event: MatrixEvent): boolean {
+  return (event.getWireContent()["m.relates_to"] as { rel_type?: string } | undefined)?.rel_type === RelationType.Replace;
+}
+
+export type TimelineKind = "message" | "state" | "hidden";
+
+const STATE_TYPES = new Set<string>([
+  EventType.RoomMember,
+  EventType.RoomName,
+  EventType.RoomTopic,
+  EventType.RoomCreate,
+  EventType.RoomAvatar,
+]);
+
+export function timelineKind(event: MatrixEvent): TimelineKind {
+  const type = event.getType();
+  if (type === EventType.RoomMessage || type === EventType.Sticker || type === EventType.RoomMessageEncrypted) {
+    return isEdit(event) ? "hidden" : "message";
+  }
+  if (STATE_TYPES.has(type)) return "state";
+  return "hidden";
+}
+
+/** Human sentence for a state event, or null if it isn't worth showing. */
+export function describeState(room: Room, event: MatrixEvent): string | null {
+  const who = senderName(room, event.getSender() ?? "");
+  const content = event.getContent();
+  const prev = event.getPrevContent();
+  switch (event.getType()) {
+    case EventType.RoomCreate:
+      return `${who} created the room`;
+    case EventType.RoomName:
+      return text(content.name) ? `${who} renamed the room to “${text(content.name)}”` : `${who} removed the room name`;
+    case EventType.RoomTopic:
+      return text(content.topic) ? `${who} changed the topic` : `${who} removed the topic`;
+    case EventType.RoomAvatar:
+      return `${who} changed the room picture`;
+    case EventType.RoomMember: {
+      const key = event.getStateKey() ?? "";
+      const target = text(content.displayname, key);
+      const prevName = text(prev.displayname, target);
+      const before = prev.membership;
+      switch (content.membership) {
+        case "join":
+          if (before === "join") {
+            if (text(prev.displayname, key) !== target) return `${text(prev.displayname, key)} is now ${target}`;
+            return null; // avatar changes etc.
+          }
+          return `${target} joined`;
+        case "leave":
+          return event.getSender() === key ? `${prevName} left` : `${who} removed ${prevName}`;
+        case "invite":
+          return `${who} invited ${target}`;
+        case "ban":
+          return `${who} banned ${prevName}`;
+      }
+      return null;
+    }
+  }
+  return null;
+}
+
+export function sameDay(a: number, b: number): boolean {
+  const da = new Date(a);
+  const db = new Date(b);
+  return da.getFullYear() === db.getFullYear() && da.getMonth() === db.getMonth() && da.getDate() === db.getDate();
+}
+
+export function formatDay(ts: number): string {
+  const d = new Date(ts);
+  const now = new Date();
+  if (sameDay(ts, now.getTime())) return "Today";
+  if (sameDay(ts, now.getTime() - 86_400_000)) return "Yesterday";
+  return d.toLocaleDateString(undefined, {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+    year: d.getFullYear() === now.getFullYear() ? undefined : "numeric",
+  });
+}
+
+export function formatTime(ts: number): string {
+  return new Date(ts).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+}
+
+/** Stable colour slot (1–6) for a user, used for avatars and names. */
+export function colourSlot(id: string): number {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0;
+  return (Math.abs(h) % 6) + 1;
+}

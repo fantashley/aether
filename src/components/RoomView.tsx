@@ -1,0 +1,199 @@
+import { useCallback, useEffect, useRef, useState, type UIEvent } from "react";
+import { Direction, EventType, KnownMembership, type MatrixEvent, type Room } from "matrix-js-sdk";
+import { useClient, useTimeline, useTypingMembers } from "../matrix/hooks";
+import { describeState, formatDay, sameDay, timelineKind } from "../matrix/events";
+import { RoomAvatar } from "./Avatar";
+import { Message } from "./Message";
+import { Composer } from "./Composer";
+import { ErrorBoundary } from "./ErrorBoundary";
+
+const GROUP_WINDOW_MS = 5 * 60_000;
+
+export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
+  const client = useClient();
+  const events = useTimeline(client, room);
+  const typing = useTypingMembers(client, room);
+  const [replyTo, setReplyTo] = useState<MatrixEvent | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  // After a failed scrollback, stop paginating by itself until the person asks.
+  const [olderFailed, setOlderFailed] = useState(false);
+  const [inviteError, setInviteError] = useState<string | null>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+
+  const canLoadOlder = room.getLiveTimeline().getPaginationToken(Direction.Backward) !== null;
+
+  const loadOlder = useCallback(
+    async (retry = false) => {
+      if (loadingOlder || !canLoadOlder || (olderFailed && !retry)) return;
+      setOlderFailed(false);
+      setLoadingOlder(true);
+      try {
+        await client.scrollback(room, 40);
+      } catch {
+        setOlderFailed(true);
+      } finally {
+        setLoadingOlder(false);
+      }
+    },
+    [client, room, loadingOlder, canLoadOlder, olderFailed],
+  );
+
+  // Short rooms: keep paginating until the viewport is filled.
+  useEffect(() => {
+    const el = scroller.current;
+    if (el && el.scrollHeight <= el.clientHeight + 40) void loadOlder();
+  }, [events.length, loadOlder]);
+
+  // Read receipt for the newest real event, but only once it has actually
+  // been seen: window visible and focused, and the timeline scrolled to the bottom.
+  const newest = [...events].reverse().find((e) => e.getId() && !e.getId()!.startsWith("~") && !e.status);
+  const lastReceipt = useRef<string | null>(null);
+  const markRead = useCallback(() => {
+    if (!newest || newest.getSender() === client.getUserId()) return;
+    if (document.visibilityState !== "visible" || !document.hasFocus()) return;
+    const el = scroller.current;
+    // The scroller is column-reverse: scrollTop is 0 at the bottom, negative going up.
+    if (!el || Math.abs(el.scrollTop) > 80) return;
+    const id = newest.getId()!;
+    if (lastReceipt.current === id) return;
+    lastReceipt.current = id;
+    client.sendReadReceipt(newest).catch(() => {
+      if (lastReceipt.current === id) lastReceipt.current = null;
+    });
+  }, [client, newest]);
+
+  useEffect(() => {
+    markRead();
+    window.addEventListener("focus", markRead);
+    document.addEventListener("visibilitychange", markRead);
+    return () => {
+      window.removeEventListener("focus", markRead);
+      document.removeEventListener("visibilitychange", markRead);
+    };
+  }, [markRead]);
+
+  function onScroll(e: UIEvent<HTMLDivElement>) {
+    const el = e.currentTarget;
+    if (el.scrollHeight + el.scrollTop - el.clientHeight < 400) void loadOlder();
+    markRead();
+  }
+
+  async function answerInvite(join: boolean) {
+    setInviteError(null);
+    try {
+      if (join) await client.joinRoom(room.roomId);
+      else {
+        await client.leave(room.roomId);
+        onBack();
+      }
+    } catch (err) {
+      setInviteError(`Couldn't ${join ? "join" : "decline"}: ${(err as Error).message ?? "unknown error"}`);
+    }
+  }
+
+  const encrypted = room.hasEncryptionStateEvent();
+  const invite = room.getMyMembership() === KnownMembership.Invite;
+  const rawTopic: unknown = room.currentState.getStateEvents(EventType.RoomTopic, "")?.getContent().topic;
+  const topic = typeof rawTopic === "string" ? rawTopic : undefined;
+
+  const rows: React.ReactNode[] = [];
+  let prev: MatrixEvent | null = null;
+  let lastTs: number | null = null;
+  for (const event of events) {
+    const kind = timelineKind(event);
+    if (kind === "hidden") continue;
+    const ts = event.getTs();
+    if (lastTs === null || !sameDay(lastTs, ts)) {
+      rows.push(
+        <div key={`day-${ts}`} className="day-divider" role="separator">
+          <span>{formatDay(ts)}</span>
+        </div>,
+      );
+      prev = null;
+    }
+    lastTs = ts;
+    if (kind === "state") {
+      const line = describeStateSafely(room, event);
+      if (line) rows.push(<div key={event.getId()} className="state-line">{line}</div>);
+      prev = null;
+      continue;
+    }
+    const continuation =
+      !!prev && prev.getSender() === event.getSender() && ts - prev.getTs() < GROUP_WINDOW_MS && !event.isRedacted();
+    const key = event.getTxnId() ?? event.getId();
+    rows.push(
+      <ErrorBoundary key={key} fallback={<div className="state-line">This message couldn't be shown.</div>}>
+        <Message room={room} event={event} continuation={continuation} onReply={setReplyTo} />
+      </ErrorBoundary>,
+    );
+    prev = event;
+  }
+
+  return (
+    <section className="room" aria-label={room.name}>
+      <header className="room-head">
+        <button className="icon-btn back-btn" onClick={onBack} aria-label="Back to conversations">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
+        </button>
+        <RoomAvatar room={room} size={36} />
+        <div className="room-head-text">
+          <h1>{room.name}</h1>
+          {topic ? <p title={topic}>{topic}</p> : <p>{room.getJoinedMemberCount()} members</p>}
+        </div>
+        {encrypted && (
+          <span className="pill" title="Aether can't read or send encrypted messages yet">
+            Encrypted
+          </span>
+        )}
+      </header>
+
+      <div className="timeline-scroller" ref={scroller} onScroll={onScroll}>
+        <div className="timeline">
+          {loadingOlder && <div className="state-line">Loading earlier messages…</div>}
+          {olderFailed && !loadingOlder && (
+            <div className="state-line" role="alert">
+              Couldn't load earlier messages.{" "}
+              <button className="btn-link" onClick={() => void loadOlder(true)}>
+                Try again
+              </button>
+            </div>
+          )}
+          {!canLoadOlder && <div className="timeline-start">This is the start of {room.name}.</div>}
+          {rows}
+        </div>
+      </div>
+
+      <div className="typing" aria-live="polite">
+        {typing.length === 1 && `${typing[0]} is typing…`}
+        {typing.length === 2 && `${typing[0]} and ${typing[1]} are typing…`}
+        {typing.length > 2 && "Several people are typing…"}
+      </div>
+
+      {invite ? (
+        <div className="composer-note">
+          You've been invited to this room.{" "}
+          <button className="btn btn-primary btn-sm" onClick={() => void answerInvite(true)}>Join</button>{" "}
+          <button className="btn btn-sm" onClick={() => void answerInvite(false)}>Decline</button>
+          {inviteError && (
+            <p className="form-error" role="alert">
+              {inviteError}
+            </p>
+          )}
+        </div>
+      ) : encrypted ? (
+        <div className="composer-note">This room is encrypted. Sending encrypted messages isn't supported in Aether yet.</div>
+      ) : (
+        <Composer room={room} replyTo={replyTo} onCancelReply={() => setReplyTo(null)} />
+      )}
+    </section>
+  );
+}
+
+/** A state line, or nothing if the event is too malformed to describe. */
+function describeStateSafely(room: Room, event: MatrixEvent): string | null {
+  try {
+    return describeState(room, event);
+  } catch {
+    return null;
+  }
+}
