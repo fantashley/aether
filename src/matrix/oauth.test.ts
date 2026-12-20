@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MatrixClient, OAuth2, OAuth2HTTPError, type ValidatedAuthMetadata } from "matrix-js-sdk";
+import { MatrixClient, OAuth2, createClient, type ValidatedAuthMetadata } from "matrix-js-sdk";
 import {
   OAuthTokens,
   beginOAuthSignIn,
@@ -10,7 +10,7 @@ import {
   revokeOAuthSession,
   type SignInAdapter,
 } from "./oauth";
-import { readSession, saveSession, type Session } from "./storage";
+import { readSession, saveSession, withSessionLock, type Session } from "./storage";
 
 const metadata: ValidatedAuthMetadata = {
   issuer: "https://auth.example.org/",
@@ -246,120 +246,231 @@ function json(status: number, body: unknown) {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 
-const authed = { headers: { Authorization: "Bearer at-1" } };
+// The tokens below go through a real MatrixClient, which refreshes them itself
+// and sends its refresh grant through OAuthTokens.fetch, as in the app.
+
+interface Server {
+  /** Access tokens the homeserver accepts. */
+  valid: Set<string>;
+  /** Answers refresh grants; gets the refresh token sent. */
+  grant: (refreshToken: string | null) => Response | Promise<Response>;
+  grants: (string | null)[];
+}
+
+function startServer(overrides: Partial<Server> = {}): Server {
+  const server: Server = { valid: new Set(), grant: () => json(500, {}), grants: [], ...overrides };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      const url = new URL(input.toString());
+      if (url.href === metadata.token_endpoint) {
+        const sent = new URLSearchParams(init.body as string | URLSearchParams).get("refresh_token");
+        server.grants.push(sent);
+        return server.grant(sent);
+      }
+      if (url.pathname === "/_matrix/client/v3/account/whoami") {
+        const token = new Headers(init.headers).get("Authorization")?.replace("Bearer ", "") ?? "";
+        return server.valid.has(token)
+          ? json(200, { user_id: "@alice:example.org", device_id: "DEV" })
+          : json(401, { errcode: "M_UNKNOWN_TOKEN", error: "Unknown token" });
+      }
+      return json(404, { errcode: "M_UNRECOGNIZED" });
+    }),
+  );
+  return server;
+}
+
+function grantOf(access: string, refresh?: string, expiresIn?: number) {
+  return () => json(200, { token_type: "Bearer", access_token: access, refresh_token: refresh, expires_in: expiresIn });
+}
+
+/** A client for the saved session, as session.ts's startClient builds it (without syncing). */
+function clientFor(session: Session = oauthSession()) {
+  const ended = vi.fn();
+  const tokens = new OAuthTokens(session, ended);
+  const client = createClient({
+    baseUrl: session.baseUrl,
+    accessToken: session.accessToken,
+    userId: session.userId,
+    deviceId: session.deviceId,
+    oauthClientId: session.oauth!.clientId,
+    refreshToken: session.oauth!.refreshToken,
+    onTokenRefresh: () => {},
+    fetchFn: tokens.fetch,
+  });
+  return { client, tokens, ended };
+}
 
 describe("OAuthTokens", () => {
-  it("refreshes after M_UNKNOWN_TOKEN, saves the rotated tokens and retries once", async () => {
+  it("refreshes after M_UNKNOWN_TOKEN, saves the rotated tokens and retries", async () => {
     saveSession(oauthSession());
-    const fetchMock = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) =>
-      new Headers(init?.headers).get("Authorization") === "Bearer at-2"
-        ? json(200, { ok: true })
-        : json(401, { errcode: "M_UNKNOWN_TOKEN" }),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-    const grant = vi
-      .spyOn(OAuth2.prototype, "performRefreshTokenGrant")
-      .mockResolvedValue({ token_type: "Bearer", access_token: "at-2", refresh_token: "rt-2", expires_in: 300 });
-
-    const tokens = new OAuthTokens(oauthSession(), () => {});
-    const res = await tokens.fetch("https://hs.example.org/_matrix/client/v3/sync", authed);
-
-    expect(res.status).toBe(200);
-    expect(grant).toHaveBeenCalledWith("rt-1");
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const server = startServer({ valid: new Set(["at-2"]), grant: grantOf("at-2", "rt-2", 300) });
+    const { client, ended } = clientFor();
+    await expect(client.whoami()).resolves.toMatchObject({ user_id: "@alice:example.org" });
+    expect(server.grants).toEqual(["rt-1"]);
     expect(readSession()).toMatchObject({ accessToken: "at-2", oauth: { refreshToken: "rt-2" } });
+    expect(client.getAccessToken()).toBe("at-2");
+    expect(ended).not.toHaveBeenCalled();
+  });
+
+  it("refreshes uploads too (the SDK sends them with XMLHttpRequest)", async () => {
+    saveSession(oauthSession());
+    const server = startServer({ valid: new Set(["at-2"]), grant: grantOf("at-2", "rt-2", 300) });
+    const sentWith: string[] = [];
+    class FakeXhr {
+      static DONE = 4;
+      readyState = 0;
+      status = 0;
+      statusText = "";
+      responseText = "";
+      responseURL = "";
+      upload = { onprogress: null };
+      onreadystatechange: (() => void) | null = null;
+      private headers: Record<string, string> = {};
+      open() {}
+      abort() {}
+      setRequestHeader(k: string, v: string) {
+        this.headers[k] = v;
+      }
+      getResponseHeader() {
+        return "application/json";
+      }
+      getAllResponseHeaders() {
+        return "content-type: application/json";
+      }
+      send() {
+        const token = this.headers.Authorization?.replace("Bearer ", "") ?? "";
+        sentWith.push(token);
+        setTimeout(() => {
+          const ok = server.valid.has(token);
+          this.status = ok ? 200 : 401;
+          this.responseText = JSON.stringify(ok ? { content_uri: "mxc://example.org/abc" } : { errcode: "M_UNKNOWN_TOKEN" });
+          this.readyState = 4;
+          this.onreadystatechange?.();
+        });
+      }
+    }
+    vi.stubGlobal("XMLHttpRequest", FakeXhr);
+    const { client } = clientFor();
+    await expect(client.uploadContent(new Blob(["hi"]), { name: "a.txt", type: "text/plain" })).resolves.toMatchObject({
+      content_uri: "mxc://example.org/abc",
+    });
+    expect(sentWith).toEqual(["at-1", "at-2"]);
+    expect(server.grants).toEqual(["rt-1"]);
   });
 
   it("spends a refresh token once when requests fail together", async () => {
     saveSession(oauthSession());
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (_u: RequestInfo | URL, init?: RequestInit) =>
-        new Headers(init?.headers).get("Authorization") === "Bearer at-2" ? json(200, {}) : json(401, { errcode: "M_UNKNOWN_TOKEN" }),
-      ),
-    );
-    const grant = vi
-      .spyOn(OAuth2.prototype, "performRefreshTokenGrant")
-      .mockResolvedValue({ token_type: "Bearer", access_token: "at-2", refresh_token: "rt-2" });
-
-    const tokens = new OAuthTokens(oauthSession(), () => {});
-    const results = await Promise.all([1, 2, 3].map(() => tokens.fetch("https://hs.example.org/x", authed)));
-    expect(results.map((r) => r.status)).toEqual([200, 200, 200]);
-    expect(grant).toHaveBeenCalledTimes(1);
+    const server = startServer({ valid: new Set(["at-2"]), grant: grantOf("at-2", "rt-2", 300) });
+    const { client } = clientFor();
+    await Promise.all([client.whoami(), client.whoami(), client.whoami()]);
+    expect(server.grants).toEqual(["rt-1"]);
   });
 
-  it("adopts tokens another tab already refreshed instead of spending the refresh token", async () => {
+  it("uses tokens another tab already refreshed instead of spending its own", async () => {
     // Another tab has rotated the tokens since this one loaded.
     saveSession(oauthSession({ accessToken: "at-2", oauth: { ...oauthSession().oauth!, refreshToken: "rt-2" } }));
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (_u: RequestInfo | URL, init?: RequestInit) =>
-        new Headers(init?.headers).get("Authorization") === "Bearer at-2" ? json(200, {}) : json(401, { errcode: "M_UNKNOWN_TOKEN" }),
-      ),
-    );
-    const grant = vi.spyOn(OAuth2.prototype, "performRefreshTokenGrant");
-    const tokens = new OAuthTokens(oauthSession(), () => {});
-    const res = await tokens.fetch("https://hs.example.org/x", authed);
-    expect(res.status).toBe(200);
-    expect(grant).not.toHaveBeenCalled();
-    expect(tokens.accessToken).toBe("at-2");
+    const server = startServer({ valid: new Set(["at-2"]) });
+    const { client } = clientFor(oauthSession());
+    await expect(client.whoami()).resolves.toBeTruthy();
+    expect(server.grants).toEqual([]);
+    expect(client.getAccessToken()).toBe("at-2");
   });
 
-  it("refreshes ahead of expiry", async () => {
-    const soon = oauthSession({ oauth: { ...oauthSession().oauth!, expiresAt: Date.now() + 10_000 } });
-    saveSession(soon);
-    const fetchMock = vi.fn(async () => json(200, {}));
-    vi.stubGlobal("fetch", fetchMock);
-    vi.spyOn(OAuth2.prototype, "performRefreshTokenGrant").mockResolvedValue({ token_type: "Bearer", access_token: "at-2" });
-    const tokens = new OAuthTokens(soon, () => {});
-    await tokens.fetch("https://hs.example.org/x", authed);
-    const sent = new Headers(((fetchMock.mock.calls[0] as unknown[])[1] as RequestInit).headers);
-    expect(sent.get("Authorization")).toBe("Bearer at-2");
-    // The issuer didn't rotate the refresh token, so the old one is kept.
+  it("stops when the homeserver rejects the token it was just given, however the issuer rotates", async () => {
+    saveSession(oauthSession());
+    let n = 1;
+    const server = startServer({ grant: () => grantOf(`at-${++n}`, `rt-${n}`)() });
+    const { client, ended } = clientFor();
+    await expect(client.whoami()).rejects.toThrow();
+    // One real grant; the SDK's retry is refused locally instead of spending another.
+    expect(server.grants).toEqual(["rt-1"]);
+    expect(ended).toHaveBeenCalledOnce();
+  }, 15_000);
+
+  it("ends the session when the issuer refuses, whatever the body", async () => {
+    saveSession(oauthSession());
+    startServer({ grant: () => new Response("<html>nope</html>", { status: 401, headers: { "Content-Type": "text/html" } }) });
+    const { client, ended } = clientFor();
+    await expect(client.whoami()).rejects.toThrow();
+    expect(ended).toHaveBeenCalled();
+  });
+
+  it.each([429, 503])("treats a %i from the issuer as transient, keeping the session", async (status) => {
+    saveSession(oauthSession());
+    startServer({ grant: () => json(status, { error: "slow_down" }) });
+    const { client, ended } = clientFor();
+    await expect(client.whoami()).rejects.toThrow();
+    expect(ended).not.toHaveBeenCalled();
     expect(readSession()?.oauth?.refreshToken).toBe("rt-1");
   });
 
-  it("ends the session when the issuer refuses the refresh", async () => {
-    saveSession(oauthSession());
-    vi.stubGlobal("fetch", vi.fn(async () => json(401, { errcode: "M_UNKNOWN_TOKEN" })));
-    vi.spyOn(OAuth2.prototype, "performRefreshTokenGrant").mockRejectedValue(
-      new OAuth2HTTPError("RefreshTokenFailed" as never, 400, new Headers(), { error: "invalid_grant" }),
-    );
-    const ended = vi.fn();
-    const res = await new OAuthTokens(oauthSession(), ended).fetch("https://hs.example.org/x", authed);
-    expect(res.status).toBe(401);
-    expect(ended).toHaveBeenCalledOnce();
-  });
-
-  it("reports a network failure, not a logout, when the issuer can't be reached", async () => {
-    saveSession(oauthSession());
-    vi.stubGlobal("fetch", vi.fn(async () => json(401, { errcode: "M_UNKNOWN_TOKEN" })));
-    vi.spyOn(OAuth2.prototype, "performRefreshTokenGrant").mockRejectedValue(new TypeError("Failed to fetch"));
-    const ended = vi.fn();
-    await expect(new OAuthTokens(oauthSession(), ended).fetch("https://hs.example.org/x", authed)).rejects.toThrow(TypeError);
-    expect(ended).not.toHaveBeenCalled();
-  });
-
-  it("ends the session if another tab signed in as someone else", async () => {
+  it("ends without spending the token if another tab signed in as someone else", async () => {
     saveSession(oauthSession({ id: "other" }));
-    vi.stubGlobal("fetch", vi.fn(async () => json(401, { errcode: "M_UNKNOWN_TOKEN" })));
-    const grant = vi.spyOn(OAuth2.prototype, "performRefreshTokenGrant");
-    const ended = vi.fn();
-    await new OAuthTokens(oauthSession(), ended).fetch("https://hs.example.org/x", authed);
-    expect(ended).toHaveBeenCalledOnce();
-    expect(grant).not.toHaveBeenCalled();
+    const server = startServer();
+    const { client, ended } = clientFor(oauthSession());
+    await expect(client.whoami()).rejects.toThrow();
+    expect(server.grants).toEqual([]);
+    expect(ended).toHaveBeenCalled();
+    expect(readSession()?.id).toBe("other");
   });
 
-  it("leaves requests to other origins and unauthenticated requests alone", async () => {
-    const fetchMock = vi.fn(async () => json(200, {}));
-    vi.stubGlobal("fetch", fetchMock);
-    const tokens = new OAuthTokens(oauthSession(), () => {});
-    await tokens.fetch("https://elsewhere.example.org/x", authed);
-    await tokens.fetch("https://hs.example.org/_matrix/client/versions");
-    expect(new Headers(((fetchMock.mock.calls[0] as unknown[])[1] as RequestInit).headers).get("Authorization")).toBe(
-      "Bearer at-1",
-    );
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+  it.each([
+    ["a sign-in as someone else", () => saveSession(oauthSession({ id: "newer" })), "newer"],
+    ["a sign-out", () => localStorage.removeItem("aether.session"), null],
+  ])("never overwrites %s made while a refresh was in flight", async (_what, change, expected) => {
+    saveSession(oauthSession());
+    let release!: () => void;
+    const pending = new Promise<void>((r) => (release = r));
+    startServer({
+      valid: new Set(["at-2"]),
+      grant: async () => {
+        await pending;
+        return grantOf("at-2", "rt-2", 300)();
+      },
+    });
+    const { client } = clientFor();
+    const request = client.whoami();
+    // Another tab changes the session; it has to wait for the lock.
+    await new Promise((r) => setTimeout(r, 10));
+    const other = withSessionLock(change);
+    release();
+    await request;
+    await other;
+    expect(readSession()?.id ?? null).toBe(expected);
+  });
+
+  it("ends the session safely if the rotated tokens can't be saved", async () => {
+    saveSession(oauthSession());
+    startServer({ valid: new Set(["at-2"]), grant: grantOf("at-2", "rt-2", 300) });
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+    const { client, ended } = clientFor();
+    await expect(client.whoami()).rejects.toThrow();
+    setItem.mockRestore();
+    expect(ended).toHaveBeenCalled();
+    // The spent refresh token isn't left for another tab to spend.
+    expect(readSession()).toBeNull();
+  });
+
+  it("refuses everything once the session has ended", async () => {
+    saveSession(oauthSession());
+    const server = startServer({ valid: new Set(["at-1"]) });
+    const { client, tokens } = clientFor();
+    tokens.end();
+    await expect(client.whoami()).rejects.toThrow();
+    expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+    expect(server.grants).toEqual([]);
+  });
+
+  it("gives the SDK the endpoints saved at sign-in, not whatever the homeserver says now", async () => {
+    saveSession(oauthSession());
+    startServer();
+    const { client } = clientFor();
+    const pinned = await client.getAuthMetadata();
+    expect(pinned.token_endpoint).toBe(metadata.token_endpoint);
+    expect(pinned.revocation_endpoint).toBe(metadata.revocation_endpoint);
   });
 });
 

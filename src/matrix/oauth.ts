@@ -15,21 +15,25 @@ import {
   OAuth2HTTPError,
   OAuthGrantType,
   createClient,
-  type MatrixClient,
   type OAuthRegistrationRequest,
   type ValidatedAuthMetadata,
 } from "matrix-js-sdk";
-import { randomId, readSession, saveSession, type OAuthGrant, type Session } from "./storage";
+import {
+  STORAGE_KEY,
+  randomId,
+  readSession,
+  saveSession,
+  withSessionLock,
+  type OAuthGrant,
+  type Session,
+} from "./storage";
 import { isLoopbackHost, secureUrl } from "./urls";
 
 const PENDING_KEY = "aether.oauth.pending";
 const CLIENTS_KEY = "aether.oauth.clients";
-const LOCK_NAME = "aether.oauth.session";
 /** Bump when the registration metadata changes, so cached client ids are re-registered. */
 const REGISTRATION_VERSION = 1;
 const PENDING_MAX_AGE_MS = 15 * 60_000;
-/** Refresh this long before the access token expires. */
-const REFRESH_MARGIN_MS = 60_000;
 
 // ---------------------------------------------------------------------------
 // The platform adapter: where the issuer sends the browser back to, how this
@@ -273,12 +277,13 @@ function metadataFor(g: Pick<OAuthGrant, "issuer" | "tokenEndpoint" | "revocatio
     issuer: g.issuer,
     token_endpoint: g.tokenEndpoint,
     revocation_endpoint: g.revocationEndpoint,
-    // Unused after sign-in (only the authorization URL needs these).
-    authorization_endpoint: "",
-    registration_endpoint: "",
+    // Unused after sign-in (only starting a sign-in needs these), but the
+    // SDK validates this metadata when we hand it over: fill them in validly.
+    authorization_endpoint: g.issuer,
+    registration_endpoint: g.issuer,
     code_challenge_methods_supported: ["S256"],
     grant_types_supported: [OAuthGrantType.AuthorizationCode, OAuthGrantType.RefreshToken],
-    response_modes_supported: ["fragment"],
+    response_modes_supported: ["query", "fragment"],
     response_types_supported: ["code"],
   };
 }
@@ -344,179 +349,205 @@ export async function completeOAuthSignIn(callback: OAuthCallback): Promise<Sess
     deviceId: pending.deviceId,
     oauth: grantFrom(pending, tokens),
   };
-  saveSession(session);
+  // Under the session lock, like every change to the saved session.
+  await withSessionLock(() => saveSession(session));
   return session;
 }
 
 // ---------------------------------------------------------------------------
-// Keeping tokens fresh. The SDK's own refresh only reacts to a 401, per
-// client, with no hook to coordinate tabs, and refresh tokens rotate: two
-// tabs spending the same one would log one of them out. So the SDK gets no
-// refresh token; every authenticated homeserver request goes through
-// `fetch` below, and refreshes happen under one origin-wide Web Lock, after
-// re-reading the saved session in case another tab refreshed first.
+// Keeping tokens fresh. The SDK refreshes OAuth tokens itself (ahead of
+// expiry, after M_UNKNOWN_TOKEN, for uploads too, with backoff and a retry
+// limit), and sends the refresh to the token endpoint through the client's
+// fetchFn. That request is where tabs must coordinate, because refresh
+// tokens rotate: two tabs spending the same one would log one of them out.
+// So `fetch` below lets everything through except:
+//  - GET /auth_metadata on the homeserver, answered with the metadata saved
+//    at sign-in, so the SDK refreshes and revokes only at the endpoints we
+//    checked then;
+//  - refresh grants to that token endpoint, which run under the session
+//    lock against the saved session (see `refreshGrant`).
 
-function withLock<T>(fn: () => Promise<T>): Promise<T> {
-  return navigator.locks.request(LOCK_NAME, { mode: "exclusive" }, fn) as Promise<T>;
+/** Refresh again this soon after our last refresh: the homeserver rejected the token it gave us. */
+const FRESH_TOKEN_MS = 10_000;
+
+function json(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 
-function replayable(body: RequestInit["body"]): boolean {
-  return !(typeof ReadableStream !== "undefined" && body instanceof ReadableStream);
+/** An OAuth error response: the SDK treats a 4xx one from the token endpoint as a logout. */
+function refused(status = 400, error = "invalid_grant"): Response {
+  return json(status, { error });
 }
 
-async function isUnknownToken(res: Response): Promise<boolean> {
+/** What another tab saved, as a token response. */
+function tokenResponse(stored: Session): Response {
+  const g = stored.oauth!;
+  return json(200, {
+    token_type: "Bearer",
+    access_token: stored.accessToken,
+    refresh_token: g.refreshToken,
+    expires_in: g.expiresAt ? Math.max(1, Math.floor((g.expiresAt - Date.now()) / 1000)) : undefined,
+  });
+}
+
+function sameEndpoint(url: URL, endpoint: string): boolean {
   try {
-    const body = await res.clone().json();
-    return body?.errcode === "M_UNKNOWN_TOKEN";
+    const e = new URL(endpoint);
+    return url.origin === e.origin && url.pathname === e.pathname;
   } catch {
     return false;
   }
 }
 
+function urlOf(input: RequestInfo | URL): URL {
+  return new URL(input instanceof Request ? input.url : input.toString(), location.href);
+}
+
 export class OAuthTokens {
-  private session: Session;
-  private inflight?: Promise<string | null>;
-  private client?: MatrixClient;
   private ended = false;
-  private readonly origin: string;
+  private lastRefreshAt = 0;
+  private readonly id: string;
+  private readonly grant: OAuthGrant;
+  private readonly homeserver: URL;
 
   constructor(
     session: Session,
     private readonly onEnded: () => void,
   ) {
     if (!session.oauth) throw new Error("not an OAuth session");
-    this.session = session;
-    this.origin = new URL(session.baseUrl).origin;
+    this.id = session.id;
+    this.grant = session.oauth;
+    this.homeserver = new URL(session.baseUrl);
   }
 
-  attach(client: MatrixClient) {
-    this.client = client;
-  }
-
-  get accessToken() {
-    return this.session.accessToken;
-  }
-
-  /** Use tokens another tab saved for this same session. */
-  adopt(stored: Session) {
-    if (stored.id !== this.session.id) return;
-    this.session = stored;
-    this.client?.setAccessToken(stored.accessToken);
-  }
-
-  private end() {
+  /** The session is over (refused, replaced, signed out): nothing more is sent with its tokens. */
+  end() {
     if (this.ended) return;
     this.ended = true;
     this.onEnded();
   }
 
-  /** The SDK's fetchFn, also used for media. */
+  /** The SDK client's fetchFn. */
   readonly fetch: typeof fetch = async (input, init = {}) => {
-    const url = new URL(input instanceof Request ? input.url : input.toString(), location.href);
-    const headers = new Headers(init.headers);
-    if (url.origin !== this.origin || !headers.get("Authorization")?.startsWith("Bearer ")) return fetch(input, init);
+    if (this.ended) throw new TypeError("This session has ended.");
+    const url = urlOf(input);
+    const method = (init.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
 
-    const expiresAt = this.session.oauth?.expiresAt;
-    if (expiresAt && Date.now() > expiresAt - REFRESH_MARGIN_MS) {
-      // Best effort: if it fails, the request goes out anyway and the server decides.
-      await this.refresh(this.session.accessToken).catch(() => null);
+    if (
+      method === "GET" &&
+      url.origin === this.homeserver.origin &&
+      url.pathname.endsWith("/_matrix/client/v1/auth_metadata")
+    ) {
+      return json(200, metadataFor(this.grant));
     }
-    const send = (token: string) => {
-      headers.set("Authorization", `Bearer ${token}`);
-      return fetch(input, { ...init, headers });
-    };
-    const token = this.session.accessToken;
-    const res = await send(token);
-    if (res.status !== 401 || !replayable(init.body) || !(await isUnknownToken(res))) return res;
-
-    let fresh: string | null;
-    try {
-      fresh = await this.refresh(token);
-    } catch {
-      // The refresh itself couldn't reach the issuer: report a network failure
-      // so the SDK retries later, rather than the 401, which it treats as a logout.
-      throw new TypeError("Couldn't refresh the access token");
+    if (method === "POST" && sameEndpoint(url, this.grant.tokenEndpoint)) {
+      const body = new URLSearchParams(typeof init.body === "string" ? init.body : (init.body as URLSearchParams));
+      if (body.get("grant_type") === "refresh_token") return this.refreshGrant(input, init, body.get("refresh_token"));
     }
-    // null: the session is over; hand the SDK the 401 so it signs out.
-    return fresh ? send(fresh) : res;
+    if (method === "POST" && (sameEndpoint(url, this.grant.tokenEndpoint) || sameEndpoint(url, this.grant.revocationEndpoint))) {
+      return noRedirectFetch(input, init);
+    }
+    return fetch(input, init);
   };
 
-  /** A fresh access token after `stale` was rejected or is expiring, or null if the session has ended. */
-  refresh(stale: string): Promise<string | null> {
-    if (this.session.accessToken !== stale) return Promise.resolve(this.session.accessToken);
-    this.inflight ??= this.refreshLocked(stale).finally(() => {
-      this.inflight = undefined;
-    });
-    return this.inflight;
-  }
-
-  private refreshLocked(stale: string): Promise<string | null> {
-    return withLock(async () => {
+  /**
+   * A refresh grant, held under the session lock from reading the saved
+   * session to saving the new tokens, so no other tab (or sign-in, or
+   * sign-out) can act on the session in between.
+   */
+  private refreshGrant(input: RequestInfo | URL, init: RequestInit, sent: string | null): Promise<Response> {
+    return withSessionLock(async () => {
       const stored = readSession();
-      if (!stored || stored.id !== this.session.id || !stored.oauth) {
+      if (!stored || stored.id !== this.id || !stored.oauth) {
+        // Signed out, or replaced by another sign-in: never write this session back.
         this.end();
-        return null;
+        return refused();
       }
-      if (stored.accessToken !== stale) {
-        // Another tab already refreshed.
-        this.adopt(stored);
-        return stored.accessToken;
+      if (stored.oauth.refreshToken && stored.oauth.refreshToken !== sent) {
+        // Another tab already spent the token we hold: use what it saved.
+        return tokenResponse(stored);
       }
-      const grant = stored.oauth;
-      if (!grant.refreshToken) {
+      if (Date.now() - this.lastRefreshAt < FRESH_TOKEN_MS) {
+        // The homeserver rejected the token we were just given: stop, don't loop.
         this.end();
-        return null;
+        return refused();
       }
-      const oauth = new OAuth2(metadataFor(grant), { clientId: grant.clientId, deviceId: stored.deviceId }, undefined, {
-        fetchFn: noRedirectFetch,
-      });
-      let tokens;
+
+      let res: Response;
       try {
-        tokens = await oauth.performRefreshTokenGrant(grant.refreshToken);
+        res = await noRedirectFetch(input, init);
       } catch (err) {
-        // A 4xx from the token endpoint means the grant is gone (spec: treat as logout).
-        const status = err instanceof OAuth2HTTPError ? (err.httpStatus ?? 0) : 0;
-        if (status >= 400 && status < 500) {
-          this.end();
-          return null;
-        }
-        throw err;
+        throw err; // Network trouble: the SDK reports a failed refresh and tries again later.
       }
+      if (res.status === 408 || res.status === 429 || res.status >= 500) {
+        // Transient: surface as a network failure, which the SDK doesn't treat as a logout.
+        throw new TypeError(`The token endpoint answered ${res.status}.`);
+      }
+      if (!res.ok) {
+        // Any other refusal is final, whatever shape its body has.
+        let error = "invalid_grant";
+        try {
+          const body = await res.clone().json();
+          if (typeof body?.error === "string") error = body.error;
+        } catch {
+          // Not JSON.
+        }
+        this.end();
+        return refused(res.status >= 400 && res.status < 500 ? res.status : 400, error);
+      }
+
+      let tokens: { access_token?: unknown; refresh_token?: unknown; expires_in?: unknown };
+      try {
+        tokens = await res.clone().json();
+      } catch {
+        throw new TypeError("The token endpoint's answer wasn't JSON.");
+      }
+      if (typeof tokens.access_token !== "string") throw new TypeError("The token endpoint sent no access token.");
       const next: Session = {
         ...stored,
         accessToken: tokens.access_token,
         oauth: {
-          ...grant,
+          ...stored.oauth,
           // Keep the old refresh token if the issuer didn't rotate it.
-          refreshToken: tokens.refresh_token ?? grant.refreshToken,
-          expiresAt: tokens.expires_in ? Date.now() + tokens.expires_in * 1000 : undefined,
+          refreshToken: typeof tokens.refresh_token === "string" ? tokens.refresh_token : stored.oauth.refreshToken,
+          expiresAt: typeof tokens.expires_in === "number" ? Date.now() + tokens.expires_in * 1000 : undefined,
         },
       };
-      // Saved before the lock is released, so no other tab can spend the old refresh token.
-      saveSession(next);
-      this.adopt(next);
-      return next.accessToken;
+      try {
+        saveSession(next);
+      } catch {
+        // The old refresh token is spent and the new one can't be shared:
+        // remove the stale record so no tab spends it again, and end here.
+        try {
+          localStorage.removeItem(STORAGE_KEY);
+        } catch {
+          // Nothing more we can do.
+        }
+        this.end();
+        return refused();
+      }
+      this.lastRefreshAt = Date.now();
+      return res;
     });
   }
 }
 
 /**
- * Revoke an OAuth session's tokens at the issuer. Takes the refresh lock and
- * re-reads the saved session, so it revokes the latest tokens even if
- * another tab just refreshed. Never throws: sign-out goes ahead regardless.
+ * Revoke an OAuth session's tokens at the issuer, under the session lock and
+ * from the saved session, so it revokes the latest tokens even if another
+ * tab just refreshed. Never throws: sign-out goes ahead regardless.
  */
 export async function revokeOAuthSession(session: Session): Promise<void> {
   if (!session.oauth) return;
-  const revoke = async () => {
-    const stored = readSession();
-    const latest = stored && stored.id === session.id && stored.oauth ? stored : session;
-    const grant = latest.oauth!;
-    const oauth = new OAuth2(metadataFor(grant), { clientId: grant.clientId }, undefined, { fetchFn: noRedirectFetch });
-    if (grant.refreshToken) await oauth.revokeToken(grant.refreshToken, "refresh_token").catch(() => {});
-    await oauth.revokeToken(latest.accessToken, "access_token").catch(() => {});
-  };
   try {
-    await (oauthSupported() ? withLock(revoke) : revoke());
+    await withSessionLock(async () => {
+      const stored = readSession();
+      const latest = stored && stored.id === session.id && stored.oauth ? stored : session;
+      const grant = latest.oauth!;
+      const oauth = new OAuth2(metadataFor(grant), { clientId: grant.clientId }, undefined, { fetchFn: noRedirectFetch });
+      if (grant.refreshToken) await oauth.revokeToken(grant.refreshToken, "refresh_token").catch(() => {});
+      await oauth.revokeToken(latest.accessToken, "access_token").catch(() => {});
+    });
   } catch {
     // Ignore: the local session is cleared either way.
   }

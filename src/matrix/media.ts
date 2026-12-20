@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
 import type { MatrixClient } from "matrix-js-sdk";
-import { clientFetch } from "./clientFetch";
 
 // ---------------------------------------------------------------------------
 // Media. Servers on Matrix 1.11+ require authenticated media, so <img src>
@@ -92,8 +91,7 @@ class MediaStore {
   }
 
   private async load(httpUrl: string, kind: MediaKind): Promise<string> {
-    // Through the client's fetch, so an OAuth session's token is refreshed when needed.
-    const res = await clientFetch(this.client)(httpUrl, {
+    const res = await fetch(httpUrl, {
       headers: { Authorization: `Bearer ${this.client.getAccessToken()}` },
       signal: this.abort.signal,
     });

@@ -1,9 +1,16 @@
 import { AutoDiscovery, ClientEvent, HttpApiEvent, SyncState, createClient, type MatrixClient } from "matrix-js-sdk";
 import type { ValidatedAuthMetadata } from "matrix-js-sdk";
 import { disposeMedia } from "./media";
-import { setClientFetch } from "./clientFetch";
 import { OAuthSetupError, OAuthTokens, discoverOAuth, revokeOAuthSession } from "./oauth";
-import { STORAGE_KEY, clearSession, randomId, readSession, saveSession, type Session } from "./storage";
+import {
+  STORAGE_KEY,
+  clearSession,
+  randomId,
+  readSession,
+  saveSession,
+  withSessionLock,
+  type Session,
+} from "./storage";
 import { secureBaseUrl } from "./urls";
 
 export { loadSession, type Session } from "./storage";
@@ -80,7 +87,7 @@ export async function loginWithPassword(baseUrl: string, username: string, passw
     accessToken: res.access_token,
     deviceId: res.device_id,
   };
-  saveSession(session);
+  await withSessionLock(() => saveSession(session));
   return session;
 }
 
@@ -88,7 +95,7 @@ export async function loginWithAccessToken(baseUrl: string, accessToken: string)
   const token = accessToken.trim();
   const who = await createClient({ baseUrl, accessToken: token }).whoami();
   const session: Session = { id: randomId(), baseUrl, userId: who.user_id, accessToken: token, deviceId: who.device_id };
-  saveSession(session);
+  await withSessionLock(() => saveSession(session));
   return session;
 }
 
@@ -109,6 +116,8 @@ export async function startClient(session: Session, onLoggedOut: () => void): Pr
     onLoggedOut();
   };
 
+  // OAuth sessions: the SDK refreshes, and OAuthTokens coordinates its
+  // refresh grants between tabs (see oauth.ts).
   const tokens = session.oauth ? new OAuthTokens(session, end) : null;
   const client = createClient({
     baseUrl: secureBaseUrl(session.baseUrl),
@@ -116,13 +125,16 @@ export async function startClient(session: Session, onLoggedOut: () => void): Pr
     userId: session.userId,
     deviceId: session.deviceId,
     timelineSupport: true,
-    // OAuth sessions refresh through OAuthTokens, never the SDK (see oauth.ts).
-    fetchFn: tokens?.fetch,
+    ...(session.oauth && tokens
+      ? {
+          oauthClientId: session.oauth.clientId,
+          refreshToken: session.oauth.refreshToken,
+          // Saving happens in OAuthTokens, under the session lock, before the SDK sees the tokens.
+          onTokenRefresh: () => {},
+          fetchFn: tokens.fetch,
+        }
+      : {}),
   });
-  if (tokens) {
-    tokens.attach(client);
-    setClientFetch(client, tokens.fetch);
-  }
 
   client.on(HttpApiEvent.SessionLoggedOut, end);
   client.on(ClientEvent.Sync, (state, _prev, data) => {
@@ -131,12 +143,15 @@ export async function startClient(session: Session, onLoggedOut: () => void): Pr
   });
 
   // Other tabs: a sign-out, or a sign-in as someone else, ends this session
-  // here too; a refresh there gives us the new tokens.
+  // here too, and stops anything more going out with its tokens. (A refresh
+  // there needs nothing here: our next refresh picks up what it saved.)
   const onStorage = (e: StorageEvent) => {
     if (e.key !== STORAGE_KEY && e.key !== null) return;
     const stored = readSession();
-    if (!stored || stored.id !== session.id) end();
-    else if (tokens) tokens.adopt(stored);
+    if (!stored || stored.id !== session.id) {
+      if (tokens) tokens.end();
+      else end();
+    }
   };
   window.addEventListener("storage", onStorage);
   teardowns.set(client, () => window.removeEventListener("storage", onStorage));
@@ -166,7 +181,7 @@ export function endSessionLocally(client: MatrixClient | null, sessionId: string
     stopClient(client);
     disposeMedia(client);
   }
-  clearSession(sessionId);
+  void withSessionLock(() => clearSession(sessionId));
 }
 
 export async function signOut(client: MatrixClient | null, session: Session) {

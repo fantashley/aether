@@ -1,6 +1,21 @@
 import { secureBaseUrl, secureUrl } from "./urls";
 
 export const STORAGE_KEY = "aether.session";
+const LOCK_NAME = "aether.session";
+
+/**
+ * Run `fn` holding the origin-wide session lock. Every change to the saved
+ * session goes through it (sign-ins, refreshes, revocation, clearing), so a
+ * refresh in one tab can never overwrite a sign-in or sign-out from another.
+ * Browsers without Web Locks run `fn` directly; they can't hold an OAuth
+ * session (see oauthSupported), so nothing there needs coordinating.
+ */
+export function withSessionLock<T>(fn: () => T | Promise<T>): Promise<T> {
+  if (typeof navigator !== "undefined" && navigator.locks) {
+    return navigator.locks.request(LOCK_NAME, { mode: "exclusive" }, async () => fn()) as Promise<T>;
+  }
+  return Promise.resolve().then(fn);
+}
 
 /** What an OAuth (next-gen auth) session needs to refresh and revoke its tokens. */
 export interface OAuthGrant {
