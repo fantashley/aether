@@ -45,10 +45,12 @@ describe("formattedHtml", () => {
 
   it("removes scripts, event handlers and dangerous URLs", () => {
     const out = html(
-      `<b>ok</b><script>alert(1)</script><img src=x onerror=alert(1)><a href="javascript:alert(1)">x</a><iframe src="https://e"></iframe>`,
+      `<b onclick="alert(1)">ok</b><script>alert(1)</script><img src=x onerror=alert(1)><a href="javascript:alert(1)" onmouseover="alert(1)">x</a><iframe src="https://e"></iframe>`,
     )!;
+    // Allowed tags stay, but lose their event handlers.
     expect(out).toContain("<b>ok</b>");
-    expect(out).not.toMatch(/script|onerror|javascript:|iframe|<img/i);
+    expect(out).toContain("<a ");
+    expect(out).not.toMatch(/script|onclick|onerror|onmouseover|javascript:|iframe|<img/i);
   });
 
   it("opens links in a new tab without a referrer", () => {

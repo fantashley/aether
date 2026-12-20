@@ -6,7 +6,7 @@ Built with React, TypeScript, Vite and [matrix-js-sdk](https://github.com/matrix
 
 ## Run it
 
-Needs Node 22 or newer (`.nvmrc` pins 24).
+Needs Node 22.22.2+ or 24.15+ (the test tools require it; `.nvmrc` pins 24, so `nvm use` gets a recent enough one).
 
 ```bash
 nvm use
