@@ -112,11 +112,15 @@ class MediaStore {
     return URL.createObjectURL(new Blob([blob], { type: "application/octet-stream" }));
   }
 
-  /** Drop a cached blob that turned out to be unusable (it won't decode), so the next acquire refetches. */
-  evict(httpUrl: string, kind: MediaKind) {
+  /**
+   * Drop a cached blob that turned out to be unusable (it won't decode), so
+   * the next acquire refetches. Only if it is still that blob: another
+   * consumer may already have evicted it and fetched a fresh one.
+   */
+  evict(httpUrl: string, kind: MediaKind, blobUrl: string) {
     const key = `${kind} ${httpUrl}`;
     const e = this.entries.get(key);
-    if (!e) return;
+    if (!e || e.url !== blobUrl) return;
     this.entries.delete(key);
     if (e.timer) clearTimeout(e.timer);
     if (e.url) URL.revokeObjectURL(e.url);
@@ -259,7 +263,7 @@ export function useMxcMedia(client: MatrixClient, mxc: unknown, kind: MediaKind,
       url,
       broken: () => {
         // Evict the bad blob so a retry refetches it rather than reusing it.
-        storeFor(client).evict(httpUrl, kind);
+        storeFor(client).evict(httpUrl, kind, url);
         setResult({ error: new Error("image could not be decoded") });
       },
     };
