@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { EventStatus, EventType, MsgType, RelationType, type MatrixEvent, type Room } from "matrix-js-sdk";
-import { useClient, useMxcUrl } from "../matrix/hooks";
+import { useClient } from "../matrix/hooks";
+import { useMxcUrl } from "../matrix/media";
 import {
   colourSlot,
   formatTime,
@@ -33,15 +34,43 @@ export function Message({ room, event, continuation, onReply }: Props) {
   const eventId = event.getId();
   const canAct = !!eventId && !eventId.startsWith("~") && !event.isRedacted() && !event.status;
 
-  async function react(key: string) {
+  const [actionError, setActionError] = useState<{ text: string; retry(): void } | null>(null);
+
+  /**
+   * Run a reaction or deletion. These have local echoes that the timeline
+   * hides, so the "Not sent" controls never show for them: on failure, drop
+   * the echo (so the reaction or pending deletion is reverted) and offer a retry.
+   */
+  async function act(failure: string, run: () => Promise<unknown>) {
+    setActionError(null);
+    try {
+      await run();
+    } catch (err) {
+      const echo = (err as { event?: MatrixEvent }).event;
+      if (echo?.status === EventStatus.NOT_SENT) {
+        try {
+          client.cancelPendingEvent(echo);
+        } catch {
+          // Already gone.
+        }
+      }
+      setActionError({ text: failure, retry: () => void act(failure, run) });
+    }
+  }
+
+  function react(key: string) {
     setPicking(false);
     if (!eventId) return;
     const mine = myReaction(room, eventId, key, client.getUserId()!);
-    if (mine) await client.redactEvent(room.roomId, mine.getId()!);
-    else
-      await client.sendEvent(room.roomId, EventType.Reaction, {
-        "m.relates_to": { rel_type: RelationType.Annotation, event_id: eventId, key },
-      });
+    if (mine?.getId() && !mine.status) {
+      void act(`Couldn't remove your ${key} reaction.`, () => client.redactEvent(room.roomId, mine.getId()!));
+    } else if (!mine) {
+      void act(`Couldn't react with ${key}.`, () =>
+        client.sendEvent(room.roomId, EventType.Reaction, {
+          "m.relates_to": { rel_type: RelationType.Annotation, event_id: eventId, key },
+        }),
+      );
+    }
   }
 
   return (
@@ -85,6 +114,18 @@ export function Message({ room, event, continuation, onReply }: Props) {
             </button>
           </p>
         )}
+        {actionError && (
+          <p className="msg-failed" role="alert">
+            {actionError.text}{" "}
+            <button className="btn-link" onClick={actionError.retry}>
+              Try again
+            </button>{" "}
+            or{" "}
+            <button className="btn-link" onClick={() => setActionError(null)}>
+              dismiss
+            </button>
+          </p>
+        )}
         {eventId && <Reactions room={room} eventId={eventId} onToggle={react} />}
       </div>
 
@@ -100,7 +141,8 @@ export function Message({ room, event, continuation, onReply }: Props) {
             <button
               className="icon-btn danger"
               onClick={() => {
-                if (confirm("Delete this message for everyone?")) client.redactEvent(room.roomId, eventId!);
+                if (confirm("Delete this message for everyone?"))
+                  void act("Couldn't delete this message.", () => client.redactEvent(room.roomId, eventId!));
               }}
               aria-label="Delete"
               title="Delete"
@@ -137,6 +179,8 @@ function Reactions({ room, eventId, onToggle }: { room: Room; eventId: string; o
   return (
     <div className="msg-reactions">
       {sorted.map(([key, set]) => {
+        // Keys come from other people's events: only render real strings.
+        if (typeof key !== "string") return null;
         const live = [...set].filter((e) => !e.isRedacted());
         if (!live.length) return null;
         const mine = live.some((e) => e.getSender() === client.getUserId());
@@ -177,6 +221,7 @@ function MessageBody({ room, event }: { room: Room; event: MatrixEvent }) {
     return <p className="msg-muted">Encrypted message. Aether can't decrypt messages yet.</p>;
 
   const content = event.getContent();
+  const isReply = !!replyTargetId(event);
   if (event.getType() === EventType.Sticker) return <ImageBody content={content} />;
 
   switch (content.msgtype) {
@@ -189,19 +234,19 @@ function MessageBody({ room, event }: { room: Room; event: MatrixEvent }) {
     case MsgType.Emote:
       return (
         <p className="msg-text msg-emote">
-          * {senderName(room, event.getSender() ?? "")} <TextBody content={content} />
+          * {senderName(room, event.getSender() ?? "")} <TextBody content={content} isReply={isReply} />
         </p>
       );
     case MsgType.Notice:
       return (
         <div className="msg-text msg-notice">
-          <TextBody content={content} />
+          <TextBody content={content} isReply={isReply} />
         </div>
       );
     default:
       return (
         <div className="msg-text">
-          <TextBody content={content} />
+          <TextBody content={content} isReply={isReply} />
         </div>
       );
   }
@@ -210,10 +255,10 @@ function MessageBody({ room, event }: { room: Room; event: MatrixEvent }) {
 const URL_RE = /(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g;
 const EMOJI_ONLY = /^(?:\p{Extended_Pictographic}|\p{Emoji_Component}|\u200d|\ufe0f|\s){1,12}$/u;
 
-function TextBody({ content }: { content: Record<string, unknown> }) {
+function TextBody({ content, isReply }: { content: Record<string, unknown>; isReply: boolean }) {
   const html = formattedHtml(content);
   if (html) return <span className="rich" dangerouslySetInnerHTML={{ __html: html }} />;
-  const body = stripReplyFallback(String(content.body ?? ""));
+  const body = stripReplyFallback(text(content.body), isReply);
   const big = EMOJI_ONLY.test(body) && /\p{Extended_Pictographic}/u.test(body);
   const parts = body.split(URL_RE);
   return (
@@ -231,36 +276,59 @@ function TextBody({ content }: { content: Record<string, unknown> }) {
   );
 }
 
+/** Event content is untrusted: read fields by their runtime type, not a type assertion. */
+function text(v: unknown, fallback = ""): string {
+  return typeof v === "string" ? v : fallback;
+}
+function num(v: unknown): number | undefined {
+  return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : undefined;
+}
+function infoOf(content: Record<string, unknown>): Record<string, unknown> {
+  return content.info && typeof content.info === "object" ? (content.info as Record<string, unknown>) : {};
+}
+
 function ImageBody({ content }: { content: Record<string, unknown> }) {
   const client = useClient();
-  const info = (content.info ?? {}) as { w?: number; h?: number; thumbnail_url?: string };
-  const mxc = (info.thumbnail_url ?? content.url) as string | undefined;
+  const info = infoOf(content);
+  const url = typeof content.url === "string" ? content.url : undefined;
+  const thumbMxc = typeof info.thumbnail_url === "string" ? info.thumbnail_url : url;
+  const iw = num(info.w);
+  const ih = num(info.h);
   const maxW = 360;
   const maxH = 320;
-  const scale = info.w && info.h ? Math.min(1, maxW / info.w, maxH / info.h) : 1;
-  const w = info.w ? Math.round(info.w * scale) : undefined;
-  const h = info.h ? Math.round(info.h * scale) : undefined;
-  const thumb = useMxcUrl(client, mxc, { width: 720, height: 640, method: "scale" });
-  const full = useMxcUrl(client, content.url as string | undefined);
+  const scale = iw && ih ? Math.min(1, maxW / iw, maxH / ih) : 1;
+  const w = iw ? Math.round(iw * scale) : undefined;
+  const h = ih ? Math.round(ih * scale) : undefined;
+  const thumb = useMxcUrl(client, thumbMxc, "image", { width: 720, height: 640, method: "scale" });
+  // The original is only linked once it has checked out as a plain raster image.
+  const full = useMxcUrl(client, url, "image");
 
-  if (!content.url) return <p className="msg-muted">Encrypted image. Aether can't decrypt media yet.</p>;
+  if (!url) return <p className="msg-muted">Encrypted image. Aether can't decrypt media yet.</p>;
   return (
-    <a className="msg-image" href={full ?? undefined} target="_blank" rel="noreferrer" style={{ width: w, aspectRatio: w && h ? `${w} / ${h}` : undefined }}>
-      {thumb ? <img src={thumb} alt={String(content.body ?? "Image")} /> : <span className="msg-image-loading" />}
+    <a
+      className="msg-image"
+      href={full ?? undefined}
+      target="_blank"
+      rel="noreferrer noopener"
+      style={{ width: w, aspectRatio: w && h ? `${w} / ${h}` : undefined }}
+    >
+      {thumb ? <img src={thumb} alt={text(content.body, "Image")} /> : <span className="msg-image-loading" />}
     </a>
   );
 }
 
 function FileBody({ content }: { content: Record<string, unknown> }) {
   const client = useClient();
-  const url = useMxcUrl(client, content.url as string | undefined);
-  const info = (content.info ?? {}) as { size?: number };
-  const size = info.size ? ` (${(info.size / 1024 / 1024).toFixed(info.size > 10_485_760 ? 0 : 1)} MB)` : "";
+  // Always an inert download: never opened in a tab on Aether's origin.
+  const url = useMxcUrl(client, content.url, "download");
+  const bytes = num(infoOf(content).size);
+  const size = bytes ? ` (${(bytes / 1024 / 1024).toFixed(bytes > 10_485_760 ? 0 : 1)} MB)` : "";
+  const name = text(content.body, "file");
   return (
-    <a className="msg-file" href={url ?? undefined} download={String(content.body ?? "file")}>
+    <a className="msg-file" href={url ?? undefined} download={name}>
       <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden><path d="M7 3h7l5 5v13H7zM14 3v5h5" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round"/></svg>
       <span>
-        <strong>{String(content.body ?? "File")}</strong>
+        <strong>{name}</strong>
         <small>{url ? `Download${size}` : "Preparing…"}</small>
       </span>
     </a>

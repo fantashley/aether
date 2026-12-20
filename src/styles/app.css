@@ -14,6 +14,8 @@
   animation: breathe 2.4s ease-in-out infinite;
 }
 @keyframes breathe { 50% { transform: scale(0.86); opacity: 0.7; } }
+.splash p { max-width: 46ch; text-align: center; }
+.splash-actions { display: flex; gap: 10px; justify-content: center; }
 
 .login-card {
   width: min(400px, 100%);

@@ -16,6 +16,8 @@ npm run dev
 
 Then open http://localhost:5173 and sign in with a homeserver, username and password, or an access token.
 
+Aether only talks to homeservers over HTTPS. The one exception is a homeserver on your own machine (`localhost`, `127.0.0.1` or `[::1]`), which may use plain HTTP for development. If a domain's `.well-known/matrix/client` can't be fetched or is invalid, sign-in stops rather than guessing; enter the homeserver's full `https://` address instead.
+
 ## What works
 
 - Password or access-token sign-in, with homeserver discovery

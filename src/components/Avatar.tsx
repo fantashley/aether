@@ -1,5 +1,6 @@
 import type { Room } from "matrix-js-sdk";
-import { useClient, useMxcUrl } from "../matrix/hooks";
+import { useClient } from "../matrix/hooks";
+import { useMxcUrl } from "../matrix/media";
 import { colourSlot } from "../matrix/events";
 
 interface Props {
@@ -13,7 +14,7 @@ interface Props {
 export function Avatar({ id, name, mxc, size = 36, shape = "circle" }: Props) {
   const client = useClient();
   const px = Math.round(size * (window.devicePixelRatio || 1));
-  const url = useMxcUrl(client, mxc, { width: px, height: px, method: "crop" });
+  const url = useMxcUrl(client, mxc, "image", { width: px, height: px, method: "crop" });
   const initial = name.replace(/^[@#!+]/, "").trim().charAt(0).toUpperCase() || "?";
   return (
     <span

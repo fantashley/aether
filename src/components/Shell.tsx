@@ -20,8 +20,14 @@ export function Shell({ onSignOut }: { onSignOut(): void }) {
   }, [roomId]);
 
   if (sync === null || (sync !== SyncState.Prepared && sync !== SyncState.Syncing && sync !== SyncState.Catchup && sync !== SyncState.Reconnecting)) {
-    if (sync === SyncState.Error) return <Splash text="Can't reach your homeserver. Retrying…" />;
-    return <Splash text="Syncing your rooms" />;
+    // Sign-out stays reachable here: the sidebar's button isn't shown until the first sync.
+    const signOut = (
+      <button className="btn btn-sm" onClick={onSignOut}>
+        Sign out
+      </button>
+    );
+    if (sync === SyncState.Error) return <Splash text="Can't reach your homeserver. Retrying…">{signOut}</Splash>;
+    return <Splash text="Syncing your rooms">{signOut}</Splash>;
   }
 
   const room = roomId ? client.getRoom(roomId) : null;

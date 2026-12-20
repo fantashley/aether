@@ -5,8 +5,12 @@ export function senderName(room: Room, userId: string): string {
   return room.getMember(userId)?.name ?? userId;
 }
 
-/** Strip the legacy "> <@user> quoted text" reply fallback from plain bodies. */
-export function stripReplyFallback(body: string): string {
+/**
+ * Strip the legacy "> <@user> quoted text" reply fallback from a plain body.
+ * Only replies carry one: anything else starting with "> " is a real quote.
+ */
+export function stripReplyFallback(body: string, isReply: boolean): string {
+  if (!isReply || !body.startsWith("> <")) return body;
   const lines = body.split("\n");
   let i = 0;
   while (i < lines.length && lines[i].startsWith("> ")) i++;
@@ -39,8 +43,9 @@ export function formattedHtml(content: Record<string, unknown>): string | null {
 }
 
 export function replyTargetId(event: MatrixEvent): string | undefined {
-  const rel = event.getWireContent()["m.relates_to"] as { "m.in_reply_to"?: { event_id?: string } } | undefined;
-  return rel?.["m.in_reply_to"]?.event_id;
+  const rel = event.getWireContent()["m.relates_to"] as { "m.in_reply_to"?: { event_id?: unknown } } | undefined;
+  const id = rel?.["m.in_reply_to"]?.event_id;
+  return typeof id === "string" && id ? id : undefined;
 }
 
 /** One-line preview of a message, for replies and the room list. */
@@ -60,7 +65,7 @@ export function previewText(event: MatrixEvent | undefined): string {
       return `File: ${content.body ?? ""}`;
   }
   if (event.getType() === EventType.Sticker) return "Sticker";
-  return stripReplyFallback(String(content.body ?? "")).split("\n")[0];
+  return stripReplyFallback(String(content.body ?? ""), !!replyTargetId(event)).split("\n")[0];
 }
 
 export function isEdit(event: MatrixEvent): boolean {

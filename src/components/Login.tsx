@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { loginWithAccessToken, loginWithPassword, type Session } from "../matrix/session";
 
-export function Login({ onSignedIn }: { onSignedIn(s: Session): void }) {
+export function Login({ onSignedIn, notice }: { onSignedIn(s: Session): void; notice?: string | null }) {
   const [mode, setMode] = useState<"password" | "token">("password");
   const [homeserver, setHomeserver] = useState("matrix.org");
   const [username, setUsername] = useState("");
@@ -34,6 +34,11 @@ export function Login({ onSignedIn }: { onSignedIn(s: Session): void }) {
       <form className="login-card" onSubmit={submit}>
         <h1 className="login-title">Aether</h1>
         <p className="login-sub">Sign in to your Matrix account.</p>
+        {notice && !error && (
+          <p className="form-error" role="status">
+            {notice}
+          </p>
+        )}
 
         <label className="field">
           <span>Homeserver</span>
