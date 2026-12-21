@@ -185,7 +185,7 @@ function InviteToSpace({ space, onClose }: { space: Room; onClose(): void }) {
       <div className="dialog" onClick={(e) => e.stopPropagation()}>
         <h2>Invite to {space.name}</h2>
         <p className="muted">They'll be invited to the space. Rooms in it that let space members in, they can join from there.</p>
-        <InviteForm room={space} />
+        <InviteForm room={space} autoFocus />
         <div className="dialog-actions">
           <button className="btn btn-sm" onClick={onClose}>
             Done
