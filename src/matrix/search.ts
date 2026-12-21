@@ -50,7 +50,12 @@ function message(raw: unknown, roomId: string): Raw | null {
   return e.type === EventType.RoomMessage && messageContent(e.content) ? e : null;
 }
 
-/** If `e` is an edit, the message it edits and its new content. */
+/** Whether `e` claims to replace another event, well-formed or not. */
+function isReplacement(e: Raw): boolean {
+  return obj(obj(e.content)?.["m.relates_to"])?.rel_type === RelationType.Replace;
+}
+
+/** If `e` is a well-formed edit, the message it edits and its new content. */
 function editOf(e: Raw): { target: string; content: { msgtype: string; body: string } } | null {
   const content = obj(e.content)!;
   const rel = obj(content["m.relates_to"]);
@@ -120,6 +125,8 @@ export async function searchRoom(
     const e = message(obj(r)?.result, room.roomId);
     if (!e) continue;
     const edit = editOf(e);
+    // A malformed edit isn't a message of its own: leave it out.
+    if (!edit && isReplacement(e)) continue;
     let original: Raw | null = e;
     if (edit) {
       if (seen.has(edit.target)) continue;
@@ -131,7 +138,7 @@ export async function searchRoom(
       }
       if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
       // Only an edit of the sender's own, unedited-by-relation message counts.
-      if (!original || original.sender !== e.sender || editOf(original)) continue;
+      if (!original || original.sender !== e.sender || isReplacement(original)) continue;
     }
     const hit = asItReadsNow(original, room.roomId);
     if (seen.has(hit.id)) continue;

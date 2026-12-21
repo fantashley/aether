@@ -105,6 +105,8 @@ describe("searching a room", () => {
             { result: msg("$nobody", { content: { msgtype: "m.text", body: 5 } }) },
             { result: msg("$notype", { content: { body: "no msgtype" } }) },
             { result: msg("$badtype", { content: { msgtype: 3, body: "bad msgtype" } }) },
+            { result: msg("$badedit", { content: { msgtype: "m.text", body: "* fallback", "m.relates_to": { rel_type: "m.replace", event_id: "$ok" } } }) },
+            { result: msg("$badedit2", { content: { msgtype: "m.text", body: "* fb", "m.new_content": { body: 1 }, "m.relates_to": { rel_type: "m.replace", event_id: "$ok" } } }) },
             { result: null },
             null,
             { result: msg("$nots", { origin_server_ts: "yesterday" }) },
