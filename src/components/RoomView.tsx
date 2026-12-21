@@ -380,22 +380,29 @@ export function RoomView({
   // history, back to the latest; at the latest but scrolled up, down to it.
   // Once per message (its echo is updated as it's sent), and only for a new
   // message: not an edit, a reaction or a deletion of an older one.
+  // Kept across views, so a message's later updates never count again,
+  // after the jump back from history or on going into history meanwhile.
+  const sentSeen = useRef(new WeakSet<MatrixEvent>());
   useEffect(() => {
-    const seen = new WeakSet<MatrixEvent>();
+    const seen = sentSeen.current;
     const onEcho = (event: MatrixEvent, r: Room) => {
       if (r.roomId !== room.roomId || event.getSender() !== client.getUserId()) return;
       // Not a reply sent in a thread: that shows in the thread, not here.
       if (threadIdOf(event) || timelineKind(event) !== "message" || seen.has(event)) return;
       seen.add(event);
       if (!atPresent) return jumpToLatest();
-      anchor.current = null;
-      requestAnimationFrame(() => scroller.current?.scrollTo({ top: 0, behavior: "smooth" }));
+      // At once, not smoothly: the place-keeper (anchor, above) would put
+      // a smooth scroll back as the message's next update re-renders. At
+      // the bottom it keeps no place, and the view follows the message.
+      const el = scroller.current;
+      if (el) el.scrollTop = 0;
+      noteAnchor();
     };
     client.on(RoomEvent.LocalEchoUpdated, onEcho);
     return () => {
       client.off(RoomEvent.LocalEchoUpdated, onEcho);
     };
-  }, [client, room, atPresent, jumpToLatest]);
+  }, [client, room, atPresent, jumpToLatest, noteAnchor]);
 
   // Away from the present, keep loading while the bottom is in reach (a
   // short stretch, a tall window), until the present or a stall.

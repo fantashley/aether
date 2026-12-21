@@ -450,10 +450,21 @@ describe("jumping to a date", () => {
       (client as unknown as EventEmitter).emit("Room.localEchoUpdated", echo("$root"), room);
     });
     expect(latestButton()).toBeTruthy();
+    const sent = echo();
     await act(async () => {
-      (client as unknown as EventEmitter).emit("Room.localEchoUpdated", echo(), room);
+      (client as unknown as EventEmitter).emit("Room.localEchoUpdated", sent, room);
     });
     expect(latestButton()).toBeNull();
+    // Back at the latest, that message's later updates don't pull you down
+    // again once you've scrolled up.
+    await flush();
+    const el = document.querySelector(".timeline-scroller") as HTMLElement;
+    el.scrollTop = -300;
+    fireEvent.scroll(el);
+    await act(async () => {
+      (client as unknown as EventEmitter).emit("Room.localEchoUpdated", sent, room);
+    });
+    expect(el.scrollTop).toBe(-300);
   });
 
   it("drops a jump still loading when the room view closes, leaving no window behind", async () => {
@@ -607,17 +618,20 @@ describe("jumping to the bottom (#130)", () => {
     const el = scrollTo(-300);
     const mine = (id: string, type = "m.room.message") =>
       Object.assign(msg(id), { getSender: () => "@me:hs", getType: () => type, threadRootId: undefined, isThreadRoot: false });
-    const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
-      cb(0);
-      return 0;
-    });
     const sent = mine("~1");
     await act(async () => {
       (client as unknown as EventEmitter).emit("Room.localEchoUpdated", sent, room);
     });
-    expect(el.scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
-    (el.scrollTo as ReturnType<typeof vi.fn>).mockClear();
+    // At once, and the place-keeper doesn't put it back as the message
+    // re-renders (it arrives, then its update).
+    expect(el.scrollTop).toBe(0);
+    next.live = [msg("$live1"), msg("$live2"), sent];
+    await act(async () => {
+      (client as unknown as EventEmitter).emit("Room.timelineReset", room);
+    });
+    expect(el.scrollTop).toBe(0);
     // The same message's later updates (sent, say) don't pull you down again.
+    scrollTo(-300);
     await act(async () => {
       (client as unknown as EventEmitter).emit("Room.localEchoUpdated", sent, room);
     });
@@ -625,8 +639,7 @@ describe("jumping to the bottom (#130)", () => {
     await act(async () => {
       (client as unknown as EventEmitter).emit("Room.localEchoUpdated", mine("~2", "m.reaction"), room);
     });
-    expect(el.scrollTo).not.toHaveBeenCalled();
-    raf.mockRestore();
+    expect(el.scrollTop).toBe(-300);
   });
 
   it("counts others' messages that arrive while you're away", async () => {
