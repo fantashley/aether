@@ -44,12 +44,13 @@ function setup(event: MatrixEvent, opts: { threads?: boolean; thread?: Partial<T
     relations: { getChildEventsForEvent: () => undefined },
   }) as unknown as Room;
   const onOpenThread = vi.fn();
-  render(
+  const ui = () => (
     <ClientContext.Provider value={client}>
       <Message room={room} event={event} continuation={false} onReply={() => {}} onEdit={() => {}} onOpenThread={onOpenThread} />
-    </ClientContext.Provider>,
+    </ClientContext.Provider>
   );
-  return { client, onOpenThread };
+  const { rerender } = render(ui());
+  return { client, onOpenThread, rerender: () => rerender(ui()) };
 }
 
 describe("threads on a message", () => {
@@ -87,5 +88,33 @@ describe("threads on a message", () => {
       fireEvent.click(screen.getAllByRole("button", { name: /👍/ })[0]);
     });
     expect(client.sendEvent).toHaveBeenCalledWith("!r", "$root", "m.reaction", { "m.relates_to": { rel_type: "m.annotation", event_id: "$r", key: "👍" } }, "txn");
+  });
+});
+
+vi.mock("./ForwardDialog", () => ({ ForwardDialog: () => <div role="dialog" aria-label="Forward message" /> }));
+
+describe("forwarding a message", () => {
+  it("offers Forward on a sent message, opening the dialog", () => {
+    setup(message("$m"));
+    fireEvent.click(screen.getByRole("button", { name: "Forward" }));
+    expect(screen.getByRole("dialog", { name: "Forward message" })).toBeTruthy();
+  });
+
+  it("closes the dialog if the message is deleted while it's open", () => {
+    const e = message("$m");
+    const { rerender } = setup(e);
+    fireEvent.click(screen.getByRole("button", { name: "Forward" }));
+    expect(screen.getByRole("dialog", { name: "Forward message" })).toBeTruthy();
+    // The timeline re-renders the message once it's redacted.
+    e.makeRedacted(new MatrixEvent({ type: "m.room.redaction", redacts: "$m", event_id: "$x" }), { getMember: () => null } as unknown as Room);
+    rerender();
+    expect(screen.queryByRole("dialog", { name: "Forward message" })).toBeNull();
+  });
+
+  it("doesn't offer it on a deleted message", () => {
+    const e = message("$m");
+    e.makeRedacted(new MatrixEvent({ type: "m.room.redaction", redacts: "$m", event_id: "$x" }), { getMember: () => null } as unknown as Room);
+    setup(e);
+    expect(screen.queryByRole("button", { name: "Forward" })).toBeNull();
   });
 });

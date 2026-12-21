@@ -25,6 +25,8 @@ import { undecryptedText } from "../matrix/crypto";
 import { Avatar } from "./Avatar";
 import { canReplyInThread, threadIdOf, threadsOn } from "../matrix/threads";
 import { ThreadSummaryLine } from "./ThreadSummary";
+import { ForwardDialog } from "./ForwardDialog";
+import { canForward } from "../matrix/forward";
 
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "😮", "🙏"];
 
@@ -127,6 +129,8 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
 
   const quotable = !!onQuote && QUOTABLE.has(event.getContent().msgtype as string) && !event.isRedacted();
   const editable = canEdit(event, client.getUserId());
+  const forwardable = canForward(event) && !sending && !failed;
+  const [forwarding, setForwarding] = useState(false);
   function deleteMessage() {
     if (confirm("Delete this message for everyone?"))
       void act("Couldn't delete this message.", (txnId) => client.redactEvent(room.roomId, inThread, eventId!, txnId));
@@ -165,6 +169,7 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
         ? [{ label: "Copy text", onSelect: () => void navigator.clipboard?.writeText(editableBody(event)) }]
         : []),
     { label: "Copy link", onSelect: copyLink },
+    ...(forwardable ? [{ label: "Forward…", onSelect: () => setForwarding(true) }] : []),
     ...(editable ? [{ label: "Edit", onSelect: () => onEdit(event) }] : []),
     ...(own ? [{ label: "Delete", onSelect: deleteMessage, danger: true, separator: true }] : []),
   ];
@@ -193,6 +198,11 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
       {quotable && (
         <button className="icon-btn" onClick={() => onQuote!(event)} aria-label="Quote" data-tip="Quote">
           <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M5 17.5c0-4 1.2-7.3 4.5-9.5M12.5 17.5c0-4 1.2-7.3 4.5-9.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/><circle cx="7" cy="16" r="2.2" fill="currentColor"/><circle cx="14.5" cy="16" r="2.2" fill="currentColor"/></svg>
+        </button>
+      )}
+      {forwardable && (
+        <button className="icon-btn" onClick={() => setForwarding(true)} aria-label="Forward" data-tip="Forward">
+          <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M14 7l5 5-5 5M18.5 12H10a5 5 0 0 0-5 5v1" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
         </button>
       )}
       <button className="icon-btn" onClick={copyLink} aria-label={copied ? "Link copied" : "Copy link"} data-tip={copied ? "Link copied" : "Copy link"}>
@@ -311,6 +321,8 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
           onClose={() => setPickerAnchor(null)}
         />
       )}
+      {/* Gone as soon as the message can't be forwarded any more (deleted meanwhile, say). */}
+      {forwarding && forwardable && <ForwardDialog event={event} onClose={() => setForwarding(false)} />}
     </article>
   );
 }

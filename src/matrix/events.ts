@@ -20,7 +20,8 @@ export function senderName(room: Room, userId: string): string {
  * Only replies carry one: anything else starting with "> " is a real quote.
  */
 export function stripReplyFallback(body: string, isReply: boolean): string {
-  if (!isReply || !body.startsWith("> <")) return body;
+  // "> * <" is the fallback quoting an emote.
+  if (!isReply || !(body.startsWith("> <") || body.startsWith("> * <"))) return body;
   const lines = body.split("\n");
   let i = 0;
   while (i < lines.length && lines[i].startsWith("> ")) i++;
