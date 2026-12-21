@@ -12,16 +12,24 @@ interface ViewportWindow {
   innerHeight: number;
   scrollY: number;
   scrollTo(x: number, y: number): void;
-  visualViewport?: (EventTarget & { height: number; scale: number; offsetTop: number }) | null;
+  visualViewport?: (EventTarget & { width: number; height: number; scale: number; offsetTop: number }) | null;
 }
 
 /** Keep the app inside the visible viewport while the keyboard is open. Returns a function that stops. */
 export function fitToKeyboard(win: ViewportWindow = window, root: HTMLElement = document.documentElement): () => void {
   const vv = win.visualViewport;
   if (!vv) return () => {};
+  // The screen's full height, at each width (turning the phone changes
+  // both): the tallest the visible part has been, or the window, if taller.
+  // Not the window alone: in a home-screen app iOS shrinks the window's
+  // height with the keyboard as well, so the two would never differ.
+  const tallest = new Map<number, number>();
   const apply = () => {
+    const width = Math.round(vv.width);
+    const full = Math.max(tallest.get(width) ?? 0, vv.height, win.innerHeight);
+    if (vv.scale < 1.01) tallest.set(width, full);
     // Zooming in also shrinks the visual viewport: that isn't the keyboard.
-    const open = vv.scale < 1.01 && win.innerHeight - vv.height > KEYBOARD_MIN;
+    const open = vv.scale < 1.01 && full - vv.height > KEYBOARD_MIN;
     root.classList.toggle("keyboard-open", open);
     if (open) {
       // iOS may scroll the page, or pan the visible part down within it
