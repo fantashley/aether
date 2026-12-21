@@ -8,12 +8,12 @@ import { NewChat } from "./NewChat";
 
 const GROUP_TITLES: Record<RoomGroup, string> = {
   invites: "Invites",
-  favourites: "Favourites",
+  favorites: "Favorites",
   people: "People",
   rooms: "Rooms",
   low: "Low priority",
 };
-const ORDER: RoomGroup[] = ["invites", "favourites", "people", "rooms", "low"];
+const ORDER: RoomGroup[] = ["invites", "favorites", "people", "rooms", "low"];
 
 interface Props {
   rooms: RoomSummary[];

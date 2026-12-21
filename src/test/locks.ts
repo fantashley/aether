@@ -1,7 +1,7 @@
 import { vi } from "vitest";
 
 /**
- * Web Locks (missing from jsdom), serialising like the real thing, and like
+ * Web Locks (missing from jsdom), serializing like the real thing, and like
  * it granting the lock in a later task, not within the caller's microtasks.
  */
 export function installLocks() {

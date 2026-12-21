@@ -40,7 +40,7 @@ const ALLOWED_TAGS = [
   "table", "thead", "tbody", "tr", "th", "td", "caption", "pre", "span", "details", "summary",
 ];
 
-/** Sanitised HTML for formatted messages, or null when the body is plain text. */
+/** Sanitized HTML for formatted messages, or null when the body is plain text. */
 export function formattedHtml(content: Record<string, unknown>): string | null {
   if (content.format !== "org.matrix.custom.html" || typeof content.formatted_body !== "string") return null;
   const withoutReply = content.formatted_body.replace(/<mx-reply>[\s\S]*?<\/mx-reply>/gi, "");
@@ -226,8 +226,8 @@ export function formatTime(ts: number): string {
   return new Date(ts).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 
-/** Stable colour slot (1–6) for a user, used for avatars and names. */
-export function colourSlot(id: string): number {
+/** Stable color slot (1–6) for a user, used for avatars and names. */
+export function colorSlot(id: string): number {
   let h = 0;
   for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0;
   return (Math.abs(h) % 6) + 1;

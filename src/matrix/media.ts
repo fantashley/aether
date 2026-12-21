@@ -406,14 +406,14 @@ export function useMxcMedia(
   useEffect(() => {
     const store = storeFor(client);
     if (!httpUrl || store.disposed) return;
-    let cancelled = false;
+    let canceled = false;
     const { promise, release } = store.acquire(httpUrl, kind, source ?? undefined, maxBytes);
     promise.then(
-      (url) => !cancelled && setResult({ url }),
-      (error) => !cancelled && setResult({ error }),
+      (url) => !canceled && setResult({ url }),
+      (error) => !canceled && setResult({ error }),
     );
     return () => {
-      cancelled = true;
+      canceled = true;
       release();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

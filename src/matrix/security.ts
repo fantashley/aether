@@ -23,7 +23,7 @@ export type Dialog =
   | { step: "ready"; starting: boolean } // Both ready; this side may start comparing.
   | { step: "emoji"; emoji: [string, string][] | null; answered: boolean }
   | { step: "done" }
-  | { step: "cancelled"; reason: string }
+  | { step: "canceled"; reason: string }
   | { step: "recovery"; busy: boolean }
   | { step: "recovered"; backupError?: string };
 
@@ -74,7 +74,7 @@ export class Security {
     this.set({ dialog, error });
   }
 
-  /** Whether closing now would abandon something under way that can't be cancelled (recovery). */
+  /** Whether closing now would abandon something under way that can't be canceled (recovery). */
   get busy(): boolean {
     return this.recovering;
   }
@@ -86,7 +86,7 @@ export class Security {
     this.show({ step: "choose" });
   }
 
-  /** Close the dialog, cancelling a verification still under way. Not while recovering. */
+  /** Close the dialog, canceling a verification still under way. Not while recovering. */
   dismiss() {
     if (this.recovering) return;
     this.generation++;
@@ -114,7 +114,7 @@ export class Security {
     const busy =
       this.recovering ||
       d?.step === "asking" ||
-      (this.request && d && d.step !== "done" && d.step !== "cancelled");
+      (this.request && d && d.step !== "done" && d.step !== "canceled");
     if (busy) {
       void request.cancel({ reason: "Already verifying", code: "m.user" }).catch(() => {});
       return;
@@ -204,7 +204,7 @@ export class Security {
     verifier.verify().catch((err) => {
       // A cancellation shows through the request's phase; anything else here.
       if (request === this.request && request.phase !== VerificationPhase.Cancelled) {
-        this.show({ step: "cancelled", reason: `Verification failed: ${message(err)}` });
+        this.show({ step: "canceled", reason: `Verification failed: ${message(err)}` });
       }
     });
   }
@@ -238,7 +238,7 @@ export class Security {
         this.recheck();
         break;
       case VerificationPhase.Cancelled:
-        this.show({ step: "cancelled", reason: cancelReason(request) });
+        this.show({ step: "canceled", reason: cancelReason(request) });
         this.dropRequest(false);
         break;
     }
@@ -369,6 +369,6 @@ function cancelReason(request: VerificationRequest): string {
     case "m.unexpected_message":
       return "The other device asked for a way of verifying that Aether doesn't support. Compare emoji instead.";
     default:
-      return "Verification was cancelled.";
+      return "Verification was canceled.";
   }
 }

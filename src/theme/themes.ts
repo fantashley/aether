@@ -147,7 +147,7 @@ export const THEMES: Theme[] = [
   {
     id: "graphite",
     name: "Graphite",
-    description: "Quiet neutral greys, no colour cast",
+    description: "Quiet neutral grays, no color cast",
     scheme: "dark",
     vars: {
       "--bg": "#1C1D1F",

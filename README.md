@@ -38,10 +38,10 @@ CI runs the typecheck, tests and build on every pull request and on main.
 ## What works
 
 - Browser sign-in through the homeserver's OAuth 2.0 API (Matrix Authentication Service, matrix.org), with password and access-token sign-in as fallbacks; homeserver discovery
-- Room list grouped into invites, favourites, people, rooms and low priority, with unread badges and a filter
+- Room list grouped into invites, favorites, people, rooms and low priority, with unread badges and a filter
 - Timeline with day dividers, grouping, membership and room changes, scrolling back through history
 - Sending text, images and files; replies, reactions, deleting your own messages; typing notices and read receipts
-- Sanitised rich text, big emoji, authenticated media
+- Sanitized rich text, big emoji, authenticated media
 
 ## Not yet
 

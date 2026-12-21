@@ -60,7 +60,7 @@ export function useSyncState(client: MatrixClient): SyncState | null {
   return state;
 }
 
-export type RoomGroup = "invites" | "favourites" | "people" | "rooms" | "low";
+export type RoomGroup = "invites" | "favorites" | "people" | "rooms" | "low";
 
 export interface RoomSummary {
   room: Room;
@@ -100,7 +100,7 @@ export function useRoomList(client: MatrixClient): RoomSummary[] {
         const tags = room.tags ?? {};
         let group: RoomGroup = "rooms";
         if (room.getMyMembership() === KnownMembership.Invite) group = "invites";
-        else if (tags["m.favourite"]) group = "favourites";
+        else if (tags["m.favourite"]) group = "favorites";
         else if (tags["m.lowpriority"]) group = "low";
         else if (direct.has(room.roomId) || room.getDMInviter()) group = "people";
         return {

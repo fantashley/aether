@@ -15,7 +15,7 @@ export function SearchPanel({ room, onClose }: { room: Room; onClose(): void }) 
   const [results, setResults] = useState<Results | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Only the latest search's answer is shown; an older one is cancelled.
+  // Only the latest search's answer is shown; an older one is canceled.
   const current = useRef<AbortController | null>(null);
   const unavailable = searchUnavailable(room);
 

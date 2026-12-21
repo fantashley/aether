@@ -9,7 +9,7 @@ interface Props {
   room: Room;
   replyTo: MatrixEvent | null;
   onCancelReply(): void;
-  /** The message being edited, if any: the composer holds its text until saved or cancelled. */
+  /** The message being edited, if any: the composer holds its text until saved or canceled. */
   editing: MatrixEvent | null;
   onEdit(event: MatrixEvent | null): void;
   /** Start editing your last message (Up in an empty composer); false if there's none. */

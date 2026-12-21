@@ -5,7 +5,7 @@ import { readSession, saveSession, withSessionLock, type Session } from "./stora
 import { installLocks } from "../test/locks";
 
 describe("secureBaseUrl", () => {
-  it("accepts HTTPS and normalises the trailing slash", () => {
+  it("accepts HTTPS and normalizes the trailing slash", () => {
     expect(secureBaseUrl("https://matrix.org/")).toBe("https://matrix.org");
     expect(secureBaseUrl("https://hs.example.org/prefix/")).toBe("https://hs.example.org/prefix");
   });

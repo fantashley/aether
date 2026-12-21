@@ -205,7 +205,7 @@ function Step({
       );
     case "done":
       return <p>This device is verified. Its message keys will arrive from your other devices and your key backup.</p>;
-    case "cancelled":
+    case "canceled":
       return (
         <>
           <p className="form-error">{dialog.reason}</p>

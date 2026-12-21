@@ -32,7 +32,7 @@ function setup(search: MatrixClient["search"]) {
 }
 
 describe("search drawer", () => {
-  it("shows only the latest search's results, cancelling the one before", async () => {
+  it("shows only the latest search's results, canceling the one before", async () => {
     let releaseFirst!: (v: unknown) => void;
     const signals: AbortSignal[] = [];
     const { searchFor } = setup(((req: { body: { search_categories: { room_events: { search_term: string } } } }, signal: AbortSignal) => {
