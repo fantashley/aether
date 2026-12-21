@@ -6,6 +6,7 @@ import {
   MatrixEventEvent,
   RoomEvent,
   RoomMemberEvent,
+  RoomStateEvent,
   SyncState,
   type MatrixClient,
   type MatrixEvent,
@@ -79,6 +80,7 @@ export function useRoomList(client: MatrixClient): RoomSummary[] {
     ClientEvent.Room,
     ClientEvent.DeleteRoom,
     ClientEvent.AccountData,
+    RoomEvent.AccountData,
     RoomEvent.Timeline,
     RoomEvent.Name,
     RoomEvent.MyMembership,
@@ -86,12 +88,15 @@ export function useRoomList(client: MatrixClient): RoomSummary[] {
     RoomEvent.Tags,
     RoomEvent.UnreadNotifications,
   ]);
+  // A space's rooms can change by state alone, with no timeline event.
+  const spaceTick = useClientTick(client, [RoomStateEvent.Events], (event) => (event as MatrixEvent)?.getType?.() === EventType.SpaceChild);
 
   return useMemo(() => {
     const direct = directRoomIds(client);
     return client
       .getVisibleRooms()
-      .filter((room) => !room.isSpaceRoom())
+      // Spaces aren't rooms to read; an invitation to one shows with the other invites.
+      .filter((room) => !room.isSpaceRoom() || room.getMyMembership() === KnownMembership.Invite)
       .filter((room) => {
         const m = room.getMyMembership();
         return m === KnownMembership.Join || m === KnownMembership.Invite;
@@ -112,7 +117,7 @@ export function useRoomList(client: MatrixClient): RoomSummary[] {
       })
       .sort((a, b) => b.room.getLastActiveTimestamp() - a.room.getLastActiveTimestamp());
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client, tick]);
+  }, [client, tick, spaceTick]);
 }
 
 /** Live timeline events for a room, re-read whenever the room changes. */

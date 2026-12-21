@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { MatrixClient } from "matrix-js-sdk";
 import { Tooltips } from "./Tooltips";
-import { SyncState } from "matrix-js-sdk";
+import { KnownMembership, SyncState } from "matrix-js-sdk";
+import { savedSpace, saveSpace } from "../matrix/spaces";
 import { useClient, useRoomList, useSyncState } from "../matrix/hooks";
 import { Splash } from "../App";
 import { Sidebar } from "./Sidebar";
@@ -16,13 +18,10 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
   const client = useClient();
   const sync = useSyncState(client);
   const rooms = useRoomList(client);
-  const [roomId, setRoomId] = useState<string | null>(() => localStorage.getItem(LAST_ROOM_KEY));
+  const { roomId, setRoomId, room, space, chooseSpace } = useSelection(client);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [sidebarWidth, setSidebarWidth, sidebarMax] = useSidebarWidth();
 
-  useEffect(() => {
-    if (roomId) localStorage.setItem(LAST_ROOM_KEY, roomId);
-  }, [roomId]);
 
   // Notifications skip the room on screen; clicking one opens its room.
   const viewing = useRef(roomId);
@@ -43,7 +42,6 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
     return <Splash text="Syncing your rooms">{signOut}</Splash>;
   }
 
-  const room = roomId ? client.getRoom(roomId) : null;
 
   return (
     <div className="frame">
@@ -58,6 +56,8 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
         rooms={rooms}
         selectedId={room?.roomId ?? null}
         onSelect={setRoomId}
+        space={space}
+        onChooseSpace={chooseSpace}
         onOpenAppearance={() => setAppearanceOpen(true)}
         onSignOut={onSignOut}
         accountUrl={accountUrl}
@@ -77,4 +77,34 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
     </div>
     </div>
   );
+}
+
+/**
+ * The conversation on screen and the space chosen in the rail, both
+ * remembered. A space is never shown as a conversation: once it's joined
+ * (from its invitation, or a saved last room), the rail switches to it
+ * and no conversation is open.
+ */
+export function useSelection(client: MatrixClient) {
+  const [roomId, setRoomId] = useState<string | null>(() => localStorage.getItem(LAST_ROOM_KEY));
+  useEffect(() => {
+    if (roomId) localStorage.setItem(LAST_ROOM_KEY, roomId);
+    else localStorage.removeItem(LAST_ROOM_KEY);
+  }, [roomId]);
+
+  const [space, setSpace] = useState(savedSpace);
+  const chooseSpace = useCallback((id: string | null) => {
+    setSpace(id);
+    saveSpace(id);
+  }, []);
+
+  const selected = roomId ? client.getRoom(roomId) : null;
+  const joinedSpace = !!selected?.isSpaceRoom() && selected.getMyMembership() === KnownMembership.Join;
+  useEffect(() => {
+    if (!joinedSpace || !roomId) return;
+    chooseSpace(roomId);
+    setRoomId(null);
+  }, [joinedSpace, roomId, chooseSpace]);
+
+  return { roomId, setRoomId, room: joinedSpace ? null : selected, space, chooseSpace };
 }
