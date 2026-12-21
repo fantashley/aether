@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { EventEmitter } from "events";
-import { MatrixEvent, MatrixEventEvent, RoomEvent, SyncState, type MatrixClient, type Room } from "matrix-js-sdk";
+import { ClientEvent, MatrixEvent, MatrixEventEvent, RoomEvent, SyncState, type MatrixClient, type Room } from "matrix-js-sdk";
 import { setNotifications, shouldNotify, watchNotifications } from "./notify";
+import { showingThread } from "./threads";
 import { NotificationSetting } from "../components/AppearancePanel";
 
 const ME = "@me:hs";
@@ -169,7 +170,7 @@ describe("watching", () => {
     expect(n.title).toBe("Lounge");
     expect(n.opts).toMatchObject({ body: "Bob: hello", tag: "!r" });
     n.onclick!();
-    expect(onOpen).toHaveBeenCalledWith("!r");
+    expect(onOpen).toHaveBeenCalledWith({ roomId: "!r" });
     stop();
   });
 
@@ -325,6 +326,89 @@ describe("a browser that can't show them from the page", () => {
     expect(fresh.notificationsOn()).toBe(false);
     w.live(msg({ id: "$b" }));
     expect(after).toHaveBeenCalledTimes(2);
+    expect(FakeNotification.shown).toHaveLength(1);
+    stop();
+  });
+});
+
+describe("thread replies", () => {
+  function reply(id: string) {
+    return new MatrixEvent({
+      type: "m.room.message",
+      content: { msgtype: "m.text", body: "in a thread", "m.relates_to": { rel_type: "m.thread", event_id: "$root", is_falling_back: true } },
+      sender: "@bob:hs",
+      event_id: id,
+      room_id: "!r",
+      origin_server_ts: NOW - 1000,
+    });
+  }
+  function threaded() {
+    const w = world();
+    Object.assign(w.client, { supportsThreads: () => true, getRoom: (id: string) => (id === "!r" ? w.room : null) });
+    Object.assign(w.room, {
+      eventShouldLiveIn: (e: MatrixEvent) =>
+        e.threadRootId === "$root" ? { shouldLiveInRoom: false, shouldLiveInThread: true, threadId: "$root" } : { shouldLiveInRoom: true, shouldLiveInThread: false },
+    });
+    // As sync delivers them.
+    const synced = (e: MatrixEvent) => w.client.emit(ClientEvent.Event, e);
+    // As the thread's timeline takes them in: including old ones, when the thread is loaded.
+    const threadTimeline = { getTimelineSet: () => ({ thread: { id: "$root" } }) };
+    const inThread = (e: MatrixEvent) => w.client.emit(RoomEvent.Timeline, e, w.room, false, false, { liveEvent: true, timeline: threadTimeline } as never);
+    return { ...w, synced, inThread };
+  }
+
+  it("notify as they arrive from sync, and open the reply when clicked", () => {
+    const w = threaded();
+    const onOpen = vi.fn();
+    const stop = watchNotifications(w.client, { isViewing: () => false, onOpen });
+    w.synced(reply("$r1"));
+    expect(FakeNotification.shown).toHaveLength(1);
+    FakeNotification.shown[0].onclick!();
+    expect(onOpen).toHaveBeenCalledWith({ roomId: "!r", eventId: "$r1" });
+    stop();
+  });
+
+  it("don't notify when a thread takes in replies, as it does when loaded", () => {
+    const w = threaded();
+    const stop = watchNotifications(w.client, { isViewing: () => false, onOpen: () => {} });
+    w.inThread(reply("$old"));
+    expect(FakeNotification.shown).toHaveLength(0);
+    // Nor anything from sync that isn't a thread reply (the room's messages come from its timeline).
+    w.synced(msg({ id: "$main" }));
+    expect(FakeNotification.shown).toHaveLength(0);
+    // Nor before the first sync is done.
+    vi.mocked(w.client.getSyncState).mockReturnValue(SyncState.Prepared);
+    w.synced(reply("$early"));
+    expect(FakeNotification.shown).toHaveLength(0);
+    stop();
+  });
+
+  it("notify while you look at the room, but not at the thread's latest replies", () => {
+    const w = threaded();
+    let atEnd = true;
+    const stop = watchNotifications(w.client, { isViewing: (id) => id === "!r", onOpen: () => {} });
+    w.synced(reply("$a"));
+    expect(FakeNotification.shown).toHaveLength(1);
+    const hide = showingThread("!r", "$root", () => atEnd);
+    w.synced(reply("$b"));
+    expect(FakeNotification.shown).toHaveLength(1);
+    // Scrolled up in the thread: its new replies aren't on screen.
+    atEnd = false;
+    w.synced(reply("$c"));
+    expect(FakeNotification.shown).toHaveLength(2);
+    hide();
+    stop();
+  });
+
+  it("wait for an encrypted reply to decrypt", () => {
+    const w = threaded();
+    const stop = watchNotifications(w.client, { isViewing: () => false, onOpen: () => {} });
+    const e = reply("$enc");
+    vi.spyOn(e, "shouldAttemptDecryption").mockReturnValue(true);
+    w.synced(e);
+    expect(FakeNotification.shown).toHaveLength(0);
+    vi.mocked(e.shouldAttemptDecryption).mockReturnValue(false);
+    e.emit(MatrixEventEvent.Decrypted, e);
     expect(FakeNotification.shown).toHaveLength(1);
     stop();
   });

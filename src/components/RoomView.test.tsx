@@ -22,6 +22,13 @@ vi.mock("./Avatar", () => ({ RoomAvatar: () => null }));
 vi.mock("./MembersPanel", () => ({ MembersPanel: () => null }));
 vi.mock("./RoomSettingsPanel", () => ({ RoomSettingsPanel: () => null }));
 vi.mock("./SearchPanel", () => ({ SearchPanel: () => null }));
+vi.mock("./ThreadPanel", () => ({
+  ThreadPanel: ({ threadId, focus }: { threadId: string; focus?: { eventId: string } | null }) => (
+    <aside aria-label="Thread">
+      thread {threadId} at {focus?.eventId ?? "none"}
+    </aside>
+  ),
+}));
 vi.mock("../matrix/crypto", () => ({ encryptionUnavailable: () => null }));
 vi.mock("../matrix/roomName", () => ({ roomDisplayName: () => "Room", useRoomNames: () => 0 }));
 
@@ -192,6 +199,65 @@ const flush = () => act(async () => {
 });
 
 const latestButton = () => screen.queryByRole("button", { name: /Jump to latest/ });
+
+describe("going to a thread reply", () => {
+  afterEach(() => {
+    delete (client as unknown as Record<string, unknown>).supportsThreads;
+    delete (client as unknown as Record<string, unknown>).fetchRoomEvent;
+  });
+
+  it("opens its thread at the reply, with the room at the thread's root", async () => {
+    Object.assign(client, {
+      supportsThreads: () => true,
+      fetchRoomEvent: vi.fn(async () => ({ event_id: "$reply", origin_server_ts: 5, content: { "m.relates_to": { rel_type: "m.thread", event_id: "$root" } } })),
+    });
+    const { rerenderWith } = showWith();
+    rerenderWith({ target: { eventId: "$reply", n: 1 } });
+    await flush();
+    await flush();
+    expect(screen.getByRole("complementary", { name: "Thread" }).textContent).toBe("thread $root at $reply");
+    // The room's view loaded around the root, not the reply.
+    expect(windows.at(-1)!.events.map((e) => e.getId())).toContain("$root");
+  });
+
+  it("drops a slow lookup once a newer jump has started", async () => {
+    let answer!: (raw: unknown) => void;
+    Object.assign(client, {
+      supportsThreads: () => true,
+      fetchRoomEvent: vi.fn((_r: string, id: string) =>
+        id === "$slow"
+          ? new Promise((ok) => (answer = ok))
+          : Promise.resolve({ event_id: id, origin_server_ts: 5, content: { body: "x" } }),
+      ),
+    });
+    const { rerenderWith } = showWith();
+    rerenderWith({ target: { eventId: "$slow", n: 1 } });
+    await flush();
+    rerenderWith({ target: { eventId: "$fast", n: 2 } });
+    await flush();
+    await flush();
+    const count = windows.length;
+    // The first link was to a thread reply, and its lookup ends last.
+    await act(async () => answer({ event_id: "$slow", origin_server_ts: 5, content: { "m.relates_to": { rel_type: "m.thread", event_id: "$root" } } }));
+    await flush();
+    expect(screen.queryByRole("complementary", { name: "Thread" })).toBeNull();
+    expect(windows).toHaveLength(count);
+    expect(screen.getByText("$fast")).toBeTruthy();
+  });
+
+  it("jumps in the room as before for a message in the room's own timeline", async () => {
+    Object.assign(client, {
+      supportsThreads: () => true,
+      fetchRoomEvent: vi.fn(async () => ({ event_id: "$plain", origin_server_ts: 5, content: { body: "x" } })),
+    });
+    const { rerenderWith } = showWith();
+    rerenderWith({ target: { eventId: "$plain", n: 1 } });
+    await flush();
+    await flush();
+    expect(screen.queryByRole("complementary", { name: "Thread" })).toBeNull();
+    expect(windows.at(-1)!.events.map((e) => e.getId())).toContain("$plain");
+  });
+});
 
 describe("jumping to a date", () => {
   it("lands on the message the lookup found, in history, with a way back", async () => {

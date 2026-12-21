@@ -205,7 +205,9 @@ export async function startClient(
     fence();
     await startCrypto(client, session, cryptoMode, fence);
     fence();
-    await client.startClient({ initialSyncLimit: 30, lazyLoadMembers: true });
+    // Threads: replies kept in their threads (the room's timeline shows
+    // their roots), with threaded receipts and notification counts.
+    await client.startClient({ initialSyncLimit: 30, lazyLoadMembers: true, threadSupport: true });
     fence();
   } catch (err) {
     stopClient(client);

@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { EventEmitter } from "events";
 import { EventStatus, MatrixEvent, type MatrixClient, type Room } from "matrix-js-sdk";
 import { ClientContext } from "../matrix/hooks";
+import { viewingThread } from "../matrix/threads";
 
 const composerProps: Record<string, unknown>[] = [];
 vi.mock("./Message", () => ({
@@ -27,7 +28,7 @@ function message(id: string, sender = "@a:hs", thread?: string) {
   return new MatrixEvent({ type: "m.room.message", content: { msgtype: "m.text", body: id, ...relates }, sender, event_id: id, room_id: "!r", origin_server_ts: 1000 });
 }
 
-function setup(opts: { replies?: MatrixEvent[]; thread?: boolean } = {}) {
+function setup(opts: { replies?: MatrixEvent[]; thread?: boolean; focus?: { eventId: string; n: number }; older?: MatrixEvent[][]; loaded?: boolean } = {}) {
   const root = message("$root");
   const replies = opts.replies ?? [message("$1", "@b:hs", "$root"), message("$2", "@c:hs", "$root")];
   const thread = Object.assign(new EventEmitter(), {
@@ -36,8 +37,10 @@ function setup(opts: { replies?: MatrixEvent[]; thread?: boolean } = {}) {
     length: replies.length,
     replyToEvent: replies[replies.length - 1] ?? null,
     events: [root, ...replies],
-    liveTimeline: { getPaginationToken: () => null },
+    liveTimeline: { getPaginationToken: () => (opts.older?.length ? "more" : null) },
+    initialEventsFetched: opts.loaded ?? true,
   });
+  let threadShown = opts.thread !== false;
   const room = Object.assign(new EventEmitter(), {
     roomId: "!r",
     // As the SDK says of a reply in this thread.
@@ -45,19 +48,33 @@ function setup(opts: { replies?: MatrixEvent[]; thread?: boolean } = {}) {
       e.threadRootId === "$root" && e.getId() !== "$root"
         ? { shouldLiveInRoom: false, shouldLiveInThread: true, threadId: "$root" }
         : { shouldLiveInRoom: true, shouldLiveInThread: false },
-    getThread: () => (opts.thread === false ? null : thread),
+    getThread: () => (threadShown ? thread : null),
     findEventById: (id: string) => (id === "$root" ? root : undefined),
     getThreadUnreadNotificationCount: () => 0,
   }) as unknown as Room;
   const sendReadReceipt = vi.fn(async () => ({}));
-  const client = Object.assign(new EventEmitter(), { getUserId: () => "@me:hs", sendReadReceipt }) as unknown as MatrixClient;
+  // Each page of earlier replies goes before the ones loaded.
+  const paginateEventTimeline = vi.fn(async () => {
+    const page = opts.older!.shift()!;
+    thread.events.splice(1, 0, ...page);
+    thread.emit("Room.timeline", page[0], undefined);
+    return true;
+  });
+  const client = Object.assign(new EventEmitter(), { getUserId: () => "@me:hs", sendReadReceipt, paginateEventTimeline }) as unknown as MatrixClient;
   const onClose = vi.fn();
-  render(
+  const tree = (focus?: { eventId: string; n: number }) => (
     <ClientContext.Provider value={client}>
-      <ThreadPanel room={room} threadId="$root" onClose={onClose} />
-    </ClientContext.Provider>,
+      <ThreadPanel room={room} threadId="$root" onClose={onClose} focus={focus} />
+    </ClientContext.Provider>
   );
-  return { sendReadReceipt, onClose, thread, room, client };
+  const r = render(tree(opts.focus));
+  const refocus = (focus: { eventId: string; n: number }) => r.rerender(tree(focus));
+  // The thread appearing, as the SDK announces it.
+  const appear = () => {
+    threadShown = true;
+    (room as unknown as EventEmitter).emit("Thread.new", thread);
+  };
+  return { sendReadReceipt, onClose, thread, room, client, paginateEventTimeline, refocus, appear };
 }
 
 beforeEach(() => {
@@ -129,5 +146,86 @@ describe("the thread panel", () => {
   it("gives its rows their own ids, apart from the room's", () => {
     setup();
     expect(screen.getAllByTestId("msg").map((m) => m.id)).toEqual(["thread-evt-$root", "thread-evt-$1", "thread-evt-$2"]);
+  });
+
+  it("shows and highlights a reply it was asked to, and stops following the latest", async () => {
+    const scrolled: string[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this.id);
+    };
+    const { sendReadReceipt } = setup({ focus: { eventId: "$1", n: 1 } });
+    expect(scrolled).toContain("thread-evt-$1");
+    expect(document.getElementById("thread-evt-$1")!.classList.contains("jump-target")).toBe(true);
+    // Not at the latest reply, so it isn't marked read.
+    expect(sendReadReceipt).not.toHaveBeenCalled();
+  });
+
+  it("loads earlier replies until the one asked for is there, marking nothing read meanwhile", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    const { paginateEventTimeline, sendReadReceipt } = setup({
+      focus: { eventId: "$old", n: 1 },
+      older: [[message("$mid", "@b:hs", "$root")], [message("$old", "@b:hs", "$root")]],
+    });
+    // While it looks, it isn't at the latest replies: their notifications aren't held back.
+    expect(viewingThread("!r", "$root")).toBe(false);
+    for (let i = 0; i < 4; i++) await act(async () => {});
+    expect(paginateEventTimeline).toHaveBeenCalledTimes(2);
+    expect(document.getElementById("thread-evt-$old")!.classList.contains("jump-target")).toBe(true);
+    expect(sendReadReceipt).not.toHaveBeenCalled();
+  });
+
+  it("waits for a thread that isn't there yet, or still loading, before giving up on the reply", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    // No thread when the link opens the panel, then a thread whose first replies are still on their way.
+    const w = setup({ thread: false, replies: [], focus: { eventId: "$target", n: 1 }, loaded: false });
+    await act(async () => w.appear());
+    expect(viewingThread("!r", "$root")).toBe(false);
+    // Its replies arrive: the one asked for, and a newer one.
+    const target = message("$target", "@b:hs", "$root");
+    const newer = message("$newer", "@b:hs", "$root");
+    w.thread.events.push(target, newer);
+    w.thread.initialEventsFetched = true;
+    await act(async () => {
+      w.thread.emit("Room.timelineReset", undefined);
+    });
+    expect(document.getElementById("thread-evt-$target")!.classList.contains("jump-target")).toBe(true);
+    // Shown, but the newest reply below it isn't, so it isn't marked read.
+    expect(w.sendReadReceipt).not.toHaveBeenCalled();
+  });
+
+  it("gives each request its own allowance of pages", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    // Eleven pages of one reply each, oldest last.
+    const pages = Array.from({ length: 11 }, (_, i) => [message(`$p${i + 1}`, "@b:hs", "$root")]);
+    const { paginateEventTimeline, refocus } = setup({ focus: { eventId: "$p10", n: 1 }, older: pages });
+    for (let i = 0; i < 25; i++) await act(async () => {});
+    expect(paginateEventTimeline).toHaveBeenCalledTimes(10);
+    expect(document.getElementById("thread-evt-$p10")).not.toBeNull();
+    // Then a link to an older reply, in the same open thread.
+    refocus({ eventId: "$p11", n: 2 });
+    for (let i = 0; i < 5; i++) await act(async () => {});
+    expect(paginateEventTimeline).toHaveBeenCalledTimes(11);
+    expect(document.getElementById("thread-evt-$p11")!.classList.contains("jump-target")).toBe(true);
+  });
+
+  it("always takes the highlight off again, even when replies arrive meanwhile", async () => {
+    vi.useFakeTimers();
+    try {
+      Element.prototype.scrollIntoView = vi.fn();
+      const { thread } = setup({ focus: { eventId: "$1", n: 1 } });
+      const row = document.getElementById("thread-evt-$1")!;
+      expect(row.classList.contains("jump-target")).toBe(true);
+      const reply = message("$3", "@b:hs", "$root");
+      thread.events.push(reply);
+      await act(async () => {
+        thread.emit("Room.timeline", reply, undefined);
+      });
+      act(() => {
+        vi.advanceTimersByTime(2600);
+      });
+      expect(row.classList.contains("jump-target")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

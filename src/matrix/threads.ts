@@ -171,3 +171,65 @@ export function newestReply(events: MatrixEvent[], threadId: string): MatrixEven
   }
   return undefined;
 }
+
+/**
+ * Where a message is: the thread it's a reply in (null for the room's own
+ * timeline), and when it was sent. From the message in memory, or else the
+ * server's copy (its m.relates_to is never encrypted). Null if it can't be
+ * fetched.
+ */
+export async function placeOf(client: MatrixClient, room: Room, eventId: string): Promise<{ threadId: string | null; ts: number } | null> {
+  const known = room.findEventById(eventId);
+  if (known) return { threadId: threadIdOf(known) ?? null, ts: known.getTs() };
+  try {
+    const raw = await client.fetchRoomEvent(room.roomId, eventId);
+    const rel = (raw.content as { "m.relates_to"?: { rel_type?: string; event_id?: string } } | undefined)?.["m.relates_to"];
+    const inThread = !!rel?.rel_type && THREAD_RELATION_TYPE.matches(rel.rel_type) && !!rel.event_id && rel.event_id !== eventId;
+    return { threadId: inThread ? rel!.event_id! : null, ts: raw.origin_server_ts ?? 0 };
+  } catch {
+    return null;
+  }
+}
+
+/** How many thread replies a date jump steps past before giving up. */
+export const MAX_THREAD_SKIPS = 20;
+
+/**
+ * The first message in the room's own timeline from a date on: `find` gives
+ * the first message of any kind from a time, which can be a thread reply,
+ * and the room's timeline can't show that; step past each to the next.
+ */
+export async function mainTimelineAt(
+  client: MatrixClient,
+  room: Room,
+  ts: number,
+  find: (ts: number) => Promise<string | null>,
+): Promise<string | null> {
+  for (let skips = 0; skips <= MAX_THREAD_SKIPS; skips++) {
+    const id = await find(ts);
+    if (!id || !threadsOn(client)) return id;
+    const place = await placeOf(client, room, id);
+    if (!place?.threadId) return id;
+    // Strictly later, or the same reply would come back.
+    ts = Math.max(place.ts, ts) + 1;
+  }
+  return null;
+}
+
+// The thread whose latest replies are on screen now, if any: its new
+// replies needn't notify. The thread panel says while it's showing them.
+let onScreen: { roomId: string; threadId: string; atEnd(): boolean } | null = null;
+
+/** While shown, a thread panel says which thread, and whether it's at its latest replies. Returns how to stop. */
+export function showingThread(roomId: string, threadId: string, atEnd: () => boolean): () => void {
+  const mine = { roomId, threadId, atEnd };
+  onScreen = mine;
+  return () => {
+    if (onScreen === mine) onScreen = null;
+  };
+}
+
+/** Whether this thread's latest replies are on screen (visibility and focus aside). */
+export function viewingThread(roomId: string, threadId: string): boolean {
+  return !!onScreen && onScreen.roomId === roomId && onScreen.threadId === threadId && onScreen.atEnd();
+}

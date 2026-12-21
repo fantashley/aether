@@ -4,7 +4,7 @@ import { useClient } from "../matrix/hooks";
 import { canEdit, editableBody, timelineKind } from "../matrix/events";
 import { quoteText } from "../matrix/quote";
 import { roomDisplayName, useRoomNames } from "../matrix/roomName";
-import { newestReply, summarize, threadUnread, useThread } from "../matrix/threads";
+import { newestReply, showingThread, summarize, threadUnread, useThread } from "../matrix/threads";
 import { Composer } from "./Composer";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { Message } from "./Message";
@@ -17,15 +17,20 @@ const GROUP_WINDOW_MS = 5 * 60_000;
  */
 /** Rows in the panel are found by this prefix, apart from the same messages in the room. */
 export const THREAD_ANCHOR = "thread-evt-";
+/** How many pages of earlier replies to load looking for a reply to show. */
+const MAX_FOCUS_PAGES = 10;
 
 export function ThreadPanel({
   room,
   threadId,
+  focus,
   onClose,
   onOpenPerson,
 }: {
   room: Room;
   threadId: string;
+  /** A reply to show and highlight; each request (n) once. */
+  focus?: { eventId: string; n: number } | null;
   onClose(): void;
   onOpenPerson?(userId: string): void;
 }) {
@@ -85,10 +90,76 @@ export function ThreadPanel({
 
   // Follow the newest reply while at the bottom (and on opening).
   const atBottom = useRef(true);
+  // Looking for a reply asked for (from a link, say): until it's shown, or
+  // the search gives up, the panel isn't at its latest replies, whatever
+  // the scroll position says: it doesn't follow new ones, mark them read, or
+  // keep their notifications away.
+  const seeking = useRef(!!focus);
+  const atLatest = useCallback(() => atBottom.current && !seeking.current, []);
+
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el && atBottom.current) el.scrollTop = el.scrollHeight;
+    if (el && atLatest()) el.scrollTop = el.scrollHeight;
   }, [events.length, threadId, root]);
+
+  // While open, its new replies don't notify when it's at the latest.
+  useEffect(() => showingThread(room.roomId, threadId, atLatest), [room, threadId, atLatest]);
+
+  // Show the reply asked for: once it's loaded, or after loading earlier
+  // replies until it is (a page at a time, up to a limit for each request).
+  const search = useRef<{ n: number; pages: number; done: boolean } | null>(null);
+  // The thread exists and the SDK has fetched its first replies.
+  const ready = !!thread && thread.initialEventsFetched;
+  const highlight = useRef<{ el: Element; timer: number } | null>(null);
+  const flash = useCallback((el: Element) => {
+    if (highlight.current) {
+      window.clearTimeout(highlight.current.timer);
+      highlight.current.el.classList.remove("jump-target");
+    }
+    el.classList.add("jump-target");
+    const timer = window.setTimeout(() => {
+      el.classList.remove("jump-target");
+      if (highlight.current?.el === el) highlight.current = null;
+    }, 2500);
+    highlight.current = { el, timer };
+  }, []);
+  useEffect(
+    () => () => {
+      if (highlight.current) window.clearTimeout(highlight.current.timer);
+    },
+    [],
+  );
+  useEffect(() => {
+    if (!focus) return;
+    if (search.current?.n !== focus.n) {
+      search.current = { n: focus.n, pages: 0, done: false };
+      seeking.current = true;
+    }
+    const s = search.current;
+    if (s.done) return;
+    const el = document.getElementById(`${THREAD_ANCHOR}${focus.eventId}`);
+    if (el) {
+      s.done = true;
+      seeking.current = false;
+      atBottom.current = false;
+      el.scrollIntoView({ block: "center" });
+      flash(el);
+      return;
+    }
+    // Not loaded yet (no thread, or its first replies still on their way):
+    // keep looking once they're in.
+    if (!ready || loadingOlder) return;
+    if (canLoadOlder && !olderFailed && s.pages < MAX_FOCUS_PAGES) {
+      s.pages++;
+      void loadOlder();
+      return;
+    }
+    // Not found: stop looking, and be an ordinary panel again.
+    s.done = true;
+    seeking.current = false;
+    // loadOlder is recreated each render; what matters is listed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus?.n, events.length, ready, canLoadOlder, loadingOlder, olderFailed, flash]);
 
   // A receipt for the newest reply once it's been seen: the window visible
   // and focused, and the thread scrolled to the bottom. Its thread_id is the
@@ -98,7 +169,7 @@ export function ThreadPanel({
   const lastReceipt = useRef<string | null>(null);
   const markRead = useCallback(() => {
     if (!newest || newest.getSender() === client.getUserId()) return;
-    if (document.visibilityState !== "visible" || !document.hasFocus() || !atBottom.current) return;
+    if (document.visibilityState !== "visible" || !document.hasFocus() || !atLatest()) return;
     const id = newest.getId()!;
     if (lastReceipt.current === id) return;
     lastReceipt.current = id;

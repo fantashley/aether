@@ -36,8 +36,10 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
   // Notifications skip the room on screen; clicking one opens its room.
   const viewing = useRef(roomId);
   viewing.current = roomId;
+  const go = useRef(navigate);
+  go.current = navigate;
   useEffect(
-    () => watchNotifications(client, { isViewing: (id) => viewing.current === id, onOpen: setRoomId }),
+    () => watchNotifications(client, { isViewing: (id) => viewing.current === id, onOpen: (t) => go.current(t) }),
     [client],
   );
 
