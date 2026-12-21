@@ -689,3 +689,13 @@ body.resizing { cursor: col-resize; user-select: none; }
 .poll-bar > span { display: block; height: 100%; background: var(--accent); }
 .poll-choices:disabled .poll-answer { cursor: default; }
 .poll-summary, .poll-end { margin: 8px 0 0; font-size: 12.5px; color: var(--text-muted); }
+
+/* Quick switcher (Ctrl/Cmd+K) */
+.switcher-backdrop { place-items: start center; padding-top: calc(var(--safe-top) + 12vh); }
+.switcher { width: min(560px, calc(100vw - 24px)); padding: 12px; display: grid; gap: 8px; }
+.switcher-list { list-style: none; margin: 0; padding: 0; max-height: min(420px, 60vh); overflow-y: auto; }
+.switcher-option { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: var(--radius-sm); cursor: pointer; }
+.switcher-option.active { background: var(--surface-hover); }
+.switcher-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.switcher-alias { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--text-muted); }
+.switcher-empty { margin: 4px 8px; }

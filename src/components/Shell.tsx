@@ -15,6 +15,7 @@ import { ConnectionNotice } from "./ConnectionNotice";
 import { SidebarResizer, useSidebarWidth } from "./SidebarResizer";
 import { watchNotifications } from "../matrix/notify";
 import { NARROW, useMedia, useSwipeBack } from "./useSwipeBack";
+import { QuickSwitcher, useSwitcherShortcut } from "./QuickSwitcher";
 
 const LAST_ROOM_KEY = "aether.lastRoom";
 
@@ -25,6 +26,7 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
   const { roomId, setRoomId, room, space, chooseSpace } = useSelection(client);
   // The drawer open over the app, if any.
   const [drawer, setDrawer] = useState<"appearance" | "notifications" | null>(null);
+  const [switching, setSwitching] = useSwitcherShortcut();
   const [sidebarWidth, setSidebarWidth, sidebarMax] = useSidebarWidth();
   // On a narrow screen, swiping a room right brings back the room list.
   const narrow = useMedia(NARROW);
@@ -106,6 +108,7 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
       </main>
       {drawer === "appearance" && <AppearancePanel onClose={() => setDrawer(null)} />}
       {drawer === "notifications" && <NotificationsPanel onClose={() => setDrawer(null)} />}
+      {switching && <QuickSwitcher onOpen={(id) => navigate({ roomId: id })} onClose={() => setSwitching(false)} />}
     </div>
     </div>
   );
