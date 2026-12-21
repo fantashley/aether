@@ -105,6 +105,9 @@ export function previewText(event: MatrixEvent | undefined): string {
     const poll = pollOf(event);
     return poll ? `Poll: ${poll.question.split("\n")[0]}` : "Poll";
   }
+  // Never a spoiler's hidden text (in the room list, a notification, the
+  // touch sheet...): its plain body has it in the clear.
+  if (typeof content.formatted_body === "string" && /data-mx-spoiler/i.test(content.formatted_body)) return "Message with a spoiler";
   return stripReplyFallback(text(content.body), !!replyTargetId(event)).split("\n")[0];
 }
 

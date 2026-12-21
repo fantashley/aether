@@ -393,3 +393,5 @@ button.msg-file:disabled { cursor: progress; }
 .poll-create-answers li { display: flex; align-items: center; gap: 6px; }
 .poll-create-answers li input { flex: 1; min-width: 0; }
 .poll-create-answers .btn-link { justify-self: start; }
+/* Focus comes back to a message from its touch sheet: no ring for that. */
+.msg:focus { outline: none; }
