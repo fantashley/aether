@@ -24,12 +24,15 @@ export function fitToKeyboard(win: ViewportWindow = window, root: HTMLElement = 
     const open = vv.scale < 1.01 && win.innerHeight - vv.height > KEYBOARD_MIN;
     root.classList.toggle("keyboard-open", open);
     if (open) {
-      root.style.setProperty("--app-height", `${Math.round(vv.height)}px`);
       // iOS may scroll the page, or pan the visible part down within it
       // (offsetTop) with the page unscrolled: undo either.
       if (win.scrollY !== 0 || vv.offsetTop !== 0) win.scrollTo(0, 0);
-      // Where the visible part still starts lower down, the app follows it.
-      root.style.setProperty("--app-offset", `${Math.max(0, Math.round(vv.offsetTop))}px`);
+      // Where the visible part still starts lower down, the page reaches to
+      // its bottom and the app is padded down to its top (base.css), so the
+      // app fills exactly the visible part, with nothing cut off.
+      const offset = Math.max(0, Math.round(vv.offsetTop));
+      root.style.setProperty("--app-offset", `${offset}px`);
+      root.style.setProperty("--app-height", `${offset + Math.round(vv.height)}px`);
     } else {
       root.style.removeProperty("--app-height");
       root.style.removeProperty("--app-offset");

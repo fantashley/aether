@@ -46,13 +46,16 @@ describe("fitting the app above the keyboard", () => {
     vv.offsetTop = 140;
     vv.dispatchEvent(new Event("resize"));
     expect(win.scrollTo).toHaveBeenCalledWith(0, 0);
+    // The page reaches the visible part's bottom; the app starts at its top.
     expect(root.style.getPropertyValue("--app-offset")).toBe("140px");
+    expect(root.style.getPropertyValue("--app-height")).toBe("600px");
     // Panned back (or further) by a later scroll.
     win.scrollTo.mockClear();
     vv.offsetTop = 60;
     vv.dispatchEvent(new Event("scroll"));
     expect(win.scrollTo).toHaveBeenCalledWith(0, 0);
     expect(root.style.getPropertyValue("--app-offset")).toBe("60px");
+    expect(root.style.getPropertyValue("--app-height")).toBe("520px");
     vv.offsetTop = 0;
     vv.height = 800;
     vv.dispatchEvent(new Event("resize"));
