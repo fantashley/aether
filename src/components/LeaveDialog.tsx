@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 
 /**
  * Asks before leaving a room. While `busy` (leaving) its Leave button is
@@ -10,12 +10,18 @@ export function LeaveDialog({
   onLeave,
   busy = false,
   error = null,
+  text = "You'll stop getting its messages. To come back to a private room, someone will have to invite you again.",
+  children,
 }: {
   name: string;
   onCancel(): void;
   onLeave(): void;
   busy?: boolean;
   error?: string | null;
+  /** What leaving means, under the title. */
+  text?: string;
+  /** Choices about leaving, under the text. */
+  children?: ReactNode;
 }) {
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
@@ -32,7 +38,8 @@ export function LeaveDialog({
     <div className="dialog-backdrop" role="dialog" aria-modal="true" aria-label={`Leave ${name}?`}>
       <div className="dialog">
         <h2>Leave {name}?</h2>
-        <p className="muted">You'll stop getting its messages. To come back to a private room, someone will have to invite you again.</p>
+        <p className="muted">{text}</p>
+        {children}
         {error && (
           <p className="form-error" role="alert">
             {error}

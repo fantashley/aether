@@ -147,6 +147,93 @@ function containsSpace(client: MatrixClient, outer: string, inner: string): bool
   return false;
 }
 
+/** The joined subspaces of a space, at any depth (cycles followed once). */
+function subspacesOf(client: MatrixClient, spaceId: string): Set<string> {
+  const out = new Set<string>();
+  const queue = [spaceId];
+  while (queue.length) {
+    const id = queue.shift()!;
+    const space = client.getRoom(id);
+    if (!space) continue;
+    for (const child of childIds(space)) {
+      const room = client.getRoom(child);
+      if (child === spaceId || out.has(child) || !room?.isSpaceRoom() || room.getMyMembership() !== KnownMembership.Join) continue;
+      out.add(child);
+      queue.push(child);
+    }
+  }
+  return out;
+}
+
+/**
+ * What leaving a space could also leave: the rooms you're in inside it and
+ * its subspaces, and those subspaces, but none that a space you'd stay in
+ * also holds. Invitations stay as they are. `leaving` limits which of its
+ * subspaces would go (all, if not given); any other you'd stay in, and so
+ * keep its rooms.
+ */
+export function spaceLeavePlan(client: MatrixClient, spaceId: string, leaving?: Set<string>): { rooms: Room[]; subspaces: Room[] } {
+  const all = joinedSpaces(client);
+  // The spaces that would go: the space, and those of its subspaces chosen,
+  // less any that a space staying holds (and so on, until none changes).
+  const going = new Set([spaceId, ...[...subspacesOf(client, spaceId)].filter((id) => !leaving || leaving.has(id))]);
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const s of all) {
+      if (going.has(s.roomId)) continue;
+      for (const c of childIds(s)) {
+        if (c !== spaceId && going.has(c)) {
+          going.delete(c);
+          changed = true;
+        }
+      }
+    }
+  }
+  // Rooms a staying space holds stay.
+  const kept = new Set<string>();
+  for (const s of all) if (!going.has(s.roomId)) for (const c of childIds(s)) kept.add(c);
+  const joined = (id: string) => {
+    const room = client.getRoom(id);
+    return room?.getMyMembership() === KnownMembership.Join ? room : null;
+  };
+  // The rooms the going spaces hold directly.
+  const roomIds = new Set<string>();
+  for (const id of going) {
+    const space = client.getRoom(id);
+    if (!space) continue;
+    for (const c of childIds(space)) if (!client.getRoom(c)?.isSpaceRoom() && !kept.has(c)) roomIds.add(c);
+  }
+  const rooms = [...roomIds].map(joined).filter((r): r is Room => !!r);
+  const subspaces = [...going].filter((id) => id !== spaceId).map(joined).filter((r): r is Room => !!r);
+  return { rooms, subspaces };
+}
+
+/**
+ * Leave a space, and first those of `confirmed` (rooms and subspaces the
+ * person agreed to leave) that its plan still lists: never anything else,
+ * whatever has changed since. Says which of them were left and which
+ * couldn't be, and whether the space itself was left.
+ */
+export async function leaveSpace(
+  client: MatrixClient,
+  spaceId: string,
+  confirmed: string[],
+): Promise<{ left: string[]; failed: string[]; spaceLeft: boolean }> {
+  // Planned with only the subspaces agreed to going: any other stays, and keeps its rooms.
+  const { rooms, subspaces } = spaceLeavePlan(client, spaceId, new Set(confirmed));
+  const still = new Set([...rooms, ...subspaces].map((r) => r.roomId));
+  const ids = confirmed.filter((id) => still.has(id));
+  const results = await Promise.allSettled(ids.map((id) => client.leave(id)));
+  const left = ids.filter((_, i) => results[i].status === "fulfilled");
+  const failed = ids.filter((_, i) => results[i].status === "rejected");
+  try {
+    await client.leave(spaceId);
+    return { left, failed, spaceLeft: true };
+  } catch {
+    return { left, failed, spaceLeft: false };
+  }
+}
+
 const KEY = "aether.space";
 
 /** The space chosen last time, or null for Home. */
