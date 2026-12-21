@@ -11,6 +11,19 @@
   --safe-left: env(safe-area-inset-left, 0px);
 }
 html, body, #root { height: 100%; margin: 0; }
+/* iOS (26 and later) blurs the top of an installed web app, through the
+   status bar and well below it, unless a fixed, opaque, nearly full-width
+   element touches the top edge: then it paints the strip behind the status
+   bar in that element's background colour instead. This is that element,
+   declaring the page's colour but painting nothing (background-clip: text,
+   with no text), so it hides nothing beneath it. WebKit checks it at the
+   top centre, so it sits above everything, and lets every touch through. */
+.top-edge {
+  position: fixed; top: 0; left: 0; right: 0; height: 12px; z-index: 1000;
+  background-color: var(--bg);
+  -webkit-background-clip: text; background-clip: text;
+  pointer-events: none;
+}
 /* The document never scrolls; the app scrolls inside the safe area (its
    panes each on their own, and a screen taller than the window, such as
    the sign-in form in landscape, as a whole). */
