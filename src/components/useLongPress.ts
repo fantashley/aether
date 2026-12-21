@@ -64,11 +64,11 @@ export function useLongPress(onLongPress: (at: { x: number; y: number }) => void
     (e: ReactPointerEvent) => {
       fired.current = false;
       if (e.pointerType !== "touch" || !e.isPrimary) return;
-      // Only on the element's own content: not on overlays (a picker, a
-      // viewer) that React renders elsewhere in the page but that still
-      // pass their events up through it.
+      // Only on the element's own content: not on overlays, whether React
+      // renders them elsewhere in the page (a picker) or inside it (the
+      // image viewer, a dialog), though their events pass up through it.
       const el = e.currentTarget as Element;
-      if (!el.contains(e.target as Node)) return;
+      if (!ownContent(el, e.target)) return;
       cancel();
       swallowFor(el);
       const x = e.clientX;
@@ -91,7 +91,7 @@ export function useLongPress(onLongPress: (at: { x: number; y: number }) => void
   );
   // The tap that ends a hold isn't also a click on what's under it.
   const onClickCapture = useCallback((e: { preventDefault(): void; stopPropagation(): void; target: EventTarget; currentTarget: EventTarget }) => {
-    if (!fired.current || !(e.currentTarget as Element).contains(e.target as Node)) return;
+    if (!fired.current || !ownContent(e.currentTarget as Element, e.target)) return;
     fired.current = false;
     e.preventDefault();
     e.stopPropagation();
@@ -104,4 +104,12 @@ export function useLongPress(onLongPress: (at: { x: number; y: number }) => void
     onPointerLeave: release,
     onClickCapture,
   };
+}
+
+/** Whether `target` is `el`'s own content: inside it, and not in a dialog within it. */
+function ownContent(el: Element, target: EventTarget | null): boolean {
+  if (!(target instanceof Node) || !el.contains(target)) return false;
+  const start = target instanceof Element ? target : target.parentElement;
+  const dialog = start?.closest('[role="dialog"], [role="alertdialog"], [aria-modal="true"]');
+  return !dialog || !el.contains(dialog) || dialog === el;
 }

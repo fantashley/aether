@@ -113,4 +113,27 @@ describe("press and hold", () => {
     act(() => vi.advanceTimersByTime(LONG_PRESS_MS * 2));
     expect(onLongPress).not.toHaveBeenCalled();
   });
+
+  it("doesn't start in a dialog inside the element (the image viewer), whose clicks stay its own", () => {
+    const onLongPress = vi.fn();
+    const onClick = vi.fn();
+    function Msg() {
+      const handlers = useLongPress(onLongPress);
+      return (
+        <div {...handlers}>
+          <div role="dialog" aria-modal="true" aria-label="Photo">
+            <img alt="Photo" onClick={onClick} />
+          </div>
+        </div>
+      );
+    }
+    render(<Msg />);
+    const img = screen.getByRole("img", { name: "Photo" });
+    fireEvent.pointerDown(img, touch);
+    act(() => vi.advanceTimersByTime(LONG_PRESS_MS * 2));
+    expect(onLongPress).not.toHaveBeenCalled();
+    fireEvent.pointerUp(img, touch);
+    fireEvent.click(img);
+    expect(onClick).toHaveBeenCalled();
+  });
 });
