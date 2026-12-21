@@ -1,9 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { safeInsets } from "../safeArea";
 
 export interface MenuItem {
-  label: string;
+  label: ReactNode;
+  /** Tells items apart when their labels aren't text. */
+  key?: string;
   onSelect(): void;
   danger?: boolean;
   /** Draw a line above this item. */
@@ -111,7 +113,7 @@ export function ContextMenu({ x, y, label, items, onClose, returnFocus, touch }:
       }} aria-label={label} style={pos} onKeyDown={onKeyDown} onContextMenu={(e) => e.preventDefault()}>
       {items.map((item) => (
         <button
-          key={item.label}
+          key={item.key ?? String(item.label)}
           type="button"
           role={item.checked === undefined ? "menuitem" : "menuitemradio"}
           aria-checked={item.checked}

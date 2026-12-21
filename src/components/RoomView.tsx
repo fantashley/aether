@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type UIEvent } from "react";
 import { eventAt, landingIndex } from "../matrix/jump";
+import { PinsContext, setPinned, usePins } from "../matrix/pins";
+import { PinnedBar } from "./PinnedBar";
 import { useIgnoredUsers } from "../matrix/ignore";
 import { JumpDateDialog, JumpMenu } from "./JumpToDate";
 import { quoteText } from "../matrix/quote";
@@ -40,6 +42,8 @@ export function RoomView({
 }) {
   const client = useClient();
   const ignored = useIgnoredUsers(client);
+  const pins = usePins(client, room);
+  const pinsHere = useMemo(() => ({ ...pins, set: (eventId: string, on: boolean) => setPinned(client, room, eventId, on) }), [pins, client, room]);
   useRoomNames();
   const name = roomDisplayName(client, room);
   // The timeline is read through a view (see timelineView.ts): at the live
@@ -574,6 +578,7 @@ export function RoomView({
   }, [landing, landingId, events, atPresent, newerFailed, loadNewer, noteAnchor]);
 
   return (
+    <PinsContext.Provider value={joined ? pinsHere : null}>
     <section className={`room ${threadId ? "threaded" : ""}`} aria-label={name}>
       <header className="room-head">
         <button className="icon-btn back-btn" onClick={onBack} aria-label="Back to conversations">
@@ -619,6 +624,7 @@ export function RoomView({
           </button>
         )}
       </header>
+      {joined && <PinnedBar room={room} ids={pins.ids} onJump={(id) => void jumpToEvent(id)} />}
       {threadId && joined && (
         <ThreadPanel key={threadId} room={room} threadId={threadId} focus={threadFocus} onClose={closeThread} onOpenPerson={openPersonInThread} mention={mention && mention.thread === threadId ? mention : null} />
       )}
@@ -743,6 +749,7 @@ export function RoomView({
         />
       )}
     </section>
+    </PinsContext.Provider>
   );
 }
 

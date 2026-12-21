@@ -19,6 +19,7 @@ import {
   replyTargetId,
   senderName,
   stripReplyFallback,
+  timelineKind,
   text,
 } from "../matrix/events";
 import { undecryptedText } from "../matrix/crypto";
@@ -28,6 +29,7 @@ import { ThreadSummaryLine } from "./ThreadSummary";
 import { ForwardDialog } from "./ForwardDialog";
 import { canForward } from "../matrix/forward";
 import { useIgnoredUsers } from "../matrix/ignore";
+import { usePinsHere } from "../matrix/pins";
 
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "😮", "🙏"];
 
@@ -131,6 +133,15 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
   const quotable = !!onQuote && QUOTABLE.has(event.getContent().msgtype as string) && !event.isRedacted();
   const editable = canEdit(event, client.getUserId());
   const forwardable = canForward(event) && !sending && !failed;
+  // Pinning: in a room that offers it, for those allowed, on a message that's there.
+  const pins = usePinsHere();
+  const pinnable = !!pins?.can && canAct && timelineKind(event) === "message";
+  const pinned = !!eventId && !!pins?.ids.includes(eventId);
+  function togglePin() {
+    if (!pins || !eventId) return;
+    setActionError(null);
+    pins.set(eventId, !pinned).catch(() => setActionError({ text: pinned ? "Couldn't unpin this message." : "Couldn't pin this message.", retry: togglePin }));
+  }
   const [forwarding, setForwarding] = useState(false);
   function deleteMessage() {
     if (confirm("Delete this message for everyone?"))
@@ -171,6 +182,7 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
         : []),
     { label: "Copy link", onSelect: copyLink },
     ...(forwardable ? [{ label: "Forward…", onSelect: () => setForwarding(true) }] : []),
+    ...(pinnable ? [{ label: pinned ? "Unpin" : "Pin", onSelect: togglePin }] : []),
     ...(editable ? [{ label: "Edit", onSelect: () => onEdit(event) }] : []),
     ...(own ? [{ label: "Delete", onSelect: deleteMessage, danger: true, separator: true }] : []),
   ];
@@ -204,6 +216,11 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
       {forwardable && (
         <button className="icon-btn" onClick={() => setForwarding(true)} aria-label="Forward" data-tip="Forward">
           <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M14 7l5 5-5 5M18.5 12H10a5 5 0 0 0-5 5v1" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
+        </button>
+      )}
+      {pinnable && (
+        <button className="icon-btn" onClick={togglePin} aria-label={pinned ? "Unpin" : "Pin"} data-tip={pinned ? "Unpin" : "Pin"} aria-pressed={pinned}>
+          <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3-1-5zM12 14v6" fill={pinned ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
         </button>
       )}
       <button className="icon-btn" onClick={copyLink} aria-label={copied ? "Link copied" : "Copy link"} data-tip={copied ? "Link copied" : "Copy link"}>
