@@ -95,4 +95,27 @@ describe("search drawer", () => {
     await new Promise((r) => setTimeout(r, TYPING_PAUSE_MS * 2));
     expect(client.search).toHaveBeenCalledTimes(1);
   });
+
+  it("drops results and late answers for a term no longer in the box", async () => {
+    const pending: Record<string, (v: unknown) => void> = {};
+    const { client } = setup(((req: { body: { search_categories: { room_events: { search_term: string } } } }) => {
+      const t = req.body.search_categories.room_events.search_term;
+      if (t === "cat") return Promise.resolve({ search_categories: { room_events: { results: [hit("$c", "about cat")], next_batch: "more" } } });
+      return new Promise((r) => (pending[t] = r));
+    }) as never);
+    const box = screen.getByRole("searchbox");
+    fireEvent.change(box, { target: { value: "cat" } });
+    await waitFor(() => expect(screen.getByText("about cat")).toBeTruthy());
+    // Editing it hides the old matches at once, while the new search waits.
+    fireEvent.change(box, { target: { value: "dog" } });
+    expect(screen.queryByText("about cat")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Older matches" })).toBeNull();
+    await waitFor(() => expect(pending.dog).toBeTruthy());
+    // Backspacing to one character: no search, and dog's late answer isn't shown.
+    fireEvent.change(box, { target: { value: "d" } });
+    pending.dog({ search_categories: { room_events: { results: [hit("$d", "about dog")] } } });
+    await new Promise((r) => setTimeout(r, TYPING_PAUSE_MS * 2));
+    expect(screen.queryByText("about dog")).toBeNull();
+    expect(client.search).toHaveBeenCalledTimes(2);
+  });
 });

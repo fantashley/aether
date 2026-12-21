@@ -64,16 +64,16 @@ export function SearchPanel({ room, onClose }: { room: Room; onClose(): void }) 
   const typed = useRef<number | undefined>(undefined);
   function change(value: string) {
     setTerm(value);
-    window.clearTimeout(typed.current);
     const t = value.trim();
-    if (!t) {
-      current.current?.abort();
-      current.current = null;
-      setBusy(false);
-      setError(null);
-      setResults(null);
-      return;
-    }
+    // Same search (only spaces changed): leave it be.
+    if (t === term.trim()) return;
+    // What was shown, or is still loading, is for another term now: drop it.
+    window.clearTimeout(typed.current);
+    current.current?.abort();
+    current.current = null;
+    setBusy(false);
+    setError(null);
+    setResults(null);
     if (t.length >= MIN_CHARS) typed.current = window.setTimeout(() => void run(t), TYPING_PAUSE_MS);
   }
   useEffect(() => () => window.clearTimeout(typed.current), []);
