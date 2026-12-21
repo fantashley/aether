@@ -290,20 +290,26 @@ export class Security {
   }
 
   /** Writes of the backup key by restore itself, whose announcements aren't new keys. */
-  private ownWrites = 0;
+  /** Per backup version, how many of restore's own writes of its key are in flight. */
+  private readonly ownWrites = new Map<string, number>();
   private readonly ownWrite = {
-    during: async <T>(fn: () => Promise<T>): Promise<T> => {
-      this.ownWrites++;
+    during: async <T>(version: string, fn: () => Promise<T>): Promise<T> => {
+      this.ownWrites.set(version, (this.ownWrites.get(version) ?? 0) + 1);
       try {
         return await fn();
       } finally {
-        this.ownWrites--;
+        const n = (this.ownWrites.get(version) ?? 1) - 1;
+        if (n > 0) this.ownWrites.set(version, n);
+        else this.ownWrites.delete(version);
       }
     },
   };
 
-  private onBackupKey = () => {
-    if (this.verified && this.ownWrites === 0) void this.restore();
+  /** A key announced for a version restore isn't itself writing is new: restore again. */
+  private onBackupKey = (version?: unknown) => {
+    if (!this.verified) return;
+    if (typeof version === "string" && this.ownWrites.has(version)) return;
+    void this.restore();
   };
 
   /** Restore the backup; a request while one runs (a key arriving) runs it again afterwards. */

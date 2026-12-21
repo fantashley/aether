@@ -80,7 +80,10 @@ export class MediaTooLargeError extends Error {
 export async function readLimited(res: Response, maxBytes: number | undefined): Promise<ArrayBuffer> {
   if (maxBytes === undefined) return res.arrayBuffer();
   const declared = Number(res.headers.get("content-length"));
-  if (declared > maxBytes) throw new MediaTooLargeError();
+  if (declared > maxBytes) {
+    void res.body?.cancel().catch(() => {});
+    throw new MediaTooLargeError();
+  }
   if (!res.body) {
     const buf = await res.arrayBuffer();
     if (buf.byteLength > maxBytes) throw new MediaTooLargeError();

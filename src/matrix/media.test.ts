@@ -143,8 +143,11 @@ describe("bounded reads", () => {
     await expect(readLimited(body(5000), 2500)).rejects.toBeInstanceOf(MediaTooLargeError);
   });
 
-  it("refuses up front when Content-Length is over the limit", async () => {
-    await expect(readLimited(body(10, { "content-length": "9999" }), 100)).rejects.toBeInstanceOf(MediaTooLargeError);
+  it("refuses up front when Content-Length is over the limit, and stops the download", async () => {
+    const res = body(10, { "content-length": "9999" });
+    const cancel = vi.spyOn(res.body!, "cancel");
+    await expect(readLimited(res, 100)).rejects.toBeInstanceOf(MediaTooLargeError);
+    expect(cancel).toHaveBeenCalled();
   });
 
   it("reads a body within the limit, and anything without one", async () => {
