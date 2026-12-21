@@ -8,6 +8,7 @@ import {
   PENDING_ORDER_GRACE_MS,
   clearPendingFavoriteOrders,
   favoriteOrder,
+  markRead,
   mentionsOnly,
   moveFavorite,
   planFavoriteOrder,
@@ -316,5 +317,28 @@ describe("your own order of favorites", () => {
     const shown = ["c", "a", "b"].map(r); // Shown by activity, not your order.
     expect(arrangeFavorites(all, shown, "b", 0).map((x) => x.roomId)).toEqual(["h1", "b", "h2", "c", "a", "h3"]);
     expect(arrangeFavorites(all, [...shown, r("new")], "new", 0).map((x) => x.roomId)).toEqual(["h1", "new", "h2", "c", "a", "h3", "b"]);
+  });
+});
+
+describe("mark as read", () => {
+  const ev = (id: string, ts: number, status: unknown = null) => ({ getId: () => id, getTs: () => ts, status }) as unknown as import("matrix-js-sdk").MatrixEvent;
+  const roomWith = (main: unknown[], threads: { events: unknown[]; replyToEvent?: unknown }[]) =>
+    ({ getLiveTimeline: () => ({ getEvents: () => main }), getThreads: () => threads }) as unknown as Room;
+
+  it("reads up to the newest message anywhere, threads included, with an unthreaded receipt", async () => {
+    const send = vi.fn(async () => ({}));
+    const c = { sendReadReceipt: send } as unknown as MatrixClient;
+    const reply = ev("$reply", 300);
+    // The only unread activity is a thread reply newer than the room's own latest.
+    await markRead(c, roomWith([ev("$a", 100), ev("$b", 200)], [{ events: [ev("$root", 50), reply] }]));
+    expect(send).toHaveBeenCalledWith(reply, "m.read", true);
+  });
+
+  it("uses a thread's latest reply when its events aren't loaded, and skips unsent ones", async () => {
+    const send = vi.fn(async () => ({}));
+    const c = { sendReadReceipt: send } as unknown as MatrixClient;
+    const latest = ev("$latest", 500);
+    await markRead(c, roomWith([ev("$a", 100), ev("~local", 900, "sending")], [{ events: [], replyToEvent: latest }]));
+    expect(send).toHaveBeenCalledWith(latest, "m.read", true);
   });
 });

@@ -14,6 +14,7 @@ import {
   formatTime,
   formattedHtml,
   previewText,
+  quotedReplyId,
   replyTargetId,
   senderName,
   stripReplyFallback,
@@ -21,6 +22,8 @@ import {
 } from "../matrix/events";
 import { undecryptedText } from "../matrix/crypto";
 import { Avatar } from "./Avatar";
+import { canReplyInThread, threadIdOf, threadsOn } from "../matrix/threads";
+import { ThreadSummaryLine } from "./ThreadSummary";
 
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "😮", "🙏"];
 
@@ -34,11 +37,15 @@ interface Props {
   /** Show the details of a person (the sender, when their name or avatar is clicked). */
   onOpenPerson?(userId: string): void;
   onEdit(event: MatrixEvent): void;
+  /** Open this message's thread (in the room's timeline; not inside a thread). */
+  onOpenThread?(rootId: string): void;
+  /** The prefix of this row's element id, which links and jumps find it by: "evt-" in the room, another in a thread. */
+  anchorPrefix?: string;
 }
 
 const QUOTABLE = new Set(["m.text", "m.notice", "m.emote"]);
 
-export function Message({ room, event, continuation, onReply, onQuote, onEdit, onOpenPerson }: Props) {
+export function Message({ room, event, continuation, onReply, onQuote, onEdit, onOpenPerson, onOpenThread, anchorPrefix = "evt-" }: Props) {
   const client = useClient();
   const moreButton = useRef<HTMLButtonElement>(null);
   const [allEmoji, setAllEmoji] = useState(false);
@@ -50,6 +57,10 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
   const sending = !!event.status && !failed;
   const eventId = event.getId();
   const canAct = !!eventId && !eventId.startsWith("~") && !event.isRedacted() && !event.status;
+  // A reply in a thread: its reactions and deletions go with it there.
+  const inThread = threadIdOf(event) ?? null;
+  const threadable = !!onOpenThread && canReplyInThread(client, event);
+  const thread = onOpenThread && eventId && threadsOn(client) ? room.getThread(eventId) : null;
 
   const [actionError, setActionError] = useState<{ text: string; retry(): void } | null>(null);
   // On a touchscreen, pressing and holding a message opens its actions.
@@ -99,11 +110,12 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
     if (!eventId) return;
     const mine = myReaction(room, eventId, key, client.getUserId()!);
     if (mine?.getId() && !mine.status) {
-      void act(`Couldn't remove your ${key} reaction.`, (txnId) => client.redactEvent(room.roomId, mine.getId()!, txnId));
+      void act(`Couldn't remove your ${key} reaction.`, (txnId) => client.redactEvent(room.roomId, inThread, mine.getId()!, txnId));
     } else if (!mine) {
       void act(`Couldn't react with ${key}.`, (txnId) =>
         client.sendEvent(
           room.roomId,
+          inThread,
           EventType.Reaction,
           { "m.relates_to": { rel_type: RelationType.Annotation, event_id: eventId, key } },
           txnId,
@@ -116,7 +128,7 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
   const editable = canEdit(event, client.getUserId());
   function deleteMessage() {
     if (confirm("Delete this message for everyone?"))
-      void act("Couldn't delete this message.", (txnId) => client.redactEvent(room.roomId, eventId!, txnId));
+      void act("Couldn't delete this message.", (txnId) => client.redactEvent(room.roomId, inThread, eventId!, txnId));
   }
   // A matrix.to link to this message, copied; the button says so for a moment.
   const [copied, setCopied] = useState(false);
@@ -142,6 +154,7 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
   const touchItems: MenuItem[] = [
     { label: "React…", onSelect: () => setPickerAnchor(article.current) },
     { label: "Reply", onSelect: () => onReply(event) },
+    ...(threadable ? [{ label: "Reply in thread", onSelect: () => onOpenThread!(eventId!) }] : []),
     ...(quotable ? [{ label: "Quote", onSelect: () => onQuote!(event) }] : []),
     ...(imageSource
       ? canCopyImages()
@@ -171,6 +184,11 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
       <button className="icon-btn" onClick={() => onReply(event)} aria-label="Reply" data-tip="Reply">
         <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M10 7L5 12l5 5M5.5 12H14a5 5 0 0 1 5 5v1" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
       </button>
+      {threadable && (
+        <button className="icon-btn" onClick={() => onOpenThread!(eventId!)} aria-label="Reply in thread" data-tip="Reply in thread">
+          <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M5 6.5A2.5 2.5 0 0 1 7.5 4h9A2.5 2.5 0 0 1 19 6.5v6a2.5 2.5 0 0 1-2.5 2.5H11l-4 3.5V15h0.5A2.5 2.5 0 0 1 5 12.5z" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round"/><path d="M9 8.5h6M9 11.5h4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/></svg>
+        </button>
+      )}
       {quotable && (
         <button className="icon-btn" onClick={() => onQuote!(event)} aria-label="Quote" data-tip="Quote">
           <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M5 17.5c0-4 1.2-7.3 4.5-9.5M12.5 17.5c0-4 1.2-7.3 4.5-9.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/><circle cx="7" cy="16" r="2.2" fill="currentColor"/><circle cx="14.5" cy="16" r="2.2" fill="currentColor"/></svg>
@@ -211,7 +229,7 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
     <article
       ref={article}
       {...longPress}
-      id={eventId ? `evt-${eventId}` : undefined}
+      id={eventId ? `${anchorPrefix}${eventId}` : undefined}
       className={`msg ${own ? "own" : "other"} ${continuation ? "cont" : ""} ${sending ? "sending" : ""} ${failed ? "failed" : ""}`}
       style={{ ["--sender-c" as string]: `var(--avatar-${slot})` }}
     >
@@ -238,7 +256,7 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
         )}
         <time className="msg-compact-time">{formatTime(event.getTs())}</time>
         <div className="msg-bubble">
-          <ReplyQuote room={room} event={event} />
+          <ReplyQuote room={room} event={event} anchorPrefix={anchorPrefix} />
           <MessageBody room={room} event={event} />
           {event.replacingEvent() && !event.isRedacted() && <span className="msg-edited"> (edited)</span>}
         </div>
@@ -268,6 +286,7 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
           </p>
         )}
         {eventId && <Reactions room={room} eventId={eventId} onToggle={react} />}
+        {thread && <ThreadSummaryLine room={room} thread={thread} onOpen={() => onOpenThread!(thread.id)} />}
       </div>
 
       {toolbar}
@@ -333,11 +352,12 @@ export function Reactions({ room, eventId, onToggle }: { room: Room; eventId: st
   );
 }
 
-function ReplyQuote({ room, event }: { room: Room; event: MatrixEvent }) {
-  const targetId = replyTargetId(event);
+function ReplyQuote({ room, event, anchorPrefix }: { room: Room; event: MatrixEvent; anchorPrefix: string }) {
+  const client = useClient();
+  const targetId = quotedReplyId(event, threadsOn(client));
   if (!targetId || event.isRedacted()) return null;
   const target = room.findEventById(targetId);
-  const jump = () => document.getElementById(`evt-${targetId}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+  const jump = () => document.getElementById(`${anchorPrefix}${targetId}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
   return (
     <button className="reply-quote" onClick={jump} disabled={!target}>
       {target ? (

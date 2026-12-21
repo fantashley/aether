@@ -1,5 +1,6 @@
 import DOMPurify from "dompurify";
 import { EventStatus, EventType, MsgType, RelationType, type MatrixEvent, type Room } from "matrix-js-sdk";
+import { threadEchoes } from "./threadEchoes";
 
 /**
  * Event content is untrusted (anyone in a room can send any JSON): read a
@@ -55,6 +56,17 @@ export function replyTargetId(event: MatrixEvent): string | undefined {
   const rel = event.getWireContent()["m.relates_to"] as { "m.in_reply_to"?: { event_id?: unknown } } | undefined;
   const id = rel?.["m.in_reply_to"]?.event_id;
   return typeof id === "string" && id ? id : undefined;
+}
+
+/**
+ * The message a reply quotes, for its quote card: not a thread reply's
+ * fallback pointer (to the thread's previous message, for clients without
+ * threads), when threads are shown as threads.
+ */
+export function quotedReplyId(event: MatrixEvent, threads: boolean): string | undefined {
+  const rel = event.getWireContent()["m.relates_to"] as { rel_type?: unknown; is_falling_back?: unknown } | undefined;
+  if (threads && rel?.rel_type === "m.thread" && rel.is_falling_back === true) return undefined;
+  return replyTargetId(event);
 }
 
 /** One-line preview of a message, for replies and the room list. */
@@ -118,9 +130,20 @@ export function failedEdits(room: Room, original: MatrixEvent): { retry: MatrixE
   const sender = original.getSender();
   // Only the sender's own edits count: anyone can relate an m.replace to
   // a message, but only the sender's can edit it.
-  const edits = room
-    .getLiveTimeline()
-    .getEvents()
+  // A thread reply's edits are in its thread's timeline.
+  // Where the SDK keeps them is where it keeps the message. In a thread,
+  // its failed ones are only in the thread's record of echoes (the SDK
+  // keeps a pending thread event in no timeline), so the two are merged in
+  // the order they were sent: a later edit, sent from anywhere, supersedes
+  // an earlier failure.
+  const where = room.eventShouldLiveIn(original);
+  const threadId = !where.shouldLiveInRoom && where.threadId ? where.threadId : null;
+  const candidates = threadId
+    ? [...new Set([...(room.getThread(threadId)?.liveTimeline.getEvents() ?? []), ...threadEchoes(room, threadId)])].sort(
+        (a, b) => a.getTs() - b.getTs(),
+      )
+    : room.getLiveTimeline().getEvents();
+  const edits = candidates
     .filter(
       (e) =>
         e.status !== EventStatus.CANCELLED &&

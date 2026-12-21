@@ -552,3 +552,48 @@ body.resizing { cursor: col-resize; user-select: none; }
 }
 .room-group li.drop-before::before { top: -1px; }
 .room-group li.drop-after::after { bottom: -1px; }
+
+/* Threads, as Slack shows them. Under a root: who replied, how many, when last. */
+.thread-summary {
+  display: inline-flex; align-items: center; gap: 8px; margin-top: 4px; max-width: 100%; justify-self: start;
+  padding: 4px 10px 4px 4px; border: 1px solid transparent; border-radius: var(--radius-md);
+  background: none; color: var(--text-muted); font: inherit; font-size: 0.87em; cursor: pointer; text-align: left;
+}
+.thread-summary strong { color: var(--accent); font-weight: 650; }
+.thread-summary:hover, .thread-summary:focus-visible { background: var(--bg-elev); border-color: var(--line); }
+.thread-summary-faces { display: inline-flex; }
+.thread-summary-faces > * + * { margin-left: -6px; }
+.thread-summary-faces > * { box-shadow: 0 0 0 2px var(--bg); border-radius: 50%; }
+.thread-summary-when { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.thread-summary-view { display: none; }
+.thread-summary:hover .thread-summary-when, .thread-summary:focus-visible .thread-summary-when { display: none; }
+.thread-summary:hover .thread-summary-view, .thread-summary:focus-visible .thread-summary-view { display: inline; }
+.thread-summary-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
+.thread-highlight .thread-summary-dot { background: var(--danger, #e5484d); }
+
+/* The thread, beside the room (over it on narrow screens). */
+.room.threaded { --thread-width: min(440px, 42%); }
+@media (min-width: 761px) {
+  .room.threaded > :not(.thread-panel):not(.drawer):not(.drawer-scrim) { margin-right: var(--thread-width); }
+}
+.thread-panel {
+  position: absolute; top: 0; right: 0; bottom: 0; z-index: 5;
+  width: var(--thread-width);
+  display: flex; flex-direction: column; min-height: 0;
+  background: var(--bg); border-left: 1px solid var(--line);
+}
+.thread-panel:focus { outline: none; }
+@media (max-width: 760px) {
+  .thread-panel { width: 100%; border-left: 0; }
+}
+.thread-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 12px 16px; border-bottom: 1px solid var(--line);
+}
+.thread-head h2 { font-size: 18px; }
+.thread-head p { margin: 0; font-size: 13px; }
+.thread-scroller { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.thread-timeline { padding: 12px 14px 8px; max-width: none; }
+.thread-divider { display: flex; align-items: center; gap: 10px; margin: 8px 0 10px; color: var(--text-muted); font-size: 13px; }
+.thread-divider::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.thread-panel .composer-wrap { padding: 0 14px 14px; max-width: none; }

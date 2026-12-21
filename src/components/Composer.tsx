@@ -8,6 +8,7 @@ import type { RoomMessageEventContent } from "matrix-js-sdk/lib/@types/events";
 import { useClient } from "../matrix/hooks";
 import { canEdit, editContent, editableBody, failedEdits, previewText, senderName } from "../matrix/events";
 import { uploadEncryptedFile, uploadFile } from "../matrix/media";
+import { threadIdOf } from "../matrix/threads";
 
 interface Props {
   room: Room;
@@ -20,9 +21,11 @@ interface Props {
   onEditLast(): boolean;
   /** A quote to insert at the caret; a new object each time Quote is pressed. */
   quote?: { text: string } | null;
+  /** Replying in this thread (its root's id), not to the room. */
+  threadId?: string;
 }
 
-export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEditLast, quote }: Props) {
+export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEditLast, quote, threadId }: Props) {
   const client = useClient();
   useRoomNames();
   const roomName = roomDisplayName(client, room);
@@ -94,7 +97,8 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
     // (NOT_SENT), and the message offers to retry or discard it, even if
     // this composer is gone or busy with something else by then.
     try {
-      await client.sendMessage(room.roomId, editContent(original, body, markdownHtml(body)) as unknown as RoomMessageEventContent);
+      // (An edit of a thread reply carries the thread, so its echo shows there.)
+      await client.sendMessage(room.roomId, threadIdOf(original) ?? null, editContent(original, body, markdownHtml(body)) as unknown as RoomMessageEventContent);
     } catch {
       // Shown on the message (failedEdits).
     }
@@ -124,7 +128,9 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
       ? { msgtype: MsgType.Text, body, format: "org.matrix.custom.html", formatted_body: html }
       : { msgtype: MsgType.Text, body };
     try {
-      await client.sendMessage(room.roomId, withReply(content));
+      // In a thread, the SDK adds the thread relation (a reply to a message
+      // there is kept as a real reply, not just the thread's fallback).
+      await client.sendMessage(room.roomId, threadId ?? null, withReply(content));
     } catch {
       // Failed sends stay in the timeline with a "Not sent" retry control.
     }
@@ -187,6 +193,8 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
       e.preventDefault();
       onEdit(null);
     } else if (e.key === "Escape" && replyTo) {
+      // Handled: the thread panel around it mustn't close too.
+      e.preventDefault();
       onCancelReply();
     } else if (e.key === "ArrowUp" && !text && !editing && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
       if (onEditLast()) e.preventDefault();
@@ -221,7 +229,7 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
       } else {
         content = { msgtype: MsgType.File, body: f.name, ...where, info: { mimetype: f.type, size: f.size } } as RoomMessageEventContent;
       }
-      await client.sendMessage(room.roomId, withReply(content));
+      await client.sendMessage(room.roomId, threadId ?? null, withReply(content));
       onCancelReply();
     } catch (err) {
       setError(`Couldn't upload ${f.name}: ${(err as Error).message}`);
@@ -270,8 +278,8 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
             caret.current = { start: e.target.selectionStart, end: e.target.selectionEnd };
             stopTyping();
           }}
-          placeholder={`Message ${roomName}`}
-          aria-label={`Message ${roomName}`}
+          placeholder={threadId ? "Reply in thread" : `Message ${roomName}`}
+          aria-label={threadId ? `Reply in thread in ${roomName}` : `Message ${roomName}`}
         />
         <button
           ref={emojiButton}

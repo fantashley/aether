@@ -1,4 +1,4 @@
-import { PushRuleActionName, PushRuleKind, type IPushRule, type MatrixClient, type Room } from "matrix-js-sdk";
+import { PushRuleActionName, PushRuleKind, ReceiptType, type IPushRule, type MatrixClient, type MatrixEvent, type Room } from "matrix-js-sdk";
 
 export const FAVORITE = "m.favourite";
 export const LOW_PRIORITY = "m.lowpriority";
@@ -89,10 +89,20 @@ export async function setMentionsOnly(client: MatrixClient, room: Room, on: bool
 }
 
 /** Mark everything in the room read, up to its newest event. */
+/**
+ * Mark the whole room read, its threads included: an unthreaded receipt
+ * (which reads everything up to it, in every thread) at the newest message
+ * anywhere in the room: the room's own timeline, or a thread's latest reply.
+ */
 export async function markRead(client: MatrixClient, room: Room): Promise<void> {
-  const events = room.getLiveTimeline().getEvents();
-  const newest = [...events].reverse().find((e) => e.getId() && !e.getId()!.startsWith("~"));
-  if (newest) await client.sendReadReceipt(newest);
+  const confirmed = (e: MatrixEvent | null | undefined): e is MatrixEvent => !!e && !!e.getId() && !e.getId()!.startsWith("~") && !e.status;
+  const candidates = [...room.getLiveTimeline().getEvents()].reverse().filter(confirmed).slice(0, 1);
+  for (const thread of room.getThreads()) {
+    const last = [...thread.events].reverse().find(confirmed) ?? (confirmed(thread.replyToEvent) ? thread.replyToEvent : undefined);
+    if (last) candidates.push(last);
+  }
+  const newest = candidates.reduce<MatrixEvent | undefined>((a, e) => (!a || e.getTs() > a.getTs() ? e : a), undefined);
+  if (newest) await client.sendReadReceipt(newest, ReceiptType.Read, true);
 }
 
 /**

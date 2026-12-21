@@ -121,17 +121,19 @@ const linking = (href: string) => {
   (e as unknown as { getContent(): unknown }).getContent = () => ({ msgtype: "m.text", body: href, link: href });
   return e;
 };
+// The room's own timeline set: one object, as the SDK's is.
+const mainSet = {
+  getTimelineForEvent: (id: string) => {
+    const w = windows.find((x) => x.events.some((e) => e.getId() === id));
+    return w ? { getPaginationToken: () => `t${w.token}` } : null;
+  },
+};
 const room = lenient({
   roomId: "!r",
   getCanonicalAlias: () => null,
   getAltAliases: () => [],
   getLiveTimeline: () => ({ getEvents: () => live, getPaginationToken: () => null }),
-  getUnfilteredTimelineSet: () => ({
-    getTimelineForEvent: (id: string) => {
-      const w = windows.find((x) => x.events.some((e) => e.getId() === id));
-      return w ? { getPaginationToken: () => `t${w.token}` } : null;
-    },
-  }),
+  getUnfilteredTimelineSet: () => mainSet,
   listeners: () => [...roomListeners],
   off: (_e: unknown, l: unknown) => {
     const i = roomListeners.indexOf(l);
@@ -297,6 +299,38 @@ describe("jumping to a date", () => {
     });
     expect(windows).toHaveLength(count);
     expect(screen.getByText("$found")).toBeTruthy();
+  });
+
+  it("leaves the room's view alone when a thread's timeline resets", async () => {
+    show();
+    expect(windows).toHaveLength(1);
+    await act(async () => {
+      (client as unknown as EventEmitter).emit("Room.timelineReset", room, { thread: "a thread's set" });
+    });
+    expect(windows).toHaveLength(1);
+    await act(async () => {
+      (client as unknown as EventEmitter).emit("Room.timelineReset", room, mainSet);
+    });
+    expect(windows).toHaveLength(2);
+  });
+
+  it("stays in history when you reply in a thread, but not when you send to the room", async () => {
+    next.forward = null; // stays in history
+    show();
+    await jumpVia("Last week");
+    await act(async () => lookups[0].resolve("$found"));
+    await flush();
+    expect(latestButton()).toBeTruthy();
+    const echo = (thread?: string) =>
+      lenient({ getSender: () => "@me:hs", threadRootId: thread, isThreadRoot: false, getId: () => "~1" }) as unknown as MatrixEvent;
+    await act(async () => {
+      (client as unknown as EventEmitter).emit("Room.localEchoUpdated", echo("$root"), room);
+    });
+    expect(latestButton()).toBeTruthy();
+    await act(async () => {
+      (client as unknown as EventEmitter).emit("Room.localEchoUpdated", echo(), room);
+    });
+    expect(latestButton()).toBeNull();
   });
 
   it("drops a jump still loading when the room view closes, leaving no window behind", async () => {
