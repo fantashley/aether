@@ -54,6 +54,19 @@ function setup(opts: { replyTo?: MatrixEvent; onCancelReply?: () => void } = {})
   return { client, room, box, type, enter, rerender: (p: Parameters<typeof view>[0]) => r.rerender(view(p)) };
 }
 
+describe("attaching a file", () => {
+  it("keeps the message box focused when + is tapped, so the keyboard stays put as the file menu opens", () => {
+    const t = setup();
+    const attach = screen.getByRole("button", { name: "Attach a file" });
+    // Not typing: nothing to keep.
+    expect(fireEvent.pointerDown(attach)).toBe(true);
+    t.box().focus();
+    expect(fireEvent.pointerDown(attach)).toBe(false);
+    expect(fireEvent.mouseDown(attach)).toBe(false);
+    expect(document.activeElement).toBe(t.box());
+  });
+});
+
 describe("mentioning people in the composer", () => {
   it("suggests members after @, and Enter picks one; sending links them and says who", async () => {
     const t = setup();
