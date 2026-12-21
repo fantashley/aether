@@ -1,6 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { LAYOUTS, THEMES, type Layout } from "../theme/themes";
 import { useAppearance } from "../theme/appearance";
+import { notificationsOn, notificationsWanted, setNotifications } from "../matrix/notify";
 
 export function AppearancePanel({ onClose }: { onClose(): void }) {
   const { theme, layout, textScale, update } = useAppearance();
@@ -23,6 +24,8 @@ export function AppearancePanel({ onClose }: { onClose(): void }) {
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
           </button>
         </header>
+
+        <NotificationSetting />
 
         <fieldset className="setting">
           <legend>Theme</legend>
@@ -124,5 +127,33 @@ function LayoutSketch({ id }: { id: Layout }) {
         </g>
       ))}
     </svg>
+  );
+}
+
+function NotificationSetting() {
+  const supported = typeof Notification !== "undefined";
+  const [on, setOn] = useState(notificationsOn);
+  const [blocked, setBlocked] = useState(supported && notificationsWanted() && Notification.permission === "denied");
+  return (
+    <fieldset className="setting">
+      <legend>Notifications</legend>
+      {supported ? (
+        <label className="dialog-check">
+          <input
+            type="checkbox"
+            checked={on}
+            onChange={async (e) => {
+              const now = await setNotifications(e.target.checked);
+              setOn(now);
+              setBlocked(e.target.checked && !now && Notification.permission === "denied");
+            }}
+          />{" "}
+          Desktop notifications for messages your notification settings cover (direct messages and mentions, by default)
+        </label>
+      ) : (
+        <p className="muted">This browser can't show notifications.</p>
+      )}
+      {blocked && <p className="muted">Your browser blocks notifications for this site. Allow them in its site settings.</p>}
+    </fieldset>
   );
 }
