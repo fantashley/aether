@@ -3,8 +3,8 @@ import { EmojiPicker } from "./EmojiPicker";
 import { roomDisplayName, useRoomNames } from "../matrix/roomName";
 import { insertQuote } from "../matrix/quote";
 import { inCodeFence } from "../matrix/markdown";
-import { MsgType, type MatrixEvent, type Room, type RoomMember } from "matrix-js-sdk";
-import { editRange, insertMention, mentionQuery, mentionsHtml, mentionsInMessage, remapMentions, suggestMembers, type Mention } from "../matrix/mentions";
+import { EventType, MsgType, type MatrixEvent, type Room, type RoomMember } from "matrix-js-sdk";
+import { editRange, insertMention, mentionQuery, mentionsHtml, mentionsInMessage, mentionsPlainHtml, remapMentions, suggestMembers, type Mention } from "../matrix/mentions";
 import { Avatar } from "./Avatar";
 import { memberColorSlot } from "../matrix/events";
 import type { RoomMessageEventContent } from "matrix-js-sdk/lib/@types/events";
@@ -12,6 +12,10 @@ import { useClient } from "../matrix/hooks";
 import { canEdit, editContent, editableBody, failedEdits, mentionedIn, previewText, senderName } from "../matrix/events";
 import { uploadEncryptedFile, uploadFile } from "../matrix/media";
 import { threadIdOf } from "../matrix/threads";
+import { commandHints, commandInfo, escapeMarkdown, FACES, parseCommand, type CommandInfo } from "../matrix/commands";
+import { joinByAddress, parseUserId, StartError } from "../matrix/rooms";
+import { useNavigate } from "./navigate";
+import { LeaveDialog } from "./LeaveDialog";
 
 interface Props {
   room: Room;
@@ -37,6 +41,16 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
   const [text, setText] = useState("");
   const [uploading, setUploading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const navigate = useNavigate();
+  // /leave asks first, as leaving any other way does.
+  const [leaving, setLeaving] = useState(false);
+  const [leaveBusy, setLeaveBusy] = useState(false);
+  const [leaveError, setLeaveError] = useState<string | null>(null);
+  // Commands to suggest while one is typed; Escape hides them for that text.
+  const [hintIndex, setHintIndex] = useState(0);
+  const [hintsHidden, setHintsHidden] = useState<string | null>(null);
+  // A command's action under way.
+  const acting = useRef(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const typingSent = useRef(0);
@@ -67,6 +81,8 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
   const [suggest, setSuggest] = useState<{ start: number; query: string; items: RoomMember[]; index: number } | null>(null);
   const dismissed = useRef<number | null>(null);
   const listId = useId();
+  // Commands matching what's typed: only at the start of a new message, and not while choosing someone to mention.
+  const hints = !editing && !suggest && hintsHidden !== text ? commandHints(text) : [];
 
   useEffect(() => {
     if (replyTo) input.current?.focus();
@@ -163,26 +179,162 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
   async function send() {
     const body = text.trim();
     if (!body) return;
+    setError(null);
+    const typed = trimmedMentions(text, mentions.current);
+    // The mentions within part of the text, counted from its start.
+    const within = (at: number, length: number) =>
+      typed.filter((m) => m.start >= at && m.end <= at + length).map((m) => ({ ...m, start: m.start - at, end: m.end - at }));
+    // A command only when typed: someone mentioned at the start (whose name may start with a slash) isn't one.
+    const parsed = parseCommand(body);
+    const command = parsed && !typed.some((m) => m.start < parsed.at) ? parsed : null;
+    const known = command && commandInfo(command.name);
+    if (command && !known && !window.confirm(`There's no /${command.name} command. Send it as a message?`)) return;
+    if (known && ACTIONS.has(known.name)) {
+      // Everyone picked whose name is in the arguments, even partly (trimming may have cut one short).
+      const touching = typed.filter((m) => m.end > command.at && m.start < command.at + command.args.length);
+      return void runAction(known.name, command.args, touching.map((m) => ({ ...m, start: m.start - command.at, end: m.end - command.at })));
+    }
+    let content: RoomMessageEventContent;
+    if (known) {
+      const made = commandMessage(known.name, command.args, within(command.at, command.args.length));
+      if (typeof made === "string") return setError(made);
+      content = made;
+    } else {
+      // "//…" sends a message that starts with a slash.
+      const plain = body.startsWith("//") ? body.slice(1) : body;
+      content = textMessage(MsgType.Text, plain, within(body.length - plain.length, plain.length));
+    }
     setText("");
     setSuggest(null);
     onCancelReply();
     stopTyping();
-    const { html, userIds } = mentionsHtml(body, trimmedMentions(text, mentions.current));
     mentions.current = [];
-    // Always say who is mentioned (maybe no one), so only those people are
-    // notified, not anyone whose name happens to be in the text.
-    const content = {
-      msgtype: MsgType.Text,
-      body,
-      ...(html ? { format: "org.matrix.custom.html", formatted_body: html } : {}),
-      "m.mentions": { user_ids: userIds },
-    } as RoomMessageEventContent;
     try {
       // In a thread, the SDK adds the thread relation (a reply to a message
       // there is kept as a real reply, not just the thread's fallback).
       await client.sendMessage(room.roomId, threadId ?? null, withReply(content));
     } catch {
       // Failed sends stay in the timeline with a "Not sent" retry control.
+    }
+  }
+
+  /** A message's content, its mentions linked and its Markdown rendered. */
+  function textMessage(msgtype: MsgType.Text | MsgType.Emote, body: string, linked: Mention[], markdown = body): RoomMessageEventContent {
+    const { html, userIds } = mentionsHtml(markdown, linked);
+    // Always say who is mentioned (maybe no one), so only those people are
+    // notified, not anyone whose name happens to be in the text.
+    return {
+      msgtype,
+      body,
+      ...(html ? { format: "org.matrix.custom.html", formatted_body: html } : {}),
+      "m.mentions": { user_ids: userIds },
+    } as RoomMessageEventContent;
+  }
+
+  /** The message a command sends, or what's wrong with it. */
+  function commandMessage(name: string, args: string, linked: Mention[]): RoomMessageEventContent | string {
+    const face = FACES[name];
+    if (face) {
+      // The face as written: Markdown would eat its backslash.
+      const written = escapeMarkdown(face);
+      const shifted = linked.map((m) => ({ ...m, start: m.start + written.length + 1, end: m.end + written.length + 1 }));
+      return args ? textMessage(MsgType.Text, `${face} ${args}`, shifted, `${written} ${args}`) : textMessage(MsgType.Text, face, [], written);
+    }
+    if (!args) return `Write something after /${name}.`;
+    switch (name) {
+      case "me":
+        return textMessage(MsgType.Emote, args, linked);
+      case "plain": {
+        // No Markdown, but the people picked are still linked and notified.
+        const { html, userIds } = mentionsPlainHtml(args, linked);
+        return {
+          msgtype: MsgType.Text,
+          body: args,
+          ...(html ? { format: "org.matrix.custom.html", formatted_body: html } : {}),
+          "m.mentions": { user_ids: userIds },
+        } as RoomMessageEventContent;
+      }
+      case "html": {
+        const { html, userIds } = mentionsPlainHtml(args, linked, true);
+        const body = new DOMParser().parseFromString(html!, "text/html").body.textContent?.trim() || args;
+        return { msgtype: MsgType.Text, body, format: "org.matrix.custom.html", formatted_body: html, "m.mentions": { user_ids: userIds } } as RoomMessageEventContent;
+      }
+      case "spoiler": {
+        // The plain body leaves it out, so previews and notifications don't give it away.
+        const { html, userIds } = mentionsPlainHtml(args, linked);
+        return {
+          msgtype: MsgType.Text,
+          body: "[Spoiler]",
+          format: "org.matrix.custom.html",
+          formatted_body: `<span data-mx-spoiler>${html ?? escapeHtml(args).replace(/\n/g, "<br>")}</span>`,
+          "m.mentions": { user_ids: userIds },
+        } as RoomMessageEventContent;
+      }
+    }
+    return `/${name} can't be sent as a message.`;
+  }
+
+  /**
+   * Run a command that does something rather than send a message. The text
+   * stays if it fails, and is cleared on success only if it's still what
+   * was run. One at a time: Enter again meanwhile does nothing.
+   */
+  async function runAction(name: string, args: string, linked: Mention[]) {
+    if (name === "leave") return setLeaving(true);
+    if (!args) return setError(`Write ${commandInfo(name)!.args} after /${name}.`);
+    if (acting.current) return;
+    acting.current = true;
+    const ran = text;
+    try {
+      switch (name) {
+        case "topic":
+          await client.setRoomTopic(room.roomId, args);
+          break;
+        case "nick": {
+          const me = client.getUserId()!;
+          const current = room.currentState.getStateEvents(EventType.RoomMember, me)?.getContent() ?? {};
+          await client.sendStateEvent(room.roomId, EventType.RoomMember, { ...current, membership: "join", displayname: args } as never, me);
+          break;
+        }
+        case "invite": {
+          // Someone picked from the list: invite them, whatever their name looks like. An address is
+          // read from the text only when no one was picked.
+          if (linked.length) {
+            const [m] = linked;
+            const rest = args.slice(0, Math.max(0, m.start)) + args.slice(Math.min(args.length, m.end));
+            if (linked.length > 1 || rest.trim()) return setError("Pick one person to invite.");
+          }
+          const userId = linked.length ? linked[0].userId : parseUserId(args);
+          if (!userId) return setError("That isn't someone's address. It looks like @name:server.");
+          await client.invite(room.roomId, userId);
+          break;
+        }
+        case "join":
+          navigate({ roomId: await joinByAddress(client, args) });
+          break;
+      }
+      if (input.current?.value === ran) {
+        changeText("", { start: 0, end: ran.length });
+        stopTyping();
+      }
+    } catch (err) {
+      setError(err instanceof StartError ? err.message : `Couldn't run /${name}: ${(err as Error).message || "unknown error"}`);
+    } finally {
+      acting.current = false;
+    }
+  }
+
+  async function leave() {
+    setLeaveBusy(true);
+    setLeaveError(null);
+    try {
+      await client.leave(room.roomId);
+      setLeaving(false);
+      setText("");
+    } catch (err) {
+      setLeaveError(`Couldn't leave: ${(err as Error).message}`);
+    } finally {
+      setLeaveBusy(false);
     }
   }
 
@@ -311,9 +463,41 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
     }
   }
 
+  /** Put a command in the text box, ready for what goes after it. */
+  function completeCommand(c: CommandInfo) {
+    const next = `/${c.name}${c.args ? " " : ""}`;
+    changeText(next, { start: 0, end: text.length });
+    setHintIndex(0);
+    requestAnimationFrame(() => {
+      input.current?.focus();
+      input.current?.setSelectionRange(next.length, next.length);
+    });
+  }
+
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     // Where a key's edit will be.
     selection.current = { start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd };
+    // Choosing a command.
+    if (hints.length && !e.nativeEvent.isComposing && !e.altKey && !e.metaKey && !e.ctrlKey) {
+      const n = hints.length;
+      const index = Math.min(hintIndex, n - 1);
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        setHintIndex((index + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
+        return;
+      }
+      // Enter on a command typed in full runs it; otherwise it completes, as Tab does.
+      if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && text.toLowerCase() !== `/${hints[index].name}`)) {
+        e.preventDefault();
+        completeCommand(hints[index]);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setHintsHidden(text);
+        return;
+      }
+    }
     // Choosing someone to mention.
     if (suggest && !e.nativeEvent.isComposing && !e.altKey && !e.metaKey && !e.ctrlKey) {
       const n = suggest.items.length;
@@ -415,6 +599,41 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
           </button>
         </div>
       )}
+      {hints.length > 0 && (
+        <ul className="mention-list" role="listbox" id={listId} aria-label="Commands">
+          {hints.map((c, i) => (
+            <li
+              key={c.name}
+              id={`${listId}-${i}`}
+              role="option"
+              aria-selected={i === Math.min(hintIndex, hints.length - 1)}
+              className={i === Math.min(hintIndex, hints.length - 1) ? "active" : undefined}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                completeCommand(c);
+              }}
+            >
+              <span className="mention-name">
+                /{c.name}
+                {c.args && <span className="muted"> {c.args}</span>}
+              </span>
+              <span className="mention-id">{c.description}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {leaving && (
+        <LeaveDialog
+          name={roomName}
+          busy={leaveBusy}
+          error={leaveError}
+          onCancel={() => {
+            setLeaving(false);
+            setLeaveError(null);
+          }}
+          onLeave={() => void leave()}
+        />
+      )}
       {suggest && (
         <ul className="mention-list" role="listbox" id={listId} aria-label="People to mention">
           {suggest.items.map((m, i) => (
@@ -477,8 +696,8 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
             setSuggest(null);
           }}
           aria-autocomplete="list"
-          aria-controls={suggest ? listId : undefined}
-          aria-activedescendant={suggest ? `${listId}-${suggest.index}` : undefined}
+          aria-controls={suggest || hints.length ? listId : undefined}
+          aria-activedescendant={suggest ? `${listId}-${suggest.index}` : hints.length ? `${listId}-${Math.min(hintIndex, hints.length - 1)}` : undefined}
           placeholder={threadId ? "Reply in thread" : `Message ${roomName}`}
           aria-label={threadId ? `Reply in thread in ${roomName}` : `Message ${roomName}`}
         />
@@ -549,3 +768,11 @@ function mentionsOf(event: MatrixEvent): { mentions: Mention[]; others: string[]
   const formatted = typeof content.formatted_body === "string" ? content.formatted_body.replace(/<mx-reply>[\s\S]*?<\/mx-reply>/g, "") : undefined;
   return mentionsInMessage(editableBody(event), formatted, mentionedIn(event));
 }
+
+/** Commands that do something here rather than send a message. */
+const ACTIONS = new Set(["topic", "nick", "invite", "join", "leave"]);
+
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+

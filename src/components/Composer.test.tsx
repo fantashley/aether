@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { EventStatus, MatrixEvent, type MatrixClient, type Room } from "matrix-js-sdk";
 import { ClientContext } from "../matrix/hooks";
 import { Composer } from "./Composer";
 import { FailedEdit } from "./Message";
+import { NavigateContext } from "./navigate";
 
 const ME = "@me:hs";
 
@@ -24,7 +25,12 @@ function setup(opts: { fail?: boolean; threadId?: string; replyTo?: MatrixEvent;
     sendTyping: vi.fn(async () => ({})),
     cancelPendingEvent: vi.fn(),
     getCrypto: () => undefined,
-  } as unknown as MatrixClient;
+    setRoomTopic: vi.fn(async () => ({})),
+    sendStateEvent: vi.fn(async () => ({})),
+    invite: vi.fn(async () => ({})),
+    joinRoom: vi.fn(async () => ({ roomId: "!joined" })),
+    leave: vi.fn(async () => ({})),
+  } as unknown as MatrixClient & Record<string, ReturnType<typeof vi.fn>>;
   const room = {
     roomId: "!r",
     name: "Room",
@@ -33,17 +39,24 @@ function setup(opts: { fail?: boolean; threadId?: string; replyTo?: MatrixEvent;
     getEventForTxnId: (t: string) => (t === "txn1" ? echo : undefined),
     getLiveTimeline: () => ({ getEvents: () => [] }),
     eventShouldLiveIn: () => ({ shouldLiveInRoom: true, shouldLiveInThread: false }),
+    currentState: { getStateEvents: () => ({ getContent: () => ({ membership: "join", displayname: "Me", avatar_url: "mxc://a/b" }) }) },
+    getJoinedMembers: () => [],
+    getMembers: () => [],
+    loadMembersIfNeeded: async () => true,
   } as unknown as Room;
   const onEdit = vi.fn();
   const onEditLast = vi.fn(() => true);
+  const navigate = vi.fn();
   const view = (editing: MatrixEvent | null) => (
     <ClientContext.Provider value={client}>
+      <NavigateContext.Provider value={navigate}>
       <Composer room={room} replyTo={opts.replyTo ?? null} onCancelReply={opts.onCancelReply ?? (() => {})} editing={editing} onEdit={onEdit} onEditLast={onEditLast} threadId={opts.threadId} />
+      </NavigateContext.Provider>
     </ClientContext.Provider>
   );
   const r = render(view(null));
   const box = () => screen.getByRole("textbox") as HTMLTextAreaElement;
-  return { client, room, onEdit, onEditLast, rerender: (e: MatrixEvent | null) => r.rerender(view(e)), box, echo };
+  return { client, room, onEdit, onEditLast, rerender: (e: MatrixEvent | null) => r.rerender(view(e)), box, echo, navigate };
 }
 
 afterEach(cleanup);
@@ -364,3 +377,95 @@ describe("Escape while replying", () => {
     expect(t.box().value).toBe("draft");
   });
 });
+
+describe("slash commands", () => {
+  async function type(t: ReturnType<typeof setup>, value: string) {
+    fireEvent.change(t.box(), { target: { value, selectionStart: value.length } });
+    await act(async () => {
+      fireEvent.keyDown(t.box(), { key: "Enter" });
+    });
+  }
+  const sent = (t: ReturnType<typeof setup>) => (t.client.sendMessage as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[2];
+
+  it("sends /me as an emote, and a face before a message, as written", async () => {
+    const t = setup();
+    await type(t, "/me waves");
+    expect(sent(t)).toMatchObject({ msgtype: "m.emote", body: "waves" });
+    await type(t, "/shrug *fine*");
+    expect(sent(t)).toMatchObject({ msgtype: "m.text", body: "¯\\_(ツ)_/¯ *fine*" });
+    expect(sent(t).formatted_body).toContain("¯\\_(ツ)_/¯ <em>fine</em>");
+  });
+
+  it("sends /plain without Markdown, /spoiler hidden, and //… as a message starting with a slash", async () => {
+    const t = setup();
+    await type(t, "/plain *as is*");
+    expect(sent(t)).toEqual({ msgtype: "m.text", body: "*as is*", "m.mentions": { user_ids: [] } });
+    await type(t, "/spoiler <b>Snape</b> did it");
+    expect(sent(t)).toMatchObject({ body: "[Spoiler]", formatted_body: "<span data-mx-spoiler>&lt;b&gt;Snape&lt;/b&gt; did it</span>" });
+    await type(t, "//me is a command");
+    expect(sent(t)).toMatchObject({ msgtype: "m.text", body: "/me is a command" });
+  });
+
+  it("sets the topic and your name here, keeping the rest of your membership", async () => {
+    const t = setup();
+    await type(t, "/topic Plans for Friday");
+    expect(t.client.setRoomTopic).toHaveBeenCalledWith("!r", "Plans for Friday");
+    expect(t.box().value).toBe("");
+    await type(t, "/nick Captain");
+    expect(t.client.sendStateEvent).toHaveBeenCalledWith("!r", "m.room.member", { membership: "join", displayname: "Captain", avatar_url: "mxc://a/b" }, ME);
+    expect(t.client.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("invites someone, joins a room and goes there, and says what's wrong, keeping the text", async () => {
+    const t = setup();
+    await type(t, "/invite @bob:hs");
+    expect(t.client.invite).toHaveBeenCalledWith("!r", "@bob:hs");
+    await type(t, "/join #lobby:hs");
+    expect(t.client.joinRoom).toHaveBeenCalledWith("#lobby:hs", {});
+    expect(t.navigate).toHaveBeenCalledWith({ roomId: "!joined" });
+    await type(t, "/invite bob");
+    expect(screen.getByRole("alert").textContent).toContain("isn't someone's address");
+    expect(t.box().value).toBe("/invite bob");
+    (t.client.setRoomTopic as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("Forbidden"));
+    await type(t, "/topic nope");
+    expect(screen.getByRole("alert").textContent).toBe("Couldn't run /topic: Forbidden");
+    expect(t.box().value).toBe("/topic nope");
+  });
+
+  it("asks before /leave", async () => {
+    const t = setup();
+    await type(t, "/leave");
+    expect(t.client.leave).not.toHaveBeenCalled();
+    const dialog = screen.getByRole("dialog");
+    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Leave" })));
+    expect(t.client.leave).toHaveBeenCalledWith("!r");
+  });
+
+  it("asks before sending an unknown command as a message", async () => {
+    const t = setup();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    await type(t, "/frobnicate now");
+    expect(t.client.sendMessage).not.toHaveBeenCalled();
+    expect(t.box().value).toBe("/frobnicate now");
+    await type(t, "/frobnicate now");
+    expect(sent(t)).toMatchObject({ body: "/frobnicate now" });
+    confirm.mockRestore();
+  });
+
+  it("suggests commands as you type one, completing with Tab or Enter", async () => {
+    const t = setup();
+    fireEvent.change(t.box(), { target: { value: "/sh", selectionStart: 3 } });
+    const list = screen.getByRole("listbox", { name: "Commands" });
+    expect(within(list).getAllByRole("option").map((o) => o.textContent)).toEqual([expect.stringContaining("/shrug")]);
+    fireEvent.keyDown(t.box(), { key: "Tab" });
+    expect(t.box().value).toBe("/shrug ");
+    expect(screen.queryByRole("listbox", { name: "Commands" })).toBeNull();
+    // A command typed in full: Enter runs it.
+    fireEvent.change(t.box(), { target: { value: "/leave", selectionStart: 6 } });
+    await act(async () => {
+      fireEvent.keyDown(t.box(), { key: "Enter" });
+    });
+    expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+});
+
