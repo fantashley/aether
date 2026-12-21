@@ -16,6 +16,8 @@ import { commandHints, commandInfo, escapeMarkdown, FACES, parseCommand, type Co
 import { joinByAddress, parseUserId, StartError } from "../matrix/rooms";
 import { useNavigate } from "./navigate";
 import { LeaveDialog } from "./LeaveDialog";
+import { ContextMenu } from "./ContextMenu";
+import { CreatePollDialog } from "./CreatePollDialog";
 
 interface Props {
   room: Room;
@@ -53,6 +55,11 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
   const acting = useRef(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const file = useRef<HTMLInputElement>(null);
+  const attach = useRef<HTMLButtonElement>(null);
+  // The + menu: where it opens, and whether to keep the message box focused (opened by touch while typing).
+  const [attachMenu, setAttachMenu] = useState<{ x: number; y: number; keepFocus: boolean } | null>(null);
+  const pointer = useRef<string>("mouse");
+  const [creatingPoll, setCreatingPoll] = useState(false);
   const typingSent = useRef(0);
   const emojiButton = useRef<HTMLButtonElement>(null);
   const [emojiOpen, setEmojiOpen] = useState(false);
@@ -660,24 +667,59 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
       {error && <div className="composer-status form-error" role="alert">{error}</div>}
       <div className="composer">
         <button
+          ref={attach}
           className="icon-btn"
-          onClick={() => file.current?.click()}
+          onClick={() => {
+            const r = attach.current!.getBoundingClientRect();
+            // Touch while typing: the menu leaves the message box focused, so the
+            // keyboard stays up and nothing moves under the menu (#120).
+            const keepFocus = pointer.current === "touch" && document.activeElement === input.current;
+            setAttachMenu((m) => (m ? null : { x: r.left, y: r.top, keepFocus }));
+          }}
           // Tapping it keeps the message box focused: on a phone, the keyboard
-          // closing (and the page moving) as the file menu opens would leave
-          // the menu where the button was, far up the screen (#120).
+          // closing (and the page moving) as the menu opens would leave the
+          // menu where the button was, far up the screen (#120).
           onPointerDown={(e) => {
+            pointer.current = e.pointerType;
             if (document.activeElement === input.current) e.preventDefault();
           }}
           onMouseDown={(e) => {
             if (document.activeElement === input.current) e.preventDefault();
           }}
-          aria-label="Attach a file"
-          title="Attach a file"
+          aria-label="Attach"
+          aria-haspopup="menu"
+          aria-expanded={!!attachMenu}
+          title="Attach a file or create a poll"
           disabled={!!uploading || !!editing}
         >
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden><path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round"/></svg>
         </button>
         <input ref={file} type="file" hidden onChange={onFile} />
+        {attachMenu && (
+          <ContextMenu
+            x={attachMenu.x}
+            y={attachMenu.y}
+            label="Attach"
+            keepFocus={attachMenu.keepFocus}
+            returnFocus={attach.current}
+            trigger={attach.current}
+            onClose={() => setAttachMenu(null)}
+            items={[
+              { label: "Upload a file", onSelect: () => file.current?.click() },
+              { label: "Poll", onSelect: () => setCreatingPoll(true) },
+            ]}
+          />
+        )}
+        {creatingPoll && (
+          <CreatePollDialog
+            room={room}
+            threadId={threadId}
+            onClose={() => {
+              setCreatingPoll(false);
+              input.current?.focus();
+            }}
+          />
+        )}
         <textarea
           ref={input}
           rows={1}

@@ -4,8 +4,10 @@
 import {
   M_POLL_END,
   M_POLL_KIND_DISCLOSED,
+  M_POLL_KIND_UNDISCLOSED,
   M_POLL_RESPONSE,
   M_POLL_START,
+  EventStatus,
   MatrixEventEvent,
   PollEvent,
   type MatrixClient,
@@ -207,4 +209,49 @@ export function usePollState(
 
   const load: PollLoad = failed ? "failed" : responses === null || !model ? "loading" : model.isFetchingResponses ? "partial" : "complete";
   return { responses: responses ?? [], ended: !!model?.isEnded, load, slow, retry: () => setAttempt((n) => n + 1) };
+}
+
+/** The most answers a poll can have, as in Element. */
+export const MAX_ANSWERS = 20;
+export const MAX_QUESTION_LENGTH = 340;
+export const MAX_ANSWER_LENGTH = 340;
+
+/** A poll that can't be created as it stands, with why. */
+export class PollError extends Error {}
+
+/** What's wrong with a poll before it's sent, or null if nothing. Blank answers are left out. */
+export function pollProblem(question: string, answers: string[]): string | null {
+  if (!question.trim()) return "Enter a question.";
+  const given = answers.map((a) => a.trim()).filter(Boolean);
+  if (given.length < 2) return "Give at least two answers.";
+  if (given.length > MAX_ANSWERS) return `Give at most ${MAX_ANSWERS} answers.`;
+  if (new Set(given.map((a) => a.toLocaleLowerCase())).size !== given.length) return "Each answer must be different.";
+  return null;
+}
+
+/**
+ * Sends a poll (m.poll.start) to the room, or a thread in it. Blank answers
+ * are left out. If sending fails, its local echo is taken back, so creating
+ * it again leaves one poll, not a failed one beside it.
+ */
+export async function createPoll(client: MatrixClient, room: Room, question: string, answers: string[], disclosed: boolean, threadId?: string): Promise<string> {
+  const problem = pollProblem(question, answers);
+  if (problem) throw new PollError(problem);
+  const given = answers.map((a) => a.trim()).filter(Boolean);
+  const { type, content } = PollStartEvent.from(question.trim(), given, disclosed ? M_POLL_KIND_DISCLOSED : M_POLL_KIND_UNDISCLOSED, 1).serialize();
+  const txnId = client.makeTxnId();
+  try {
+    const { event_id } = await client.sendEvent(room.roomId, threadId ?? null, type as never, content as never, txnId);
+    return event_id;
+  } catch (err) {
+    const echo = (err as { event?: MatrixEvent }).event ?? room.getEventForTxnId(txnId);
+    if (echo?.status === EventStatus.NOT_SENT) {
+      try {
+        client.cancelPendingEvent(echo);
+      } catch {
+        // Already gone.
+      }
+    }
+    throw err;
+  }
 }

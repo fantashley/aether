@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import type { MatrixClient, Room } from "matrix-js-sdk";
-import { canEnd, endPoll, pollOf, tally, vote } from "./polls";
+import { EventStatus, M_POLL_KIND_DISCLOSED, M_POLL_KIND_UNDISCLOSED, M_POLL_START, type MatrixClient, type Room } from "matrix-js-sdk";
+import { MAX_ANSWERS, PollError, canEnd, createPoll, endPoll, pollOf, pollProblem, tally, vote } from "./polls";
 import { previewText, timelineKind } from "./events";
 import { pollStart, response } from "./pollFixtures.test-util";
 
@@ -92,5 +92,76 @@ describe("voting and ending", () => {
     expect(canEnd(room, start, "@mod:hs")).toBe(true);
     expect(canEnd(room, start, "@x:hs")).toBe(false);
     expect(canEnd(room, start, null)).toBe(false);
+  });
+});
+
+describe("creating a poll", () => {
+  const room = { roomId: "!r", getEventForTxnId: () => undefined } as unknown as Room;
+  const sender = () => {
+    const sendEvent = vi.fn(async (..._a: unknown[]) => ({ event_id: "$poll" }));
+    let n = 0;
+    return { client: { sendEvent, makeTxnId: () => `txn${++n}`, cancelPendingEvent: vi.fn() } as unknown as MatrixClient, sendEvent };
+  };
+
+  it("says what's missing: a question, two answers, different answers, at most twenty", () => {
+    expect(pollProblem("  ", ["a", "b"])).toBe("Enter a question.");
+    expect(pollProblem("Q?", ["a", "  "])).toBe("Give at least two answers.");
+    expect(pollProblem("Q?", ["Tea", " tea "])).toBe("Each answer must be different.");
+    expect(pollProblem("Q?", Array.from({ length: MAX_ANSWERS + 1 }, (_, i) => `a${i}`))).toBe(`Give at most ${MAX_ANSWERS} answers.`);
+    expect(pollProblem("Q?", ["a", "", "b"])).toBeNull();
+  });
+
+  it("sends m.poll.start with the trimmed question and answers, blank ones left out, one choice each", async () => {
+    const { client, sendEvent } = sender();
+    expect(await createPoll(client, room, " Lunch? ", [" Tacos ", "", "Ramen"], true)).toBe("$poll");
+    const [roomId, threadId, type, content] = sendEvent.mock.calls[0] as [string, string | null, string, Record<string, unknown>];
+    expect([roomId, threadId]).toEqual(["!r", null]);
+    expect(M_POLL_START.matches(type)).toBe(true);
+    const start = (content[M_POLL_START.name] ?? content[M_POLL_START.altName!]) as {
+      question: Record<string, string>;
+      kind: string;
+      max_selections: number;
+      answers: Record<string, string>[];
+    };
+    expect(Object.values(start.question)).toContain("Lunch?");
+    expect(start.answers.map((a) => Object.entries(a).find(([k]) => k !== "id")![1])).toEqual(["Tacos", "Ramen"]);
+    expect(new Set(start.answers.map((a) => a.id)).size).toBe(2);
+    expect(M_POLL_KIND_DISCLOSED.matches(start.kind)).toBe(true);
+    expect(start.max_selections).toBe(1);
+  });
+
+  it("makes a closed poll, and sends it in a thread when asked", async () => {
+    const { client, sendEvent } = sender();
+    await createPoll(client, room, "Q?", ["a", "b"], false, "$root");
+    const [, threadId, , content] = sendEvent.mock.calls[0] as [string, string | null, string, Record<string, unknown>];
+    expect(threadId).toBe("$root");
+    const start = (content[M_POLL_START.name] ?? content[M_POLL_START.altName!]) as { kind: string };
+    expect(M_POLL_KIND_UNDISCLOSED.matches(start.kind)).toBe(true);
+  });
+
+  it("takes back a failed send's echo, so trying again leaves one poll", async () => {
+    const echo = { status: EventStatus.NOT_SENT };
+    const { client, sendEvent } = sender();
+    sendEvent.mockRejectedValueOnce(Object.assign(new Error("offline"), { event: echo }));
+    await expect(createPoll(client, room, "Q?", ["a", "b"], true)).rejects.toThrow("offline");
+    expect(client.cancelPendingEvent).toHaveBeenCalledWith(echo);
+    expect(await createPoll(client, room, "Q?", ["a", "b"], true)).toBe("$poll");
+    // Each attempt is its own transaction.
+    expect(sendEvent.mock.calls.map((c) => c[4])).toEqual(["txn1", "txn2"]);
+  });
+
+  it("finds the echo by its transaction when the error doesn't carry it", async () => {
+    const echo = { status: EventStatus.NOT_SENT };
+    const { client, sendEvent } = sender();
+    sendEvent.mockRejectedValueOnce(new Error("offline"));
+    const withEcho = { ...room, getEventForTxnId: (t: string) => (t === "txn1" ? echo : undefined) } as unknown as Room;
+    await expect(createPoll(client, withEcho, "Q?", ["a", "b"], true)).rejects.toThrow("offline");
+    expect(client.cancelPendingEvent).toHaveBeenCalledWith(echo);
+  });
+
+  it("refuses a poll with something missing, sending nothing", async () => {
+    const { client, sendEvent } = sender();
+    await expect(createPoll(client, room, "Q?", ["only one"], true)).rejects.toThrow(PollError);
+    expect(sendEvent).not.toHaveBeenCalled();
   });
 });
