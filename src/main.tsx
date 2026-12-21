@@ -4,6 +4,15 @@ import "@fontsource-variable/bricolage-grotesque";
 import "@fontsource/atkinson-hyperlegible/400.css";
 import "@fontsource/atkinson-hyperlegible/400-italic.css";
 import "@fontsource/atkinson-hyperlegible/700.css";
+// The other fonts you can choose (in Appearance). A font's files download only once it's used.
+import "@fontsource-variable/fraunces/wght.css";
+import "@fontsource-variable/fraunces/wght-italic.css";
+import "@fontsource-variable/space-grotesk/wght.css";
+import "@fontsource-variable/inter/wght.css";
+import "@fontsource-variable/inter/wght-italic.css";
+import "@fontsource-variable/source-serif-4/wght.css";
+import "@fontsource-variable/source-serif-4/wght-italic.css";
+import "@fontsource-variable/lexend/wght.css";
 import "./styles/base.css";
 import "./styles/app.css";
 import "./styles/layouts.css";

@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { LAYOUTS, THEMES, type Layout } from "../theme/themes";
+import { BODY_FONTS, DISPLAY_FONTS, LAYOUTS, THEMES, fontChoice, type FontChoice, type Layout } from "../theme/themes";
 import { useAppearance } from "../theme/appearance";
 import { notificationsOn, notificationsSupported, setNotifications } from "../matrix/notify";
 
 export function AppearancePanel({ onClose }: { onClose(): void }) {
-  const { theme, layout, textScale, update } = useAppearance();
+  const { theme, layout, textScale, displayFont, bodyFont, update } = useAppearance();
   const panel = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -73,6 +73,9 @@ export function AppearancePanel({ onClose }: { onClose(): void }) {
           </div>
         </fieldset>
 
+        <FontSetting legend="Heading font" name="display-font" fonts={DISPLAY_FONTS} chosen={displayFont} onChoose={(id) => update({ displayFont: id })} />
+        <FontSetting legend="Text font" name="body-font" fonts={BODY_FONTS} chosen={bodyFont} onChoose={(id) => update({ bodyFont: id })} />
+
         <fieldset className="setting">
           <legend>Text size</legend>
           <div className="scale-row">
@@ -91,6 +94,37 @@ export function AppearancePanel({ onClose }: { onClose(): void }) {
         </fieldset>
       </aside>
     </>
+  );
+}
+
+/** A choice of fonts, each named in itself. */
+function FontSetting({
+  legend,
+  name,
+  fonts,
+  chosen,
+  onChoose,
+}: {
+  legend: string;
+  name: string;
+  fonts: FontChoice[];
+  chosen: string;
+  onChoose(id: string): void;
+}) {
+  const current = fontChoice(fonts, chosen).id;
+  return (
+    <fieldset className="setting">
+      <legend>{legend}</legend>
+      <div className="font-options">
+        {fonts.map((f) => (
+          <label key={f.id} className={`font-option ${f.id === current ? "active" : ""}`}>
+            <input type="radio" name={name} checked={f.id === current} onChange={() => onChoose(f.id)} />
+            <strong style={{ fontFamily: f.stack }}>{f.name}</strong>
+            <small>{f.description}</small>
+          </label>
+        ))}
+      </div>
+    </fieldset>
   );
 }
 

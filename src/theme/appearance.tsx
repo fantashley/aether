@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { FONTS, THEMES, type Layout, type Theme } from "./themes";
+import { BODY_FONTS, DISPLAY_FONTS, THEMES, fontChoice, type Layout, type Theme } from "./themes";
 
 const STORAGE_KEY = "aether.appearance";
 
@@ -7,9 +7,12 @@ export interface Appearance {
   themeId: string;
   layout: Layout;
   textScale: number; // 0.9 – 1.2
+  /** Ids from DISPLAY_FONTS and BODY_FONTS. */
+  displayFont: string;
+  bodyFont: string;
 }
 
-const DEFAULTS: Appearance = { themeId: "aether", layout: "bubbles", textScale: 1 };
+const DEFAULTS: Appearance = { themeId: "aether", layout: "bubbles", textScale: 1, displayFont: DISPLAY_FONTS[0].id, bodyFont: BODY_FONTS[0].id };
 
 interface AppearanceContextValue extends Appearance {
   theme: Theme;
@@ -37,8 +40,8 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const root = document.documentElement;
     for (const [k, v] of Object.entries(theme.vars)) root.style.setProperty(k, v);
-    root.style.setProperty("--font-display", FONTS.display);
-    root.style.setProperty("--font-body", FONTS.body);
+    root.style.setProperty("--font-display", fontChoice(DISPLAY_FONTS, appearance.displayFont).stack);
+    root.style.setProperty("--font-body", fontChoice(BODY_FONTS, appearance.bodyFont).stack);
     root.style.setProperty("--text-scale", String(appearance.textScale));
     // An installed app's title bar takes its color from theme-color.
     const bg = theme.vars["--bg"];
@@ -46,7 +49,7 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     root.style.colorScheme = theme.scheme;
     root.dataset.layout = appearance.layout;
     root.dataset.theme = theme.id;
-  }, [theme, appearance.layout, appearance.textScale]);
+  }, [theme, appearance.layout, appearance.textScale, appearance.displayFont, appearance.bodyFont]);
 
   const value: AppearanceContextValue = {
     ...appearance,
