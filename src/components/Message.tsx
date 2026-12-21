@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { EmojiPicker } from "./EmojiPicker";
 import { EventStatus, EventType, MsgType, RelationType, type MatrixEvent, type Room } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
@@ -423,16 +423,64 @@ function ImageBody({ content }: { content: Record<string, unknown> }) {
   );
 }
 
-/** The original image, fetched only once someone asks to see it, shown in place (never a new tab). */
-function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string; onClose(): void }) {
+/** Room left above a full-size image (see .lightbox-canvas), so the toolbar never hides any of it. */
+const TOOLBAR_SPACE = 64;
+
+/**
+ * The original image, fetched only once someone asks to see it, shown in
+ * place (never a new tab). It opens fitted to the screen; an image larger
+ * than that can be shown at its actual size (click it, the button, or +)
+ * and moved around by dragging or scrolling, then fitted again (click,
+ * the button, or −).
+ */
+export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string; onClose(): void }) {
   const client = useClient();
   const full = useMxcMedia(client, mxc, "image");
   const [download, setDownload] = useState<"idle" | "busy" | "failed">("idle");
+  const [actual, setActual] = useState(false);
+  // Whether the image is bigger than the screen, so zooming does something.
+  const [zoomable, setZoomable] = useState(false);
+  const img = useRef<HTMLImageElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  // Where to center after zooming in: a fraction of the image's width and height.
+  const focus = useRef<{ x: number; y: number }>({ x: 0.5, y: 0.5 });
+  const drag = useRef<{ x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
+
+  const measure = useCallback(() => {
+    const el = img.current;
+    if (!el || !el.naturalWidth) return;
+    // The stage fills the window, less the fitted image's padding.
+    setZoomable(el.naturalWidth > window.innerWidth - 48 || el.naturalHeight > window.innerHeight - 80);
+  }, []);
+
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [measure]);
+
+  const zoomIn = useCallback((at?: { x: number; y: number }) => {
+    focus.current = at ?? { x: 0.5, y: 0.5 };
+    setActual(true);
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+      else if ((e.key === "+" || e.key === "=") && zoomable) zoomIn();
+      else if (e.key === "-" || e.key === "0") setActual(false);
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, zoomable, zoomIn]);
+
+  // After zooming in, scroll so the spot that was clicked is in the middle.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    const pic = img.current;
+    if (!actual || !el || !pic) return;
+    el.scrollLeft = focus.current.x * pic.naturalWidth - el.clientWidth / 2;
+    el.scrollTop = TOOLBAR_SPACE + focus.current.y * pic.naturalHeight - el.clientHeight / 2;
+  }, [actual]);
 
   async function saveOriginal() {
     setDownload("busy");
@@ -444,10 +492,96 @@ function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string; onClos
     }
   }
 
+  function onImageClick(e: ReactMouseEvent<HTMLImageElement>) {
+    e.stopPropagation();
+    if (drag.current?.moved) return; // The end of a drag, not a click.
+    if (actual) return setActual(false);
+    if (!zoomable) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    zoomIn({ x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height });
+  }
+
+  // A drag (in either mode) is never a click; at actual size it moves the image.
+  function onPointerDown(e: ReactPointerEvent<HTMLDivElement>) {
+    const el = scroller.current;
+    if (!el || e.button !== 0) return;
+    drag.current = { x: e.clientX, y: e.clientY, left: el.scrollLeft, top: el.scrollTop, moved: false };
+  }
+  function onPointerMove(e: ReactPointerEvent<HTMLElement>) {
+    const d = drag.current;
+    const el = scroller.current;
+    if (!d || !el) return;
+    const dx = e.clientX - d.x;
+    const dy = e.clientY - d.y;
+    if (!d.moved && Math.hypot(dx, dy) < 4) return;
+    if (!d.moved) {
+      try {
+        el.setPointerCapture(e.pointerId);
+      } catch {
+        // Not every pointer can be captured; dragging still works without it.
+      }
+    }
+    d.moved = true;
+    if (!actual) return;
+    el.scrollLeft = d.left - dx;
+    el.scrollTop = d.top - dy;
+  }
+  function onPointerUp() {
+    // Keep `moved` until the click that follows has seen it.
+    setTimeout(() => (drag.current = null), 0);
+  }
+
   return (
-    <div className="lightbox" role="dialog" aria-modal="true" aria-label={alt} onClick={onClose}>
+    // Drags are followed on the whole viewer, so one that ends anywhere
+    // (the backdrop, the toolbar) is never taken for a click.
+    <div
+      className="lightbox"
+      role="dialog"
+      aria-modal="true"
+      aria-label={alt}
+      onClick={() => !drag.current?.moved && onClose()}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
+    >
       {full.status === "ready" ? (
-        <img src={full.url} alt={alt} onError={full.broken} />
+        <>
+          <div
+            ref={scroller}
+            className={`lightbox-stage ${actual ? "actual" : "fit"}`}
+            onPointerDown={onPointerDown}
+          >
+            <div className="lightbox-canvas">
+            <img
+              ref={img}
+              src={full.url}
+              alt={alt}
+              onError={full.broken}
+              onLoad={measure}
+              onClick={onImageClick}
+              draggable={false}
+              className={actual ? "zoom-out" : zoomable ? "zoom-in" : ""}
+            />
+            </div>
+          </div>
+          <div className="lightbox-tools" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
+            {zoomable && (
+              <button className="icon-btn" onClick={() => (actual ? setActual(false) : zoomIn())} data-tip={actual ? "Fit to screen (−)" : "Actual size (+)"} aria-label={actual ? "Fit to screen" : "Actual size"} aria-pressed={actual}>
+                {actual ? (
+                  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" strokeWidth="1.8"/><path d="M15.5 15.5L20 20M7.5 10.5h6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
+                ) : (
+                  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" strokeWidth="1.8"/><path d="M15.5 15.5L20 20M7.5 10.5h6M10.5 7.5v6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
+                )}
+              </button>
+            )}
+            <button className="icon-btn" onClick={saveOriginal} disabled={download === "busy"} data-tip={download === "failed" ? "Couldn't save. Try again" : "Save"} aria-label="Save">
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>
+            </button>
+            <button className="icon-btn" onClick={onClose} data-tip="Close (Esc)" aria-label="Close">
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round"/></svg>
+            </button>
+          </div>
+        </>
       ) : full.status === "failed" ? (
         // Clicks inside the panel shouldn't close the lightbox.
         <div className="lightbox-panel" role="alert" onClick={(e) => e.stopPropagation()}>

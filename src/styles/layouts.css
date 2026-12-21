@@ -51,7 +51,31 @@ button.msg-image { cursor: zoom-in; }
   background: color-mix(in srgb, black 78%, transparent);
   cursor: zoom-out;
 }
-.lightbox img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: var(--radius-lg); }
+.lightbox-stage { position: absolute; inset: 0; }
+.lightbox-canvas { display: grid; place-items: center; }
+.lightbox-stage.fit { padding: 56px 24px 24px; }
+.lightbox-stage.fit .lightbox-canvas { width: 100%; height: 100%; }
+.lightbox-stage.fit img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: var(--radius-lg); }
+/* Actual size: the image at its own pixels, centered where it's smaller
+   than the screen, moved by scrolling or dragging where it's bigger. */
+.lightbox-stage.actual { overflow: auto; cursor: grab; scrollbar-width: thin; }
+.lightbox-stage.actual:active { cursor: grabbing; }
+.lightbox-stage.actual .lightbox-canvas {
+  min-width: 100%; min-height: 100%; width: max-content; height: max-content;
+  /* Room above the image (TOOLBAR_SPACE), so it can be scrolled clear of the toolbar. */
+  box-sizing: border-box; padding-top: 64px;
+}
+.lightbox-stage.actual img { max-width: none; max-height: none; }
+.lightbox img { user-select: none; -webkit-user-drag: none; }
+.lightbox img.zoom-in { cursor: zoom-in; }
+.lightbox img.zoom-out { cursor: zoom-out; }
+.lightbox-stage.actual img.zoom-out { cursor: inherit; }
+.lightbox-tools {
+  position: absolute; top: 12px; right: 12px; z-index: 1;
+  display: flex; gap: 4px; padding: 4px; border-radius: var(--radius-md);
+  background: color-mix(in srgb, black 55%, transparent); cursor: default;
+}
+.lightbox-tools .icon-btn { color: #fff; }
 .msg-image-loading { display: block; width: 100%; height: 100%; min-height: 80px; animation: pulse 1.8s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: 0.45; } }
 .lightbox .msg-image-loading {
