@@ -67,8 +67,10 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
       return;
     }
     onEdit(null);
+    // Unchanged: nothing to send, and any failed attempt stays to retry.
+    if (body === editableBody(original).trim()) return;
     // Earlier failed attempts at this edit are superseded by this one.
-    const { retry, stale } = failedEdits(room, original.getId()!);
+    const { retry, stale } = failedEdits(room, original);
     for (const e of retry ? [...stale, retry] : stale) {
       try {
         client.cancelPendingEvent(e);
@@ -76,7 +78,6 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
         // Already gone.
       }
     }
-    if (body === editableBody(original).trim()) return;
     // Nothing here changes after the send: a failed edit stays with the SDK
     // (NOT_SENT), and the message offers to retry or discard it, even if
     // this composer is gone or busy with something else by then.

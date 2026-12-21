@@ -181,23 +181,33 @@ describe("failed edits", () => {
     return e;
   };
   const roomOf = (events: MatrixEvent[]) => ({ getLiveTimeline: () => ({ getEvents: () => events }) }) as unknown as Room;
+  const target = message({ msgtype: "m.text", body: "hi" });
 
   it("retries only this message's newest edit, if it failed", () => {
     const a = edit("$e", EventStatus.NOT_SENT);
     const other = edit("$other", EventStatus.NOT_SENT);
     const plain = message({ msgtype: "m.text", body: "hi" });
     plain.setStatus(EventStatus.NOT_SENT);
-    expect(failedEdits(roomOf([a, other, plain]), "$e")).toEqual({ retry: a, stale: [] });
+    expect(failedEdits(roomOf([a, other, plain]), target)).toEqual({ retry: a, stale: [] });
     const b = edit("$e", EventStatus.NOT_SENT);
-    expect(failedEdits(roomOf([a, b]), "$e")).toEqual({ retry: b, stale: [a] });
+    expect(failedEdits(roomOf([a, b]), target)).toEqual({ retry: b, stale: [a] });
   });
 
   it("calls a failure obsolete once any later edit exists", () => {
     const a = edit("$e", EventStatus.NOT_SENT);
     for (const later of [edit("$e", null), edit("$e", EventStatus.SENDING)]) {
-      expect(failedEdits(roomOf([a, later]), "$e")).toEqual({ retry: null, stale: [a] });
+      expect(failedEdits(roomOf([a, later]), target)).toEqual({ retry: null, stale: [a] });
     }
+    // Someone else's m.replace against the message isn't an edit of it.
+    const theirs = new MatrixEvent({
+      type: "m.room.message",
+      content: { msgtype: "m.text", body: "* hijack", "m.relates_to": { rel_type: "m.replace", event_id: "$e" } },
+      sender: "@mallory:example.org",
+      event_id: "$m",
+      room_id: "!r:example.org",
+    });
+    expect(failedEdits(roomOf([a, theirs]), target)).toEqual({ retry: a, stale: [] });
     const cancelled = edit("$e", EventStatus.CANCELLED);
-    expect(failedEdits(roomOf([a, cancelled]), "$e")).toEqual({ retry: a, stale: [] });
+    expect(failedEdits(roomOf([a, cancelled]), target)).toEqual({ retry: a, stale: [] });
   });
 });

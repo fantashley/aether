@@ -113,13 +113,19 @@ export function editableBody(event: MatrixEvent): string {
  * retried (`retry`): a failure followed by any later edit (sent, sending, or
  * from elsewhere) is obsolete (`stale`), never to be sent over it.
  */
-export function failedEdits(room: Room, eventId: string): { retry: MatrixEvent | null; stale: MatrixEvent[] } {
+export function failedEdits(room: Room, original: MatrixEvent): { retry: MatrixEvent | null; stale: MatrixEvent[] } {
+  const eventId = original.getId();
+  const sender = original.getSender();
+  // Only the sender's own edits count: anyone can relate an m.replace to
+  // a message, but only the sender's can edit it.
   const edits = room
     .getLiveTimeline()
     .getEvents()
     .filter(
       (e) =>
         e.status !== EventStatus.CANCELLED &&
+        e.getSender() === sender &&
+        (e.getType() === EventType.RoomMessage || e.getType() === EventType.RoomMessageEncrypted) &&
         isEdit(e) &&
         (e.getWireContent()["m.relates_to"] as { event_id?: string } | undefined)?.event_id === eventId,
     );

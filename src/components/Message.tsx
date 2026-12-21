@@ -485,7 +485,7 @@ function FileBody({ content }: { content: Record<string, unknown> }) {
  */
 export function FailedEdit({ room, event }: { room: Room; event: MatrixEvent }) {
   const client = useClient();
-  const { retry, stale } = failedEdits(room, event.getId()!);
+  const { retry, stale } = failedEdits(room, event);
   if (!retry) return null;
   const discard = () => [...stale, retry].forEach((e) => cancel(client, e));
   const editable = canEdit(event, client.getUserId());

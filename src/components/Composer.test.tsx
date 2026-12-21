@@ -264,4 +264,23 @@ describe("saving a new edit", () => {
     expect(t.client.cancelPendingEvent).toHaveBeenCalledWith(failedAttempt);
     expect(t.client.sendMessage).toHaveBeenCalledTimes(1);
   });
+
+  it("keeps a failed attempt when the edit is saved unchanged", async () => {
+    const t = setup();
+    const failedAttempt = new MatrixEvent({
+      type: "m.room.message",
+      content: { msgtype: "m.text", body: "* old", "m.relates_to": { rel_type: "m.replace", event_id: "$orig" } },
+      sender: ME,
+      event_id: "~old",
+      room_id: "!r",
+    });
+    failedAttempt.setStatus(EventStatus.NOT_SENT);
+    (t.room as unknown as { getLiveTimeline: () => unknown }).getLiveTimeline = () => ({ getEvents: () => [failedAttempt] });
+    t.rerender(original());
+    await act(async () => {
+      fireEvent.keyDown(t.box(), { key: "Enter" });
+    });
+    expect(t.client.cancelPendingEvent).not.toHaveBeenCalled();
+    expect(t.client.sendMessage).not.toHaveBeenCalled();
+  });
 });
