@@ -642,6 +642,27 @@ describe("jumping to the bottom (#130)", () => {
     expect(el.scrollTop).toBe(-300);
   });
 
+  it("keeps your place when the whole room moves (its opening animation), not only the row", async () => {
+    show();
+    const el = scrollTo(-1000);
+    // The room is mid-animation: everything, scroller and rows, 6px lower
+    // than when the place was noted at the last scroll.
+    let shift = 0;
+    const rect = (top: number) => ({ top, bottom: top + 40, left: 0, right: 400, width: 400, height: 40, x: 0, y: top, toJSON() {} }) as DOMRect;
+    const rowSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this === el) return { ...rect(shift), bottom: shift + 500, height: 500 } as DOMRect;
+      return rect(200 + shift);
+    });
+    fireEvent.scroll(el); // notes the place
+    shift = 6;
+    next.live = [msg("$live1"), msg("$live2"), msg("$new1")];
+    await act(async () => {
+      (client as unknown as EventEmitter).emit("Room.timelineReset", room);
+    });
+    expect(el.scrollTop).toBe(-1000);
+    rowSpy.mockRestore();
+  });
+
   it("counts others' messages that arrive while you're away", async () => {
     show();
     scrollTo(-2000);
