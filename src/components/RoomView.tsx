@@ -4,7 +4,7 @@ import { JumpDateDialog, JumpMenu } from "./JumpToDate";
 import { quoteText } from "../matrix/quote";
 import { roomDisplayName, useRoomNames } from "../matrix/roomName";
 import { Direction, EventType, KnownMembership, RoomEvent, type MatrixEvent, type Room } from "matrix-js-sdk";
-import { liveView, newView, pageView } from "../matrix/timelineView";
+import { liveView, newView, pageView, type TimelineView } from "../matrix/timelineView";
 import { useClient, useTimeline, useTypingMembers } from "../matrix/hooks";
 import { canEdit, editableBody, describeState, formatDay, sameDay, timelineKind } from "../matrix/events";
 import { RoomAvatar } from "./Avatar";
@@ -27,19 +27,37 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
   // along linked stretches of history either way; paging up to the live end
   // is simply the present again. Each jump loads a view of its own, shown
   // once ready; a view is disposed once replaced.
-  const [view, setView] = useState(() => liveView(client, room));
-  useEffect(() => () => view.dispose(), [view]);
-  const [version, bump] = useReducer((n: number) => n + 1, 0);
-  const events = useTimeline(client, room, view, version);
-  // At the present: following the live end.
-  const atPresent = view.following;
+  // Made in an effect, not while rendering, so a render React throws away
+  // leaves no window behind (until then, the live timeline is read as is).
+  const [view, setView] = useState<TimelineView | null>(null);
+  // Each jump (and each return to the latest) supersedes any still loading.
+  const jumpGen = useRef(0);
   // The view on screen, for loads that finish after it's been replaced.
   const shownView = useRef(view);
   shownView.current = view;
+  useLayoutEffect(() => {
+    if (view) return;
+    const v = liveView(client, room);
+    setView(v);
+    // Undone (React running effects twice) before it was ever shown.
+    return () => {
+      if (shownView.current !== v) v.dispose();
+    };
+  }, [client, room, view]);
+  useEffect(() => () => view?.dispose(), [view]);
+  // Once unmounted, any jump still loading is dropped (and its view disposed).
+  useEffect(
+    () => () => {
+      jumpGen.current++;
+    },
+    [],
+  );
+  const [version, bump] = useReducer((n: number) => n + 1, 0);
+  const events = useTimeline(client, room, view, version);
+  // At the present: following the live end.
+  const atPresent = view?.following ?? true;
   // The event a jump found; it lands on the first message from there.
   const [landing, setLanding] = useState<string | null>(null);
-  // Each jump (and each return to the latest) supersedes any still loading.
-  const jumpGen = useRef(0);
   const [jumpMenu, setJumpMenu] = useState<{ x: number; y: number; from: HTMLElement } | null>(null);
   const [pickingDate, setPickingDate] = useState(false);
   const [jumping, setJumping] = useState(false);
@@ -80,11 +98,11 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
   const closeSearch = useCallback(() => setShowSearch(false), []);
   const scroller = useRef<HTMLDivElement>(null);
 
-  const canLoadOlder = view.window.canPaginate(Direction.Backward);
+  const canLoadOlder = !!view && view.window.canPaginate(Direction.Backward);
 
   const loadOlder = useCallback(
     async (retry = false) => {
-      if (loadingOlder || !canLoadOlder || (olderFailed && !retry)) return;
+      if (!view || loadingOlder || !canLoadOlder || (olderFailed && !retry)) return;
       const v = view;
       setOlderFailed(false);
       setLoadingOlder(true);
@@ -107,7 +125,7 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
   const [newerFailed, setNewerFailed] = useState(false);
   const loadNewer = useCallback(
     async (retry = false) => {
-      if (atPresent || loadingNewer || (newerFailed && !retry)) return;
+      if (!view || atPresent || loadingNewer || (newerFailed && !retry)) return;
       const v = view;
       setNewerFailed(false);
       setLoadingNewer(true);
@@ -142,7 +160,7 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
   const noteAnchor = useCallback(() => {
     const el = scroller.current;
     anchor.current = null;
-    if (!el || (shownView.current.following && Math.abs(el.scrollTop) <= 80)) return;
+    if (!el || ((shownView.current?.following ?? true) && Math.abs(el.scrollTop) <= 80)) return;
     const bottom = el.getBoundingClientRect().bottom;
     const rows = el.querySelectorAll<HTMLElement>(".timeline > [id]");
     for (let i = rows.length - 1; i >= 0; i--) {
@@ -216,7 +234,7 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
   // a forward token, so whether it was following is what's remembered.)
   useEffect(() => {
     const onReset = (r: Room | undefined) => {
-      if (r?.roomId === room.roomId && shownView.current.following) setView(liveView(client, room));
+      if (r?.roomId === room.roomId && shownView.current?.following) setView(liveView(client, room));
     };
     client.on(RoomEvent.TimelineReset, onReset);
     return () => {

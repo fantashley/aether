@@ -18,6 +18,8 @@ const { Fake, made } = vi.hoisted(() => {
     // "caught-up": the server says nothing follows (the token stays).
     newer: MatrixEvent[][] | null | "caught-up" = [];
     token = 1;
+    // Backward requests wait until this is called, when set.
+    gate: Promise<void> | null = null;
     constructor(_c: unknown, set: { room: EventEmitter }) {
       set.room.on("Room.timeline", () => {});
       made.push(this);
@@ -45,6 +47,7 @@ const { Fake, made } = vi.hoisted(() => {
     async paginate(dir: string, n: number) {
       if (this.extend(dir, n)) return true;
       if (dir === "b") {
+        if (this.gate) await this.gate;
         const page = this.older.shift();
         if (!page) return false;
         this.all = [...page, ...this.all];
@@ -110,6 +113,41 @@ describe("timeline views", () => {
     w.all.push(ev("e"));
     catchUp(view);
     expect(ids(w.getEvents())).toEqual(["y", "z", "a", "b"]);
+  });
+
+  it("keeps following when a new message arrives while an older page loads", async () => {
+    const { room, view, w } = setup();
+    w.limit = 10;
+    w.all = ["a", "b"].map(ev);
+    w.end = 2;
+    w.older = [[ev("z")]];
+    view.following = true;
+    let open!: () => void;
+    w.gate = new Promise((r) => (open = r));
+    const paging = pageView(room, view, Direction.Backward);
+    // Meanwhile a message arrives and is taken in.
+    w.all.push(ev("c"));
+    catchUp(view);
+    open();
+    expect(await paging).toBe("moved");
+    expect(ids(w.getEvents())).toEqual(["z", "a", "b", "c"]);
+    expect(view.following).toBe(true);
+  });
+
+  it("keeps following when the first page fills an empty window", async () => {
+    const { room, view, w } = setup();
+    w.older = [[ev("a"), ev("b")]];
+    view.following = true;
+    expect(await pageView(room, view, Direction.Backward)).toBe("moved");
+    expect(view.following).toBe(true);
+  });
+
+  it("a view that finds nothing newer is at the live end", async () => {
+    const { room, view, w } = setup();
+    w.all = [ev("a")];
+    w.end = 1;
+    expect(await pageView(room, view, Direction.Forward)).toBe("end");
+    expect(view.following).toBe(true);
   });
 
   it("a view following the live end takes in new messages", () => {

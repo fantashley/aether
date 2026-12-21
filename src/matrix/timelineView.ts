@@ -81,14 +81,21 @@ export type PageResult = "moved" | "end" | "caught-up" | "stalled";
 
 export async function pageView(room: Room, view: TimelineView, dir: Direction, size = 40): Promise<PageResult> {
   const w = view.window;
-  if (!w.canPaginate(dir)) return "end";
+  if (!w.canPaginate(dir)) {
+    // Nothing newer: at the live end, whatever was thought before.
+    if (dir === Direction.Forward) view.following = true;
+    return "end";
+  }
   const before = edges(w);
   const tokenBefore = dir === Direction.Forward ? forwardToken(room, w) : null;
   const moved = await w.paginate(dir, size);
   const after = edges(w);
   const changed = after.first !== before.first || after.last !== before.last || after.count !== before.count;
-  if (dir === Direction.Backward && after.last !== before.last) {
-    // Paging back dropped its newest events: no longer at the live end.
+  if (dir === Direction.Backward && before.last && !w.getEvents().some((e) => e.getId() === before.last)) {
+    // Paging back dropped what was its newest event (the window's limit):
+    // no longer at the live end. (A new message taken in meanwhile, or a
+    // first page into an empty window, changes the last event without
+    // dropping anything.)
     view.following = false;
   }
   if (dir === Direction.Forward && !w.canPaginate(Direction.Forward)) view.following = true;

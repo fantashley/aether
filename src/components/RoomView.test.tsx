@@ -17,7 +17,7 @@ vi.mock("../matrix/crypto", () => ({ encryptionUnavailable: () => null }));
 vi.mock("../matrix/roomName", () => ({ roomDisplayName: () => "Room", useRoomNames: () => 0 }));
 
 // Jumps: the date lookup and the history window are fakes driven by the tests.
-const { lookups, windows, next, released, FakeWindow, msg, lenient } = vi.hoisted(() => {
+const { lookups, windows, next, released, roomListeners, FakeWindow, msg, lenient } = vi.hoisted(() => {
   // Anything a fake doesn't define is a method that returns nothing (or 0 for counts).
   const lenient = <T extends object>(o: T): T =>
     new Proxy(o, {
@@ -48,6 +48,7 @@ const { lookups, windows, next, released, FakeWindow, msg, lenient } = vi.hoiste
   // until released.
   const next: { forward: MatrixEvent[][] | null | "caught-up"; hold: boolean } = { forward: [], hold: false };
   const released: (() => void)[] = [];
+  const roomListeners: unknown[] = [];
   const liveEvents = () => [msg("$live1"), msg("$live2")];
   class FakeWindow {
     events: MatrixEvent[] = [];
@@ -55,6 +56,8 @@ const { lookups, windows, next, released, FakeWindow, msg, lenient } = vi.hoiste
     token = 1;
     constructor() {
       windows.push(this);
+      // As the SDK's does: a room listener it never removes itself.
+      roomListeners.push(() => {});
     }
     load(id?: string) {
       if (!id) {
@@ -92,7 +95,7 @@ const { lookups, windows, next, released, FakeWindow, msg, lenient } = vi.hoiste
       return true;
     }
   }
-  return { lookups, windows, next, released, FakeWindow, msg, lenient };
+  return { lookups, windows, next, released, roomListeners, FakeWindow, msg, lenient };
 });
 vi.mock("../matrix/jump", async (actual) => ({
   ...(await actual<typeof import("../matrix/jump")>()),
@@ -112,8 +115,11 @@ const room = lenient({
       return w ? { getPaginationToken: () => `t${w.token}` } : null;
     },
   }),
-  listeners: () => [],
-  off: () => undefined,
+  listeners: () => [...roomListeners],
+  off: (_e: unknown, l: unknown) => {
+    const i = roomListeners.indexOf(l);
+    if (i >= 0) roomListeners.splice(i, 1);
+  },
   hasEncryptionStateEvent: () => false,
   getMyMembership: () => "join",
   getMembers: () => [],
@@ -131,6 +137,7 @@ beforeEach(() => {
   next.forward = [[msg("$more")]];
   next.hold = false;
   released.length = 0;
+  roomListeners.length = 0;
   Element.prototype.scrollIntoView = vi.fn();
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
   Element.prototype.scrollTo = vi.fn() as never;
@@ -138,7 +145,10 @@ beforeEach(() => {
 afterEach(cleanup);
 
 function show() {
-  render(
+  showWith();
+}
+function showWith() {
+  return render(
     <ClientContext.Provider value={client}>
       <RoomView room={room} onBack={() => {}} />
     </ClientContext.Provider>,
@@ -262,6 +272,19 @@ describe("jumping to a date", () => {
     });
     expect(windows).toHaveLength(count);
     expect(screen.getByText("$found")).toBeTruthy();
+  });
+
+  it("drops a jump still loading when the room view closes, leaving no window behind", async () => {
+    next.hold = true;
+    const { unmount } = showWith();
+    await jumpVia("Last week");
+    await act(async () => lookups[0].resolve("$found"));
+    expect(roomListeners).toHaveLength(2); // the live view's and the jump's
+    unmount();
+    await act(async () => released[0]());
+    await flush();
+    // Both disposed: the live view on unmount, the jump's once dropped.
+    expect(roomListeners).toHaveLength(0);
   });
 
   it("never sends a read receipt from history", async () => {
