@@ -150,3 +150,70 @@ describe("a reply to someone you've ignored", () => {
   });
 });
 
+
+describe("a spoiler in a message", () => {
+  it("stays hidden until clicked, and the first click doesn't follow a link in it", () => {
+    const e = new MatrixEvent({
+      type: "m.room.message",
+      content: {
+        msgtype: "m.text",
+        body: "x",
+        format: "org.matrix.custom.html",
+        formatted_body: 'see <span data-mx-spoiler="">the <a href="https://example.com/">answer</a></span>',
+      },
+      sender: "@a:hs",
+      event_id: "$m",
+      room_id: "!r",
+      origin_server_ts: 1,
+    });
+    setup(e);
+    const spoiler = screen.getByRole("button", { name: "Spoiler. Show it" });
+    const link = screen.getByText("answer");
+    const first = new MouseEvent("click", { bubbles: true, cancelable: true });
+    link.dispatchEvent(first);
+    expect(first.defaultPrevented).toBe(true);
+    expect(spoiler.classList.contains("revealed")).toBe(true);
+    expect(screen.queryByRole("button", { name: "Spoiler. Show it" })).toBeNull();
+    const second = new MouseEvent("click", { bubbles: true, cancelable: true });
+    link.dispatchEvent(second);
+    expect(second.defaultPrevented).toBe(false);
+  });
+
+  it("cancels a middle click on a hidden link, revealing it instead", () => {
+    const e = new MatrixEvent({
+      type: "m.room.message",
+      content: { msgtype: "m.text", body: "x", format: "org.matrix.custom.html", formatted_body: '<span data-mx-spoiler=""><a href="https://example.com/">answer</a></span>' },
+      sender: "@a:hs",
+      event_id: "$m",
+      room_id: "!r",
+      origin_server_ts: 1,
+    });
+    setup(e);
+    const spoiler = screen.getByRole("button", { name: "Spoiler. Show it" });
+    const link = screen.getByText("answer");
+    const middle = new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 });
+    link.dispatchEvent(middle);
+    expect(middle.defaultPrevented).toBe(true);
+    expect(spoiler.classList.contains("revealed")).toBe(true);
+    const again = new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 });
+    link.dispatchEvent(again);
+    expect(again.defaultPrevented).toBe(false);
+  });
+
+  it("reveals with Enter from the keyboard", () => {
+    const e = new MatrixEvent({
+      type: "m.room.message",
+      content: { msgtype: "m.text", body: "x", format: "org.matrix.custom.html", formatted_body: '<span data-mx-spoiler="why">secret</span>' },
+      sender: "@a:hs",
+      event_id: "$m",
+      room_id: "!r",
+      origin_server_ts: 1,
+    });
+    setup(e);
+    const spoiler = screen.getByRole("button", { name: "Spoiler: why. Show it" });
+    fireEvent.keyDown(spoiler, { key: "Tab" });
+    expect(spoiler.classList.contains("revealed")).toBe(false);
+    fireEvent.keyDown(spoiler, { key: "Enter" });
+    expect(spoiler.classList.contains("revealed")).toBe(true);
+  });
+});

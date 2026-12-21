@@ -34,6 +34,18 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
     node.setAttribute("target", "_blank");
     node.setAttribute("rel", "noreferrer noopener");
   }
+  // A spoiler: hidden until clicked (or Enter, with the keyboard). Its reason, if any, stays in data-mx-spoiler.
+  // One inside another is just part of it: revealed with it, its reason never shown before then.
+  if (node.tagName === "SPAN" && node.hasAttribute("data-mx-spoiler") && node.parentElement?.closest("span[data-mx-spoiler]")) {
+    node.removeAttribute("data-mx-spoiler");
+  }
+  if (node.tagName === "SPAN" && node.hasAttribute("data-mx-spoiler")) {
+    node.setAttribute("class", "spoiler");
+    node.setAttribute("tabindex", "0");
+    node.setAttribute("role", "button");
+    const reason = node.getAttribute("data-mx-spoiler")?.trim();
+    node.setAttribute("aria-label", reason ? `Spoiler: ${reason}. Show it` : "Spoiler. Show it");
+  }
 });
 
 const ALLOWED_TAGS = [
@@ -48,7 +60,7 @@ export function formattedHtml(content: Record<string, unknown>): string | null {
   const withoutReply = content.formatted_body.replace(/<mx-reply>[\s\S]*?<\/mx-reply>/gi, "");
   return DOMPurify.sanitize(withoutReply, {
     ALLOWED_TAGS,
-    ALLOWED_ATTR: ["href", "data-mx-color", "data-mx-bg-color", "color", "start", "class"],
+    ALLOWED_ATTR: ["href", "data-mx-color", "data-mx-bg-color", "data-mx-spoiler", "color", "start", "class"],
     ALLOWED_URI_REGEXP: /^(?:https?|mailto|matrix):/i,
   });
 }
