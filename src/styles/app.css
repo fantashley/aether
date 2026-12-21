@@ -366,6 +366,11 @@ body.resizing { cursor: col-resize; user-select: none; }
   .room-head, .timeline { padding-left: 12px; padding-right: 12px; }
   .composer-wrap { padding: 0 10px 10px; }
   .composer-note { margin: 0 10px 10px; }
+  /* Sideways moves are ours (swipe back); vertical ones still scroll. */
+  .shell.has-room .stage, .shell.has-room .timeline-scroller { touch-action: pan-y pinch-zoom; }
+  /* While a room is swiped aside, the room list shows underneath. */
+  .shell.has-room.swiping .sidebar { display: flex; position: absolute; inset: 0; z-index: 0; }
+  .shell.has-room.swiping .stage { z-index: 1; box-shadow: -12px 0 32px -12px rgba(0, 0, 0, 0.5); }
 }
 
 .login-or {

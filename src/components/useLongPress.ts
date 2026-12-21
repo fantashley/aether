@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, type PointerEvent as ReactPointerEvent } from "react";
+import { claimTouch } from "./gestureClaim";
 
 /** How long a touch must rest before it counts as a press and hold. */
 export const LONG_PRESS_MS = 500;
@@ -73,9 +74,11 @@ export function useLongPress(onLongPress: (at: { x: number; y: number }) => void
       swallowFor(el);
       const x = e.clientX;
       const y = e.clientY;
+      const id = e.pointerId;
       const timer = window.setTimeout(() => {
         press.current = null;
         fired.current = true;
+        claimTouch(id);
         onLongPress({ x, y });
       }, LONG_PRESS_MS);
       press.current = { x, y, timer };
