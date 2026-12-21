@@ -1,17 +1,22 @@
 *, *::before, *::after { box-sizing: border-box; }
 
-html, body, #root { height: 100%; margin: 0; }
-/* The page itself never scrolls (each pane scrolls on its own): on iOS,
-   page content that can move under the status bar is blurred there. */
-html, body { height: 100dvh; overflow: hidden; overscroll-behavior: none; }
-/* The app runs edge to edge (viewport-fit=cover) and keeps its content
-   clear of the status bar, notch and home indicator itself, so nothing
-   sits in the system's blurred edge. */
-#root {
-  box-sizing: border-box;
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
-  background: var(--bg);
+/* The safe area: clear of the status bar, notch and home indicator. The
+   app runs edge to edge (viewport-fit=cover) and keeps its content inside
+   it, so nothing sits in iOS's blurred edge under the status bar. Full-
+   screen overlays use these too. */
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
 }
+html, body, #root { height: 100%; margin: 0; }
+/* The document never scrolls; the app scrolls inside the safe area (its
+   panes each on their own, and a screen taller than the window, such as
+   the sign-in form in landscape, as a whole). */
+html { height: 100dvh; overflow: hidden; overscroll-behavior: none; }
+body { overflow: hidden; padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left); }
+#root { overflow-y: auto; overscroll-behavior: contain; }
 
 body {
   background: var(--bg);

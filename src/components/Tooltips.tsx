@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { safeInsets } from "../safeArea";
 
 const HOVER_DELAY = 150;
 
@@ -84,7 +85,11 @@ export function Tooltips() {
     const el = box.current;
     if (!el || !tip) return setPos(null);
     const { width, height } = el.getBoundingClientRect();
-    setPos(placeTooltip(tip.at, width, height, window.innerWidth, window.innerHeight));
+    // Placed within the safe area (clear of the status bar and notch).
+    const s = safeInsets();
+    const at = { top: tip.at.top - s.top, bottom: tip.at.bottom - s.top, center: tip.at.center - s.left };
+    const p = placeTooltip(at, width, height, window.innerWidth - s.left - s.right, window.innerHeight - s.top - s.bottom);
+    setPos({ ...p, left: p.left + s.left, top: p.top + s.top });
   }, [tip]);
 
   if (!tip) return null;

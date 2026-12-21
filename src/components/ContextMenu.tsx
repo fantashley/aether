@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
+import { safeInsets } from "../safeArea";
 
 export interface MenuItem {
   label: string;
@@ -30,9 +31,13 @@ export function ContextMenu({ x, y, label, items, onClose, returnFocus }: Props)
     if (!el) return;
     const w = el.offsetWidth;
     const h = el.offsetHeight;
+    // Inside the safe area (clear of the status bar, notch and home indicator).
+    const s = safeInsets();
+    const minLeft = s.left + 4, maxRight = window.innerWidth - s.right - 4;
+    const minTop = s.top + 4, maxBottom = window.innerHeight - s.bottom - 4;
     setPos({
-      left: Math.max(4, Math.min(x, window.innerWidth - w - 4)),
-      top: Math.max(4, y + h > window.innerHeight - 4 ? y - h : y),
+      left: Math.max(minLeft, Math.min(x, maxRight - w)),
+      top: Math.max(minTop, y + h > maxBottom ? y - h : y),
     });
     el.querySelector<HTMLButtonElement>("[role=menuitem]")?.focus();
   }, [x, y]);
