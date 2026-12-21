@@ -120,6 +120,10 @@ export function useLongPress(onLongPress: (at: { x: number; y: number }) => void
 function ownContent(el: Element, target: EventTarget | null): boolean {
   if (!(target instanceof Node) || !el.contains(target)) return false;
   const start = target instanceof Element ? target : target.parentElement;
+  // An element inside with its own press and hold (a reaction, whose
+  // tooltip shows on a hold) keeps it.
+  const own = start?.closest("[data-tip-hold]");
+  if (own && el.contains(own) && own !== el) return false;
   const dialog = start?.closest('[role="dialog"], [role="alertdialog"], [aria-modal="true"]');
   return !dialog || !el.contains(dialog) || dialog === el;
 }

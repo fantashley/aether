@@ -1,13 +1,20 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { safeInsets } from "../safeArea";
+import { hapticTap } from "./haptics";
+import { LONG_PRESS_MS } from "./useLongPress";
 
 const HOVER_DELAY = 150;
+/** How far a holding finger may drift before it's no longer a hold. */
+const HOLD_SLOP = 10;
 
 /**
  * Quick tooltips for elements with data-tip: shown 150 ms after the
  * pointer rests on one (the browser's own title tooltip waits about a
- * second and can't be sped up), or at once on keyboard focus. Mount once.
+ * second and can't be sped up), or at once on keyboard focus. On a touch
+ * screen, an element that also has data-tip-hold shows its tooltip when
+ * pressed and held: the lift that follows doesn't activate it, and the
+ * tooltip stays until the next touch. Mount once.
  */
 export function Tooltips() {
   // The text, and the element's box it belongs to.
@@ -52,11 +59,64 @@ export function Tooltips() {
       // Only for keyboard focus, not a click.
       if ((el as HTMLElement).matches(":focus-visible")) show(el);
     };
+    // Press and hold, for touch: the hold in progress, and the click its
+    // lift would make, which is swallowed once the tooltip has shown.
+    let hold: { el: Element; x: number; y: number; id: number; timer: ReturnType<typeof setTimeout> } | null = null;
+    let swallowClick: Element | null = null;
+    const endHold = () => {
+      if (hold) clearTimeout(hold.timer);
+      hold = null;
+    };
+    const onHoldDown = (e: PointerEvent) => {
+      endHold();
+      swallowClick = null;
+      if (e.pointerType !== "touch" || !e.isPrimary) return;
+      const el = target(e);
+      if (!el || !el.hasAttribute("data-tip-hold")) return;
+      const h = {
+        el, x: e.clientX, y: e.clientY, id: e.pointerId,
+        timer: setTimeout(() => {
+          hold = null;
+          current.current = el;
+          swallowClick = el;
+          hapticTap();
+          show(el);
+        }, LONG_PRESS_MS),
+      };
+      hold = h;
+    };
+    const onHoldMove = (e: PointerEvent) => {
+      if (hold && e.pointerId === hold.id && Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > HOLD_SLOP) endHold();
+    };
+    const onHoldUp = (e: PointerEvent) => {
+      if (hold && e.pointerId === hold.id) endHold();
+    };
+    // The lift after a hold that showed the tooltip: not a tap.
+    const onClick = (e: MouseEvent) => {
+      const el = swallowClick;
+      swallowClick = null;
+      if (el && e.target instanceof Node && el.contains(e.target)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
+      hide();
+    };
+    // Nor the browser's own long-press menu, on such an element.
+    const onMenu = (e: Event) => {
+      const el = target(e);
+      if (el?.hasAttribute("data-tip-hold") && (hold?.el === el || swallowClick === el)) e.preventDefault();
+    };
     document.addEventListener("pointerover", onOver);
     document.addEventListener("pointerout", onOut);
     document.addEventListener("pointerdown", hide, true);
+    document.addEventListener("pointerdown", onHoldDown, true);
+    document.addEventListener("pointermove", onHoldMove, true);
+    document.addEventListener("pointerup", onHoldUp, true);
+    document.addEventListener("pointercancel", onHoldUp, true);
+    document.addEventListener("contextmenu", onMenu, true);
     // Activating it, by pointer or keyboard, hides it too.
-    document.addEventListener("click", hide, true);
+    document.addEventListener("click", onClick, true);
     document.addEventListener("keydown", hide, true);
     document.addEventListener("focusin", onFocus);
     document.addEventListener("focusout", hide);
@@ -64,10 +124,16 @@ export function Tooltips() {
     window.addEventListener("blur", hide);
     return () => {
       clearTimeout(timer.current);
+      endHold();
       document.removeEventListener("pointerover", onOver);
       document.removeEventListener("pointerout", onOut);
       document.removeEventListener("pointerdown", hide, true);
-      document.removeEventListener("click", hide, true);
+      document.removeEventListener("click", onClick, true);
+      document.removeEventListener("pointerdown", onHoldDown, true);
+      document.removeEventListener("pointermove", onHoldMove, true);
+      document.removeEventListener("pointerup", onHoldUp, true);
+      document.removeEventListener("pointercancel", onHoldUp, true);
+      document.removeEventListener("contextmenu", onMenu, true);
       document.removeEventListener("keydown", hide, true);
       document.removeEventListener("focusin", onFocus);
       document.removeEventListener("focusout", hide);

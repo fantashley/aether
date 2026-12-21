@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { placeTooltip, Tooltips } from "./Tooltips";
+import { LONG_PRESS_MS } from "./useLongPress";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
@@ -20,6 +21,65 @@ function setup() {
   );
   return screen.getByRole("button", { name: "Reply" });
 }
+
+const touch = { pointerType: "touch", isPrimary: true, pointerId: 1, clientX: 20, clientY: 20 };
+function setupHold() {
+  const onClick = vi.fn();
+  render(
+    <>
+      <Tooltips />
+      <button data-tip="Ann reacted with 👍" data-tip-hold="" onClick={onClick}>
+        <span>👍</span>
+      </button>
+      <button data-tip="Reply" onClick={onClick}>Reply</button>
+    </>,
+  );
+  return { onClick, chip: screen.getByText("👍") };
+}
+const tipShown = (text: string) => screen.queryByText(text, { selector: ".tooltip" });
+
+describe("press and hold, on a touch screen", () => {
+  it("shows the tooltip, keeps it after the lift (which isn't a tap), and hides it on the next touch", () => {
+    const { onClick, chip } = setupHold();
+    fireEvent.pointerDown(chip, touch);
+    act(() => vi.advanceTimersByTime(LONG_PRESS_MS - 50));
+    expect(tipShown("Ann reacted with 👍")).toBeNull();
+    act(() => vi.advanceTimersByTime(60));
+    expect(tipShown("Ann reacted with 👍")).toBeTruthy();
+    fireEvent.pointerUp(chip, touch);
+    fireEvent.click(chip);
+    expect(onClick).not.toHaveBeenCalled();
+    expect(tipShown("Ann reacted with 👍")).toBeTruthy();
+    fireEvent.pointerDown(document.body, touch);
+    expect(tipShown("Ann reacted with 👍")).toBeNull();
+    // The next tap is a tap again.
+    fireEvent.pointerDown(chip, touch);
+    fireEvent.pointerUp(chip, touch);
+    fireEvent.click(chip);
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it("does nothing on a quick tap, or a finger that moves away", () => {
+    const { onClick, chip } = setupHold();
+    fireEvent.pointerDown(chip, touch);
+    fireEvent.pointerUp(chip, touch);
+    act(() => vi.advanceTimersByTime(LONG_PRESS_MS + 50));
+    expect(tipShown("Ann reacted with 👍")).toBeNull();
+    fireEvent.click(chip);
+    expect(onClick).toHaveBeenCalledTimes(1);
+    fireEvent.pointerDown(chip, touch);
+    fireEvent.pointerMove(chip, { ...touch, clientY: 40 });
+    act(() => vi.advanceTimersByTime(LONG_PRESS_MS + 50));
+    expect(tipShown("Ann reacted with 👍")).toBeNull();
+  });
+
+  it("only for elements with data-tip-hold", () => {
+    setupHold();
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Reply" }), touch);
+    act(() => vi.advanceTimersByTime(LONG_PRESS_MS + 50));
+    expect(tipShown("Reply")).toBeNull();
+  });
+});
 
 describe("tooltips", () => {
   it("shows a button's name 150 ms after the pointer rests on it, and hides on leaving", () => {
