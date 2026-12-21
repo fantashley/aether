@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { ReadReceipts } from "./ReadReceipts";
+import type { Reader } from "../matrix/receipts";
 import { EmojiPicker } from "./EmojiPicker";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { useLongPress } from "./useLongPress";
@@ -49,11 +51,13 @@ interface Props {
   onOpenThread?(rootId: string): void;
   /** The prefix of this row's element id, which links and jumps find it by: "evt-" in the room, another in a thread. */
   anchorPrefix?: string;
+  /** People whose latest read message is this one. */
+  readers?: Reader[];
 }
 
 const QUOTABLE = new Set(["m.text", "m.notice", "m.emote"]);
 
-export function Message({ room, event, continuation, onReply, onQuote, onEdit, onOpenPerson, onOpenThread, anchorPrefix = "evt-" }: Props) {
+export function Message({ room, event, continuation, onReply, onQuote, onEdit, onOpenPerson, onOpenThread, anchorPrefix = "evt-", readers }: Props) {
   const client = useClient();
   const moreButton = useRef<HTMLButtonElement>(null);
   const [allEmoji, setAllEmoji] = useState(false);
@@ -318,6 +322,7 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
         )}
         {eventId && <Reactions room={room} eventId={eventId} onToggle={react} />}
         {thread && <ThreadSummaryLine room={room} thread={thread} onOpen={() => onOpenThread!(thread.id)} />}
+        {readers && readers.length > 0 && <ReadReceipts room={room} readers={readers} />}
       </div>
 
       {toolbar}
