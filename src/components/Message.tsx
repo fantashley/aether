@@ -5,6 +5,7 @@ import { downloadMxc, encryptedFileOf, useMxcMedia, type MediaSource } from "../
 import {
   canEdit,
   colourSlot,
+  failedEdits,
   formatTime,
   formattedHtml,
   previewText,
@@ -124,6 +125,7 @@ export function Message({ room, event, continuation, onReply, onEdit }: Props) {
             </button>
           </p>
         )}
+        {own && eventId && <FailedEdit room={room} eventId={eventId} />}
         {actionError && (
           <p className="msg-failed" role="alert">
             {actionError.text}{" "}
@@ -475,4 +477,39 @@ function FileBody({ content }: { content: Record<string, unknown> }) {
       </span>
     </button>
   );
+}
+
+/** A failed edit of this message: its newest attempt to retry, or all of them to discard. */
+export function FailedEdit({ room, eventId }: { room: Room; eventId: string }) {
+  const client = useClient();
+  const edits = failedEdits(room, eventId);
+  if (!edits.length) return null;
+  const latest = edits[edits.length - 1];
+  return (
+    <p className="msg-failed" role="alert">
+      Your edit wasn't saved.{" "}
+      <button
+        className="btn-link"
+        onClick={() => {
+          // Older failed attempts are superseded by the newest.
+          for (const e of edits.slice(0, -1)) cancel(client, e);
+          client.resendEvent(latest, room).catch(() => {});
+        }}
+      >
+        Try again
+      </button>{" "}
+      or{" "}
+      <button className="btn-link" onClick={() => edits.forEach((e) => cancel(client, e))}>
+        discard it
+      </button>
+    </p>
+  );
+}
+
+function cancel(client: ReturnType<typeof useClient>, event: MatrixEvent) {
+  try {
+    client.cancelPendingEvent(event);
+  } catch {
+    // Already sent or gone.
+  }
 }

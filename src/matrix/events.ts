@@ -1,5 +1,5 @@
 import DOMPurify from "dompurify";
-import { EventType, MsgType, RelationType, type MatrixEvent, type Room } from "matrix-js-sdk";
+import { EventStatus, EventType, MsgType, RelationType, type MatrixEvent, type Room } from "matrix-js-sdk";
 
 /**
  * Event content is untrusted (anyone in a room can send any JSON): read a
@@ -103,6 +103,23 @@ export function canEdit(event: MatrixEvent, userId: string | null): boolean {
 /** The text to edit: the message as now shown (after earlier edits), without any reply quote. */
 export function editableBody(event: MatrixEvent): string {
   return stripReplyFallback(text(event.getContent().body), !!replyTargetId(event));
+}
+
+/**
+ * Edits of `eventId` that failed to send. Edits are hidden in the timeline,
+ * so the message they edit offers to retry or discard them; the SDK keeps
+ * them (in the live timeline) whatever the composer does meanwhile.
+ */
+export function failedEdits(room: Room, eventId: string): MatrixEvent[] {
+  return room
+    .getLiveTimeline()
+    .getEvents()
+    .filter(
+      (e) =>
+        e.status === EventStatus.NOT_SENT &&
+        isEdit(e) &&
+        (e.getWireContent()["m.relates_to"] as { event_id?: string } | undefined)?.event_id === eventId,
+    );
 }
 
 /** An edit of `original` to `body`: m.new_content, with a "* " fallback for clients without edits. */

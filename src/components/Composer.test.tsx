@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useState } from "react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { EventStatus, MatrixEvent, type MatrixClient, type Room } from "matrix-js-sdk";
 import { ClientContext } from "../matrix/hooks";
 import { Composer } from "./Composer";
+import { FailedEdit } from "./Message";
 
 const ME = "@me:hs";
 
@@ -63,7 +65,6 @@ describe("editing in the composer", () => {
         "m.new_content": { msgtype: "m.text", body: "hello there" },
         "m.relates_to": { rel_type: "m.replace", event_id: "$orig" },
       },
-      "txn1",
     );
     expect(t.onEdit).toHaveBeenLastCalledWith(null);
     t.rerender(null);
@@ -87,7 +88,7 @@ describe("editing in the composer", () => {
     expect(screen.getByRole("alert").textContent).toMatch(/can't be empty/);
   });
 
-  it("on failure, drops the hidden echo and returns to editing with the text", async () => {
+  it("on failure, leaves the edit with the SDK and touches nothing after", async () => {
     const t = setup({ fail: true });
     const ev = original();
     t.rerender(ev);
@@ -95,10 +96,28 @@ describe("editing in the composer", () => {
     await act(async () => {
       fireEvent.keyDown(t.box(), { key: "Enter" });
     });
-    expect(t.client.cancelPendingEvent).toHaveBeenCalledWith(t.echo);
-    expect(t.onEdit).toHaveBeenLastCalledWith(ev);
+    expect(t.client.sendMessage).toHaveBeenCalledTimes(1);
+    expect(t.client.cancelPendingEvent).not.toHaveBeenCalled();
+    expect(t.onEdit.mock.calls).toEqual([[null]]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("won't save an edit of a message deleted meanwhile, and keeps the text", async () => {
+    const t = setup();
+    const ev = original();
+    t.rerender(ev);
+    fireEvent.change(t.box(), { target: { value: "new words" } });
+    ev.makeRedacted(
+      new MatrixEvent({ type: "m.room.redaction", redacts: "$orig", content: {}, sender: ME, event_id: "$red", room_id: "!r" }),
+      { getMember: () => null, findEventById: () => undefined } as never,
+    );
+    await act(async () => {
+      fireEvent.keyDown(t.box(), { key: "Enter" });
+    });
+    expect(t.client.sendMessage).not.toHaveBeenCalled();
+    expect(t.onEdit).not.toHaveBeenCalled();
     expect(t.box().value).toBe("new words");
-    expect(screen.getByRole("alert").textContent).toMatch(/Couldn't save your edit/);
+    expect(screen.getByRole("alert").textContent).toMatch(/can't be edited anymore/);
   });
 
   it("Escape cancels; Up in an empty composer edits the last message", () => {
@@ -111,5 +130,80 @@ describe("editing in the composer", () => {
     t.rerender(original());
     fireEvent.keyDown(t.box(), { key: "Escape" });
     expect(t.onEdit).toHaveBeenLastCalledWith(null);
+  });
+});
+
+describe("with a real parent", () => {
+  it("a late failure changes nothing the user has moved on to", async () => {
+    let reject!: (e: Error) => void;
+    const client = {
+      getUserId: () => ME,
+      sendMessage: vi.fn(() => new Promise((_, r) => (reject = r))),
+      sendTyping: vi.fn(async () => ({})),
+      getCrypto: () => undefined,
+    } as unknown as MatrixClient;
+    const room = { roomId: "!r", name: "Room", getMember: () => null, hasEncryptionStateEvent: () => false } as unknown as Room;
+    const ev = original();
+    let start!: (e: MatrixEvent | null) => void;
+    function Parent() {
+      const [editing, setEditing] = useState<MatrixEvent | null>(null);
+      start = setEditing;
+      return (
+        <ClientContext.Provider value={client}>
+          <Composer room={room} replyTo={null} onCancelReply={() => {}} editing={editing} onEdit={setEditing} onEditLast={() => false} />
+        </ClientContext.Provider>
+      );
+    }
+    render(<Parent />);
+    const box = () => screen.getByRole("textbox") as HTMLTextAreaElement;
+    fireEvent.change(box(), { target: { value: "my draft" } });
+    act(() => start(ev));
+    fireEvent.change(box(), { target: { value: "edited" } });
+    await act(async () => {
+      fireEvent.keyDown(box(), { key: "Enter" });
+    });
+    expect(box().value).toBe("my draft");
+    fireEvent.change(box(), { target: { value: "my draft, longer" } });
+    await act(async () => reject(new Error("offline")));
+    expect(box().value).toBe("my draft, longer");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("a failed edit on its message", () => {
+  function failed(n: number) {
+    return Array.from({ length: n }, (_, i) => {
+      const e = new MatrixEvent({
+        type: "m.room.message",
+        content: { msgtype: "m.text", body: `* v${i}`, "m.relates_to": { rel_type: "m.replace", event_id: "$orig" } },
+        sender: ME,
+        event_id: `~edit${i}`,
+        room_id: "!r",
+      });
+      e.setStatus(EventStatus.NOT_SENT);
+      return e;
+    });
+  }
+
+  it("retries the newest attempt, dropping older ones; or discards all", () => {
+    const edits = failed(2);
+    const client = { resendEvent: vi.fn(async () => ({})), cancelPendingEvent: vi.fn() } as unknown as MatrixClient;
+    const room = { getLiveTimeline: () => ({ getEvents: () => edits }) } as unknown as Room;
+    const view = () =>
+      render(
+        <ClientContext.Provider value={client}>
+          <FailedEdit room={room} eventId="$orig" />
+        </ClientContext.Provider>,
+      );
+    view();
+    fireEvent.click(screen.getByText("Try again"));
+    expect(client.resendEvent).toHaveBeenCalledWith(edits[1], room);
+    expect(client.cancelPendingEvent).toHaveBeenCalledWith(edits[0]);
+    expect(client.cancelPendingEvent).not.toHaveBeenCalledWith(edits[1]);
+    cleanup();
+    vi.mocked(client.cancelPendingEvent).mockClear();
+    view();
+    fireEvent.click(screen.getByText("discard it"));
+    expect(vi.mocked(client.cancelPendingEvent).mock.calls).toEqual([[edits[0]], [edits[1]]]);
   });
 });

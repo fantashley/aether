@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { MatrixEvent, type Room } from "matrix-js-sdk";
+import { EventStatus, MatrixEvent, type Room } from "matrix-js-sdk";
 import {
   canEdit,
   describeState,
+  failedEdits,
   editContent,
   editableBody,
   formattedHtml,
@@ -170,5 +171,22 @@ describe("editing", () => {
       "m.new_content": { msgtype: "m.emote", body: "waves back" },
       "m.relates_to": { rel_type: "m.replace", event_id: "$e" },
     });
+  });
+});
+
+describe("failed edits", () => {
+  it("finds this message's unsent edits, and nothing else", () => {
+    const edit = (target: string, status: EventStatus | null) => {
+      const e = message({ msgtype: "m.text", body: "* x", "m.relates_to": { rel_type: "m.replace", event_id: target } });
+      e.setStatus(status);
+      return e;
+    };
+    const a = edit("$e", EventStatus.NOT_SENT);
+    const sent = edit("$e", null);
+    const other = edit("$other", EventStatus.NOT_SENT);
+    const plain = message({ msgtype: "m.text", body: "hi" });
+    plain.setStatus(EventStatus.NOT_SENT);
+    const room = { getLiveTimeline: () => ({ getEvents: () => [a, sent, other, plain] }) } as unknown as Room;
+    expect(failedEdits(room, "$e")).toEqual([a]);
   });
 });

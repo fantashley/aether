@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
-import { EventStatus, MsgType, type MatrixEvent, type Room } from "matrix-js-sdk";
+import { MsgType, type MatrixEvent, type Room } from "matrix-js-sdk";
 import type { RoomMessageEventContent } from "matrix-js-sdk/lib/@types/events";
 import { useClient } from "../matrix/hooks";
-import { editContent, editableBody, previewText, senderName } from "../matrix/events";
+import { canEdit, editContent, editableBody, previewText, senderName } from "../matrix/events";
 import { uploadEncryptedFile, uploadFile } from "../matrix/media";
 
 interface Props {
@@ -61,25 +61,20 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
       setError("An edit can't be empty. To remove the message, delete it instead.");
       return;
     }
+    // It may have been deleted (or otherwise changed) since editing began.
+    if (!canEdit(original, client.getUserId())) {
+      setError("This message can't be edited anymore. Your text is still here to copy.");
+      return;
+    }
     onEdit(null);
     if (body === editableBody(original).trim()) return;
-    // The edit's local echo is hidden like every edit, so a failure would go
-    // unseen: drop it, and give the text back in edit mode to try again.
-    const txnId = client.makeTxnId();
+    // Nothing here changes after the send: a failed edit stays with the SDK
+    // (NOT_SENT), and the message offers to retry or discard it, even if
+    // this composer is gone or busy with something else by then.
     try {
-      await client.sendMessage(room.roomId, editContent(original, body) as unknown as RoomMessageEventContent, txnId);
+      await client.sendMessage(room.roomId, editContent(original, body) as unknown as RoomMessageEventContent);
     } catch {
-      const echo = room.getEventForTxnId(txnId);
-      if (echo?.status === EventStatus.NOT_SENT) {
-        try {
-          client.cancelPendingEvent(echo);
-        } catch {
-          // Already gone.
-        }
-      }
-      onEdit(original);
-      setText(body);
-      setError("Couldn't save your edit. Press Enter to try again.");
+      // Shown on the message (failedEdits).
     }
   }
 
