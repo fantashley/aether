@@ -81,3 +81,14 @@ describe("emoji picker", () => {
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("quick choices", () => {
+  it("shows them along the top, and picks one in a click", async () => {
+    const anchor = document.createElement("button");
+    document.body.append(anchor);
+    const onPick = vi.fn();
+    render(<EmojiPicker anchor={anchor} onPick={onPick} onClose={() => {}} quick={["👍", "🎉"]} />);
+    fireEvent.click(await screen.findByRole("button", { name: "React with 🎉" }));
+    expect(onPick).toHaveBeenCalledWith("🎉");
+  });
+});

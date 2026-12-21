@@ -127,15 +127,7 @@ button.msg-file:disabled { cursor: progress; }
 }
 .msg:hover .msg-actions, .msg:focus-within .msg-actions { display: flex; }
 .msg-actions .icon-btn { width: 28px; height: 28px; }
-.quick-reactions {
-  position: absolute; top: calc(100% + 4px); right: 0;
-  display: flex; gap: 2px; padding: 4px;
-  border-radius: var(--radius-md);
-  background: var(--surface); border: 1px solid var(--line);
-  box-shadow: 0 12px 30px -12px rgba(0, 0, 0, 0.5);
-}
-.quick-reactions button { border: 0; background: none; font-size: 20px; width: 34px; height: 34px; border-radius: var(--radius-sm); }
-.quick-reactions button:hover { background: var(--surface-hover); }
+
 
 /* ==== Bubbles ============================================================ */
 
@@ -170,7 +162,6 @@ button.msg-file:disabled { cursor: progress; }
 /* The toolbar sits on the bubble's side: beside the avatar for others,
    at the right for your own, so it's clear which message it acts on. */
 [data-layout="bubbles"] .msg:not(.own) .msg-actions { right: auto; left: 45px; }
-[data-layout="bubbles"] .msg:not(.own) .quick-reactions { right: auto; left: 0; }
 
 /* ==== Cards ============================================================== */
 
