@@ -1,7 +1,8 @@
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore, type LiHTMLAttributes } from "react";
 import { KnownMembership, type Room } from "matrix-js-sdk";
 import { useClient, type RoomGroup, type RoomSummary } from "../matrix/hooks";
-import { previewText, timelineKind } from "../matrix/events";
+import { previewText } from "../matrix/events";
+import { latestMessage } from "../matrix/roomActivity";
 import { Avatar, RoomAvatar } from "./Avatar";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { NewChat } from "./NewChat";
@@ -403,7 +404,7 @@ function RoomRow({
   useRoomNames();
   const name = roomDisplayName(client, room);
   const invite = room.getMyMembership() === KnownMembership.Invite;
-  const last = [...room.getLiveTimeline().getEvents()].reverse().find((e) => timelineKind(e) === "message");
+  const { last, inThread } = latestMessage(room);
   const row = useRef<HTMLButtonElement>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [leaving, setLeaving] = useState(false);
@@ -487,7 +488,7 @@ function RoomRow({
         <RoomAvatar room={room} size={38} />
         <span className="room-row-text">
           <span className="room-row-name">{name}</span>
-          <span className="room-row-preview">{invite ? "Invited you" : previewText(last)}</span>
+          <span className="room-row-preview">{invite ? "Invited you" : last ? `${inThread ? "In a thread: " : ""}${previewText(last)}` : ""}</span>
         </span>
         {unread > 0 && <span className={`badge ${highlight ? "badge-hl" : ""}`}>{unread > 99 ? "99+" : unread}</span>}
       </button>
