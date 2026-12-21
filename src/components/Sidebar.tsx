@@ -1,10 +1,12 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { KnownMembership } from "matrix-js-sdk";
 import { useClient, type RoomGroup, type RoomSummary } from "../matrix/hooks";
 import { previewText, timelineKind } from "../matrix/events";
 import { Avatar, RoomAvatar } from "./Avatar";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { NewChat } from "./NewChat";
+import { ContextMenu, type MenuItem } from "./ContextMenu";
+import { FAVORITE, LOW_PRIORITY, hasTag, markRead, mentionsOnly, roomLink, setMentionsOnly, setSection } from "../matrix/roomActions";
 
 const GROUP_TITLES: Record<RoomGroup, string> = {
   invites: "Invites",
@@ -109,13 +111,73 @@ function RoomRow({ summary, selected, onSelect }: { summary: RoomSummary; select
   const { room, unread, highlight } = summary;
   const invite = room.getMyMembership() === KnownMembership.Invite;
   const last = [...room.getLiveTimeline().getEvents()].reverse().find((e) => timelineKind(e) === "message");
+  const row = useRef<HTMLButtonElement>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [leaving, setLeaving] = useState(false);
+  const [note, setNote] = useState<{ text: string; error?: boolean } | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+
+  async function run(work: () => Promise<unknown>, failure: string, done?: string) {
+    setNote(null);
+    try {
+      await work();
+      if (done) setNote({ text: done });
+    } catch {
+      setNote({ text: failure, error: true });
+    }
+  }
+
+  function items(): MenuItem[] {
+    if (invite) {
+      return [
+        { label: "Join", onSelect: () => void run(() => client.joinRoom(room.roomId), "Couldn't join. Try again.") },
+        { label: "Decline", danger: true, onSelect: () => void run(() => client.leave(room.roomId), "Couldn't decline. Try again.") },
+      ];
+    }
+    const fav = hasTag(room, FAVORITE);
+    const low = hasTag(room, LOW_PRIORITY);
+    const quiet = mentionsOnly(client, room);
+    const list: MenuItem[] = [
+      { label: fav ? "Remove from favorites" : "Favorite", onSelect: () => void run(() => setSection(client, room, FAVORITE, !fav), "Couldn't change favorites. Try again.") },
+      { label: low ? "Remove from low priority" : "Low priority", onSelect: () => void run(() => setSection(client, room, LOW_PRIORITY, !low), "Couldn't change low priority. Try again.") },
+    ];
+    if (unread > 0) list.push({ label: "Mark as read", onSelect: () => void run(() => markRead(client, room), "Couldn't mark it read. Try again.") });
+    list.push(
+      {
+        label: quiet ? "Notify for all messages" : "Notify for mentions only",
+        onSelect: () => void run(() => setMentionsOnly(client, room, !quiet), "Couldn't change notifications. Try again."),
+      },
+      {
+        label: "Copy link",
+        onSelect: () => void run(() => navigator.clipboard.writeText(roomLink(room)), "Couldn't copy the link.", "Link copied."),
+      },
+      { label: "Leave…", danger: true, separator: true, onSelect: () => setLeaving(true) },
+    );
+    return list;
+  }
+
+  useEffect(() => {
+    if (!note || note.error) return;
+    const t = setTimeout(() => setNote(null), 2500);
+    return () => clearTimeout(t);
+  }, [note]);
 
   return (
     <li>
       <button
+        ref={row}
         className={`room-row ${selected ? "selected" : ""} ${unread ? "unread" : ""}`}
         onClick={() => onSelect(room.roomId)}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          // From the keyboard (the menu key, Shift+F10) there's no pointer: open at the row.
+          if (e.clientX === 0 && e.clientY === 0) {
+            const r = e.currentTarget.getBoundingClientRect();
+            setMenu({ x: r.left + 24, y: r.bottom - 4 });
+          } else setMenu({ x: e.clientX, y: e.clientY });
+        }}
         aria-current={selected ? "page" : undefined}
+        aria-haspopup="menu"
       >
         <RoomAvatar room={room} size={38} />
         <span className="room-row-text">
@@ -124,6 +186,22 @@ function RoomRow({ summary, selected, onSelect }: { summary: RoomSummary; select
         </span>
         {unread > 0 && <span className={`badge ${highlight ? "badge-hl" : ""}`}>{unread > 99 ? "99+" : unread}</span>}
       </button>
+      {menu && <ContextMenu x={menu.x} y={menu.y} label={`${room.name} options`} items={items()} onClose={closeMenu} returnFocus={row.current} />}
+      {note && (
+        <p className={`room-row-note ${note.error ? "error" : ""}`} role={note.error ? "alert" : "status"}>
+          {note.text}
+        </p>
+      )}
+      {leaving && (
+        <LeaveDialog
+          name={room.name}
+          onCancel={() => setLeaving(false)}
+          onLeave={() => {
+            setLeaving(false);
+            void run(() => client.leave(room.roomId), "Couldn't leave. Try again.");
+          }}
+        />
+      )}
       {invite && selected && (
         <div className="invite-actions">
           <button className="btn btn-primary btn-sm" onClick={() => client.joinRoom(room.roomId)}>Join</button>
@@ -131,5 +209,29 @@ function RoomRow({ summary, selected, onSelect }: { summary: RoomSummary; select
         </div>
       )}
     </li>
+  );
+}
+
+function LeaveDialog({ name, onCancel, onLeave }: { name: string; onCancel(): void; onLeave(): void }) {
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => e.key === "Escape" && onCancel();
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onCancel]);
+  return (
+    <div className="dialog-backdrop" role="dialog" aria-modal="true" aria-label={`Leave ${name}?`}>
+      <div className="dialog">
+        <h2>Leave {name}?</h2>
+        <p className="muted">You'll stop getting its messages. To come back to a private room, someone will have to invite you again.</p>
+        <div className="dialog-actions">
+          <button className="btn" onClick={onCancel} autoFocus>
+            Cancel
+          </button>
+          <button className="btn btn-danger" onClick={onLeave}>
+            Leave
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
