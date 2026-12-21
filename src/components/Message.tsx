@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEv
 import { EmojiPicker } from "./EmojiPicker";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { useLongPress } from "./useLongPress";
+import { hapticTap } from "./haptics";
 import { roomLink } from "../matrix/roomActions";
 import { EventStatus, EventType, MsgType, RelationType, type MatrixEvent, type Room } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
@@ -72,7 +73,7 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
       (at: { x: number; y: number }) => {
         if (!canAct) return;
         window.getSelection()?.removeAllRanges();
-        navigator.vibrate?.(10);
+        hapticTap();
         setTouchMenu(at);
       },
       [canAct],
