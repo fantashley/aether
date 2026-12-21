@@ -8,6 +8,10 @@ import { Avatar } from "./Avatar";
 
 type Results = { term: string; hits: SearchHit[]; nextBatch?: string; count?: number };
 
+/** Searching as you type: after this pause in typing, and from this many characters. */
+export const TYPING_PAUSE_MS = 300;
+const MIN_CHARS = 2;
+
 /** Search this room's messages. */
 export function SearchPanel({ room, onClose }: { room: Room; onClose(): void }) {
   const client = useClient();
@@ -55,10 +59,30 @@ export function SearchPanel({ room, onClose }: { room: Room; onClose(): void }) 
     }
   }
 
+  // Search as you type, once typing pauses; a new search replaces one
+  // still running, and clearing the box clears the results.
+  const typed = useRef<number | undefined>(undefined);
+  function change(value: string) {
+    setTerm(value);
+    window.clearTimeout(typed.current);
+    const t = value.trim();
+    if (!t) {
+      current.current?.abort();
+      current.current = null;
+      setBusy(false);
+      setError(null);
+      setResults(null);
+      return;
+    }
+    if (t.length >= MIN_CHARS) typed.current = window.setTimeout(() => void run(t), TYPING_PAUSE_MS);
+  }
+  useEffect(() => () => window.clearTimeout(typed.current), []);
+
+  // Enter searches at once.
   function submit(e: FormEvent) {
     e.preventDefault();
-    // A new search replaces one still running.
-    if (term.trim()) void run(term);
+    window.clearTimeout(typed.current);
+    if (term.trim()) void run(term.trim());
   }
 
   return (
@@ -78,12 +102,7 @@ export function SearchPanel({ room, onClose }: { room: Room; onClose(): void }) 
           <form className="setting" onSubmit={submit}>
             <label>
               Search messages in {roomDisplayName(client, room)}
-              <span className="invite-row">
-                <input type="search" value={term} onChange={(e) => setTerm(e.target.value)} autoFocus />
-                <button className="btn btn-primary btn-sm" disabled={!term.trim()}>
-                  Search
-                </button>
-              </span>
+              <input type="search" value={term} onChange={(e) => change(e.target.value)} autoFocus />
             </label>
           </form>
         )}

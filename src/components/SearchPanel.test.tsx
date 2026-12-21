@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { MatrixClient, Room } from "matrix-js-sdk";
 import { ClientContext } from "../matrix/hooks";
-import { SearchPanel } from "./SearchPanel";
+import { SearchPanel, TYPING_PAUSE_MS } from "./SearchPanel";
 
 afterEach(cleanup);
 
@@ -73,5 +73,26 @@ describe("search drawer", () => {
     expect(screen.getByText("first")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Older matches" })).toBeNull();
     expect(vi.mocked(client.search).mock.calls[1][0]).toMatchObject({ next_batch: "more" });
+  });
+
+  it("searches as you type, once typing pauses, and clears with the box", async () => {
+    const { client } = setup((async (req: { body: { search_categories: { room_events: { search_term: string } } } }) => ({
+      search_categories: { room_events: { results: [hit("$1", `about ${req.body.search_categories.room_events.search_term}`)] } },
+    })) as never);
+    const box = screen.getByRole("searchbox");
+    fireEvent.change(box, { target: { value: "c" } });
+    fireEvent.change(box, { target: { value: "ca" } });
+    fireEvent.change(box, { target: { value: "cat" } });
+    await new Promise((r) => setTimeout(r, TYPING_PAUSE_MS / 2));
+    expect(client.search).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByText("about cat")).toBeTruthy());
+    // One search, for what was typed last.
+    expect(client.search).toHaveBeenCalledTimes(1);
+    fireEvent.change(box, { target: { value: "" } });
+    expect(screen.queryByText("about cat")).toBeNull();
+    // A single character doesn't search by itself.
+    fireEvent.change(box, { target: { value: "d" } });
+    await new Promise((r) => setTimeout(r, TYPING_PAUSE_MS * 2));
+    expect(client.search).toHaveBeenCalledTimes(1);
   });
 });
