@@ -12,7 +12,7 @@ vi.mock("../matrix/media", async (actual) => ({
 }));
 const media = await import("../matrix/media");
 
-const { Lightbox } = await import("./Message");
+const { Lightbox, zoomStep, MAX_ZOOM } = await import("./Message");
 
 let natural = { w: 4000, h: 3000 };
 beforeEach(() => {
@@ -45,9 +45,60 @@ describe("image viewer", () => {
     expect(stage().classList).toContain("fit");
     fireEvent.keyDown(window, { key: "+" });
     expect(stage().classList).toContain("actual");
-    fireEvent.keyDown(window, { key: "-" });
+    fireEvent.keyDown(window, { key: "0" });
     expect(stage().classList).toContain("fit");
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("zooms in steps between fitted and twice actual size (#210)", () => {
+    // jsdom's window is 1024 × 768: a 4000 × 3000 image fits at 22.9%.
+    const { img, stage } = open();
+    const level = () => screen.getByRole("button", { name: /Actual size|Fit to screen/ }).textContent;
+    const zoomIn = screen.getByRole("button", { name: "Zoom in" });
+    const zoomOut = screen.getByRole("button", { name: "Zoom out" });
+    expect(level()).toBe("23%");
+    expect(zoomOut).toHaveProperty("disabled", true);
+    fireEvent.click(zoomIn);
+    expect(stage().classList).toContain("actual");
+    expect(level()).toBe("34%");
+    // Actual size is always a stop, on the way in and out.
+    const seen = [level()];
+    while (!(zoomIn as HTMLButtonElement).disabled) {
+      fireEvent.click(zoomIn);
+      seen.push(level());
+    }
+    expect(seen).toContain("100%");
+    expect(seen.at(-1)).toBe(`${MAX_ZOOM * 100}%`);
+    expect(img.style.width).toBe(`${4000 * MAX_ZOOM}px`);
+    const out = [];
+    while (stage().classList.contains("actual")) {
+      fireEvent.keyDown(window, { key: "-" });
+      out.push(level());
+    }
+    expect(out).toContain("100%");
+    expect(out.at(-1)).toBe("23%");
+  });
+
+  it("zooms around the pointer with ctrl or ⌘ and the scroll wheel, and leaves a plain scroll alone", () => {
+    const { stage } = open();
+    const viewer = screen.getByRole("dialog");
+    const plain = new WheelEvent("wheel", { deltaY: -200, cancelable: true, bubbles: true });
+    viewer.dispatchEvent(plain);
+    expect(plain.defaultPrevented).toBe(false);
+    expect(stage().classList).toContain("fit");
+    const pinch = new WheelEvent("wheel", { deltaY: -200, ctrlKey: true, cancelable: true, bubbles: true });
+    act(() => {
+      viewer.dispatchEvent(pinch);
+    });
+    expect(pinch.defaultPrevented).toBe(true);
+    expect(stage().classList).toContain("actual");
+    const level = screen.getByRole("button", { name: "Fit to screen" }).textContent;
+    expect(level).toBe(`${Math.round(Math.min(976 / 4000, 688 / 3000) * Math.exp(0.5) * 100)}%`);
+    // Back out past the fitted size: fitted again.
+    act(() => {
+      viewer.dispatchEvent(new WheelEvent("wheel", { deltaY: 2000, metaKey: true, cancelable: true, bubbles: true }));
+    });
+    expect(stage().classList).toContain("fit");
   });
 
   it("offers no zoom for an image that already fits", () => {
@@ -228,3 +279,16 @@ describe("swiping the image away (#150)", () => {
   });
 });
 
+
+describe("zoomStep", () => {
+  it("steps by half again, stopping at actual size and twice it, and back to fitted", () => {
+    expect(zoomStep(null, 0.25, 1)).toBe(0.375);
+    expect(zoomStep(0.8, 0.25, 1)).toBe(1);
+    expect(zoomStep(1, 0.25, 1)).toBe(1.5);
+    expect(zoomStep(1.5, 0.25, 1)).toBe(MAX_ZOOM);
+    expect(zoomStep(MAX_ZOOM, 0.25, -1)).toBeCloseTo(4 / 3);
+    expect(zoomStep(4 / 3, 0.25, -1)).toBe(1);
+    expect(zoomStep(0.375, 0.25, -1)).toBeNull();
+    expect(zoomStep(0.3, 0.25, -1)).toBeNull();
+  });
+});

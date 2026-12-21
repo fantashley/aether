@@ -629,12 +629,37 @@ const SWIPE_MS = 180;
 /** Room left above a full-size image (see .lightbox-canvas), so the toolbar never hides any of it. */
 const TOOLBAR_SPACE = 64;
 
+/** The closest zoom, as a multiple of the image's own size. */
+export const MAX_ZOOM = 2;
+/** Each step of the zoom buttons and keys multiplies or divides by this. */
+const ZOOM_STEP = 1.5;
+
+/**
+ * The next zoom from `current` (null: fitted) a step in or out: actual
+ * size is always one of the stops, and a step out to the fitted size or
+ * below is the fitted view again (null).
+ */
+export function zoomStep(current: number | null, fit: number, dir: 1 | -1): number | null {
+  const from = current ?? fit;
+  let next = dir > 0 ? from * ZOOM_STEP : from / ZOOM_STEP;
+  if ((from < 1 && next > 1) || (from > 1 && next < 1)) next = 1;
+  return clampZoom(next, fit);
+}
+
+/** A zoom kept between fitted (null) and MAX_ZOOM. */
+export function clampZoom(scale: number, fit: number): number | null {
+  if (scale <= fit * 1.001) return null;
+  return Math.min(MAX_ZOOM, scale);
+}
+
 /**
  * The original image, fetched only once someone asks to see it, shown in
- * place (never a new tab). It opens fitted to the screen; an image larger
- * than that can be shown at its actual size (click it, the button, or +)
- * and moved around by dragging or scrolling, then fitted again (click,
- * the button, or −).
+ * place (never a new tab). It opens fitted to the screen. An image larger
+ * than that can be zoomed in steps up to twice its actual size (the zoom
+ * buttons, + and −, ctrl or ⌘ with the scroll wheel, a trackpad pinch), or
+ * straight to actual size by clicking it or the size button, and moved
+ * around by dragging or scrolling; clicking it again, the size button, or
+ * 0 fits it again.
  */
 export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string; onClose(): void }) {
   const client = useClient();
@@ -662,13 +687,22 @@ export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string;
   }, [copy]);
   const status =
     copy === "copied" ? "Image copied" : copy === "failed" ? "Couldn't copy the image." : download === "failed" ? "Couldn't save the image." : "";
-  const [actual, setActual] = useState(false);
-  // Whether the image is bigger than the screen, so zooming does something.
-  const [zoomable, setZoomable] = useState(false);
+  // The zoom, as a multiple of the image's own size; null: fitted to the screen.
+  const [scale, setScale] = useState<number | null>(null);
+  const actual = scale !== null;
+  const scaleNow = useRef(scale);
+  scaleNow.current = scale;
+  // The fitted size, as a multiple of the image's own: below 1 when the
+  // image is bigger than the screen, which is when zooming does something.
+  const [fit, setFit] = useState(1);
+  const zoomable = fit < 1;
+  const fitNow = useRef(fit);
+  fitNow.current = fit;
   const img = useRef<HTMLImageElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
-  // Where to center after zooming in: a fraction of the image's width and height.
-  const focus = useRef<{ x: number; y: number }>({ x: 0.5, y: 0.5 });
+  // What to keep in place after zooming: a point of the image (a fraction of
+  // its width and height), and where in the stage it goes (default: the middle).
+  const focus = useRef<{ x: number; y: number; at?: { x: number; y: number } }>({ x: 0.5, y: 0.5 });
   // A drag, followed for the pointer that started it only. `pinch`: a second
   // finger came down, so it's no swipe (and no click).
   const drag = useRef<{
@@ -692,37 +726,96 @@ export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string;
     const el = img.current;
     if (!el || !el.naturalWidth) return;
     // The stage fills the window, less the fitted image's padding.
-    setZoomable(el.naturalWidth > window.innerWidth - 48 || el.naturalHeight > window.innerHeight - 80);
+    setFit(Math.min(1, (window.innerWidth - 48) / el.naturalWidth, (window.innerHeight - 80) / el.naturalHeight));
   }, []);
+
+  // The point of the image at (x, y) on screen, default the stage's middle.
+  const pointAt = useCallback((x?: number, y?: number) => {
+    const el = scroller.current;
+    const pic = img.current;
+    if (!el || !pic) return { x: 0.5, y: 0.5 };
+    const box = el.getBoundingClientRect();
+    const r = pic.getBoundingClientRect();
+    const sx = x ?? box.left + el.clientWidth / 2;
+    const sy = y ?? box.top + el.clientHeight / 2;
+    const clamp = (v: number) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0.5);
+    return {
+      x: clamp((sx - r.left) / r.width),
+      y: clamp((sy - r.top) / r.height),
+      at: x === undefined || y === undefined ? undefined : { x: sx - box.left, y: sy - box.top },
+    };
+  }, []);
+
+  /** Zoom to `next` (null: fit), keeping the point under (x, y), or the middle, in place. */
+  const zoomTo = useCallback(
+    (next: number | null, x?: number, y?: number) => {
+      if (next === scaleNow.current) return;
+      focus.current = pointAt(x, y);
+      setScale(next);
+    },
+    [pointAt],
+  );
+  const zoomBy = useCallback((dir: 1 | -1) => zoomTo(zoomStep(scaleNow.current, fitNow.current, dir)), [zoomTo]);
 
   useEffect(() => {
     window.addEventListener("resize", measure);
     return () => window.removeEventListener("resize", measure);
   }, [measure]);
 
-  const zoomIn = useCallback((at?: { x: number; y: number }) => {
-    focus.current = at ?? { x: 0.5, y: 0.5 };
-    setActual(true);
-  }, []);
-
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
-      else if ((e.key === "+" || e.key === "=") && zoomable) zoomIn();
-      else if (e.key === "-" || e.key === "0") setActual(false);
+      else if ((e.key === "+" || e.key === "=") && zoomable) zoomBy(1);
+      else if (e.key === "-") zoomBy(-1);
+      else if (e.key === "0") zoomTo(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, zoomable, zoomIn]);
+  }, [onClose, zoomable, zoomBy, zoomTo]);
 
-  // After zooming in, scroll so the spot that was clicked is in the middle.
+  // Ctrl or ⌘ with the scroll wheel (and a trackpad pinch, which browsers
+  // send as one) zooms around the pointer, as does Safari's own pinch
+  // gesture. Not passive, so the page itself doesn't zoom instead.
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = root.current;
+    if (!el || !zoomable) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const from = scaleNow.current ?? fitNow.current;
+      zoomTo(clampZoom(from * Math.exp(-e.deltaY / 400), fitNow.current), e.clientX, e.clientY);
+    };
+    let gestureFrom = 1;
+    const onGestureStart = (e: Event) => {
+      e.preventDefault();
+      gestureFrom = scaleNow.current ?? fitNow.current;
+    };
+    const onGestureChange = (e: Event) => {
+      e.preventDefault();
+      const g = e as Event & { scale: number; clientX: number; clientY: number };
+      zoomTo(clampZoom(gestureFrom * g.scale, fitNow.current), g.clientX, g.clientY);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    el.addEventListener("gesturestart", onGestureStart);
+    el.addEventListener("gesturechange", onGestureChange);
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("gesturestart", onGestureStart);
+      el.removeEventListener("gesturechange", onGestureChange);
+    };
+  }, [zoomable, zoomTo]);
+
+  // After zooming, scroll so the point kept in place is where it was (or,
+  // zooming from the buttons or keys, in the middle).
   useLayoutEffect(() => {
     const el = scroller.current;
     const pic = img.current;
-    if (!actual || !el || !pic) return;
-    el.scrollLeft = focus.current.x * pic.naturalWidth - el.clientWidth / 2;
-    el.scrollTop = TOOLBAR_SPACE + focus.current.y * pic.naturalHeight - el.clientHeight / 2;
-  }, [actual]);
+    if (scale === null || !el || !pic) return;
+    const { x, y, at } = focus.current;
+    el.scrollLeft = x * pic.naturalWidth * scale - (at?.x ?? el.clientWidth / 2);
+    el.scrollTop = TOOLBAR_SPACE + y * pic.naturalHeight * scale - (at?.y ?? el.clientHeight / 2);
+  }, [scale]);
 
   async function saveOriginal() {
     setDownload("busy");
@@ -737,10 +830,9 @@ export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string;
   function onImageClick(e: ReactMouseEvent<HTMLImageElement>) {
     e.stopPropagation();
     if (drag.current?.moved) return; // The end of a drag, not a click.
-    if (actual) return setActual(false);
+    if (actual) return zoomTo(null);
     if (!zoomable) return;
-    const r = e.currentTarget.getBoundingClientRect();
-    zoomIn({ x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height });
+    zoomTo(1, e.clientX, e.clientY);
   }
 
   // A drag (in either mode) is never a click; at actual size it moves the image.
@@ -813,6 +905,7 @@ export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string;
     // Drags are followed on the whole viewer, so one that ends anywhere
     // (the backdrop, the toolbar) is never taken for a click.
     <div
+      ref={root}
       className="lightbox"
       // The backdrop fades as the image is swiped away.
       style={swipe.dy ? ({ "--swipe-fade": String(Math.max(0, 1 - Math.abs(swipe.dy) / (window.innerHeight * 0.6))) } as CSSProperties) : undefined}
@@ -845,6 +938,7 @@ export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string;
               onClick={onImageClick}
               draggable={false}
               className={actual ? "zoom-out" : zoomable ? "zoom-in" : ""}
+              style={scale !== null && img.current ? { width: img.current.naturalWidth * scale, height: img.current.naturalHeight * scale } : undefined}
             />
             </div>
           </div>
@@ -854,13 +948,18 @@ export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string;
           </div>
           <div className="lightbox-tools" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
             {zoomable && (
-              <button className="icon-btn" onClick={() => (actual ? setActual(false) : zoomIn())} data-tip={actual ? "Fit to screen (−)" : "Actual size (+)"} aria-label={actual ? "Fit to screen" : "Actual size"} aria-pressed={actual}>
-                {actual ? (
+              <>
+                <button className="icon-btn" onClick={() => zoomBy(-1)} disabled={!actual} data-tip="Zoom out (−)" aria-label="Zoom out">
                   <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" strokeWidth="1.8"/><path d="M15.5 15.5L20 20M7.5 10.5h6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
-                ) : (
+                </button>
+                {/* The zoom now; clicking it goes between fitted and actual size. */}
+                <button className="icon-btn lightbox-zoom" onClick={() => zoomTo(actual ? null : 1)} data-tip={actual ? "Fit to screen (0)" : "Actual size"} aria-label={actual ? "Fit to screen" : "Actual size"} aria-pressed={actual}>
+                  {Math.round((scale ?? fit) * 100)}%
+                </button>
+                <button className="icon-btn" onClick={() => zoomBy(1)} disabled={scale !== null && scale >= MAX_ZOOM} data-tip="Zoom in (+)" aria-label="Zoom in">
                   <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" strokeWidth="1.8"/><path d="M15.5 15.5L20 20M7.5 10.5h6M10.5 7.5v6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
-                )}
-              </button>
+                </button>
+              </>
             )}
             {canCopyImages() && (
               <button
