@@ -20,7 +20,10 @@ function setup(opts: { replyTo?: MatrixEvent; onCancelReply?: () => void } = {})
     cancelPendingEvent: vi.fn(),
     getCrypto: () => undefined,
     mxcUrlToHttp: () => null,
-  } as unknown as MatrixClient;
+    setRoomTopic: vi.fn(async () => ({})),
+    invite: vi.fn(async () => ({})),
+    leave: vi.fn(async () => ({})),
+  } as unknown as MatrixClient & Record<"setRoomTopic" | "invite" | "leave" | "sendMessage", ReturnType<typeof vi.fn>>;
   const room = {
     roomId: "!r",
     name: "Room",
@@ -302,3 +305,84 @@ describe("mentioning people in the composer", () => {
     }
   });
 });
+
+describe("commands with people picked from the list", () => {
+  const sent = (t: ReturnType<typeof setup>) => t.client.sendMessage.mock.calls.at(-1)?.[2];
+
+  it("doesn't run a command that's really someone's name at the start", async () => {
+    const t = setup();
+    t.rerender({ mention: { userId: "@odd:hs", name: "/topic" } });
+    expect(t.box().value).toBe("/topic ");
+    t.type("/topic hello");
+    await t.enter();
+    expect(t.client.setRoomTopic).not.toHaveBeenCalled();
+    expect(sent(t)).toMatchObject({ body: "/topic hello", "m.mentions": { user_ids: ["@odd:hs"] } });
+  });
+
+  it("links and notifies them in /spoiler and /plain, keeping the spoiler out of the plain body", async () => {
+    const t = setup();
+    t.type("/spoiler @bo");
+    await t.enter();
+    t.type("/spoiler Bob did it");
+    await t.enter();
+    expect(sent(t)).toEqual({
+      msgtype: "m.text",
+      body: "[Spoiler]",
+      format: "org.matrix.custom.html",
+      formatted_body: `<span data-mx-spoiler><a href="${mentionLink("@bob:hs")}">Bob</a> did it</span>`,
+      "m.mentions": { user_ids: ["@bob:hs"] },
+    });
+    t.type("/plain @an");
+    await t.enter();
+    t.type("/plain Ann Lee *as is*");
+    await t.enter();
+    expect(sent(t)).toEqual({
+      msgtype: "m.text",
+      body: "Ann Lee *as is*",
+      format: "org.matrix.custom.html",
+      formatted_body: `<a href="${mentionLink("@ann:hs")}">Ann Lee</a> *as is*`,
+      "m.mentions": { user_ids: ["@ann:hs"] },
+    });
+  });
+
+  it("invites the person picked, not whoever their name looks like", async () => {
+    const t = setup();
+    t.type("/invite @bo");
+    await t.enter();
+    expect(t.box().value).toBe("/invite Bob ");
+    await t.enter();
+    expect(t.client.invite).toHaveBeenCalledWith("!r", "@bob:hs");
+  });
+
+  it("invites the person picked even if their name looks like an address and ends in a space", async () => {
+    const t = setup();
+    t.type("/invite ");
+    t.rerender({ mention: { userId: "@real:hs", name: "@other:hs " } });
+    expect(t.box().value).toBe("/invite @other:hs  ");
+    await t.enter();
+    expect(t.client.invite).toHaveBeenCalledWith("!r", "@real:hs");
+    expect(t.client.invite).not.toHaveBeenCalledWith("!r", "@other:hs");
+  });
+
+  it("runs one action at a time, and keeps a new draft written while it ran", async () => {
+    const t = setup();
+    let finish!: () => void;
+    t.client.setRoomTopic.mockImplementationOnce(() => new Promise<void>((r) => (finish = r)));
+    t.type("/topic Plans");
+    await t.enter();
+    await t.enter();
+    expect(t.client.setRoomTopic).toHaveBeenCalledTimes(1);
+    t.type("a new draft");
+    await act(async () => finish());
+    expect(t.box().value).toBe("a new draft");
+  });
+
+  it("runs a command typed in capitals", async () => {
+    setup();
+    const t = { box: () => screen.getByRole("textbox") as HTMLTextAreaElement };
+    fireEvent.change(t.box(), { target: { value: "/LEAVE" } });
+    await act(async () => void fireEvent.keyDown(t.box(), { key: "Enter" }));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+});
+

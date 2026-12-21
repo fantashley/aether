@@ -205,6 +205,30 @@ export function mentionsHtml(body: string, mentions: Mention[]): { html: string 
   return { html: html || `<p>${escapeHtml(body)}</p>`, userIds };
 }
 
+/**
+ * Like mentionsHtml, without Markdown: the text between mentions is
+ * escaped (with its line breaks kept), or with `raw`, taken as HTML the
+ * user wrote. Each mention still in place becomes a link. The HTML is null
+ * if nothing was linked and the text needs none.
+ */
+export function mentionsPlainHtml(body: string, mentions: Mention[], raw = false): { html: string | null; userIds: string[] } {
+  const live = mentions
+    .filter((m) => body.slice(m.start, m.end) === m.name && m.name)
+    .sort((a, b) => a.start - b.start)
+    .filter((m, i, all) => i === 0 || all[i - 1].end <= m.start);
+  const text = (s: string) => (raw ? s : escapeHtml(s).replace(/\n/g, "<br>"));
+  const userIds: string[] = [];
+  let html = "";
+  let at = 0;
+  for (const m of live) {
+    html += `${text(body.slice(at, m.start))}<a href="${escapeHtml(mentionLink(m.userId))}">${escapeHtml(m.name)}</a>`;
+    if (!m.silent && !userIds.includes(m.userId)) userIds.push(m.userId);
+    at = m.end;
+  }
+  html += text(body.slice(at));
+  return { html: live.length || raw ? html : null, userIds };
+}
+
 /** Whether a text node shows as plain text: not in a link or in code. */
 function linkCount(doc: Document): number {
   return doc.querySelectorAll("a[href]").length;
