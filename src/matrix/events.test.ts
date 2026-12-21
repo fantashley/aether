@@ -8,6 +8,7 @@ import {
   editableBody,
   formattedHtml,
   previewText,
+  quotedReplyId,
   replyTargetId,
   stripReplyFallback,
   text,
@@ -194,7 +195,8 @@ describe("failed edits", () => {
     e.setStatus(status);
     return e;
   };
-  const roomOf = (events: MatrixEvent[]) => ({ getLiveTimeline: () => ({ getEvents: () => events }) }) as unknown as Room;
+  const roomOf = (events: MatrixEvent[]) =>
+    ({ getLiveTimeline: () => ({ getEvents: () => events }), eventShouldLiveIn: () => ({ shouldLiveInRoom: true, shouldLiveInThread: false }) }) as unknown as Room;
   const target = message({ msgtype: "m.text", body: "hi" });
 
   it("retries only this message's newest edit, if it failed", () => {
@@ -245,5 +247,38 @@ describe("member colors", () => {
 
   it("keeps everyone's usual color in larger rooms", () => {
     expect(memberColorSlot(room(3), clash, me)).toBe(colorSlot(clash));
+  });
+});
+
+describe("quotedReplyId", () => {
+  const reply = (rel: Record<string, unknown>) => message({ msgtype: "m.text", body: "x", "m.relates_to": rel });
+  it("skips a thread reply's fallback pointer when threads are shown", () => {
+    const fallback = reply({ rel_type: "m.thread", event_id: "$root", is_falling_back: true, "m.in_reply_to": { event_id: "$prev" } });
+    expect(quotedReplyId(fallback, true)).toBeUndefined();
+    expect(quotedReplyId(fallback, false)).toBe("$prev");
+  });
+  it("keeps a real reply inside a thread, and a plain reply", () => {
+    expect(quotedReplyId(reply({ rel_type: "m.thread", event_id: "$root", is_falling_back: false, "m.in_reply_to": { event_id: "$x" } }), true)).toBe("$x");
+    expect(quotedReplyId(reply({ "m.in_reply_to": { event_id: "$y" } }), true)).toBe("$y");
+  });
+});
+
+describe("failed edits of a thread reply", () => {
+  it("are looked for in the thread's timeline", () => {
+    const original = new MatrixEvent({
+      type: "m.room.message",
+      content: { msgtype: "m.text", body: "hi", "m.relates_to": { rel_type: "m.thread", event_id: "$root", is_falling_back: true } },
+      sender: "@alice:example.org",
+      event_id: "$e",
+      room_id: "!r:example.org",
+    });
+    const failed = message({ msgtype: "m.text", body: "* x", "m.relates_to": { rel_type: "m.replace", event_id: "$e" } });
+    failed.setStatus(EventStatus.NOT_SENT);
+    const room = {
+      getLiveTimeline: () => ({ getEvents: () => [] }),
+      eventShouldLiveIn: () => ({ shouldLiveInRoom: false, shouldLiveInThread: true, threadId: "$root" }),
+      getThread: (id: string) => (id === "$root" ? { liveTimeline: { getEvents: () => [failed] } } : null),
+    } as unknown as Room;
+    expect(failedEdits(room, original)).toEqual({ retry: failed, stale: [] });
   });
 });

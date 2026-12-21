@@ -12,7 +12,7 @@ function original(body = "hello") {
   return new MatrixEvent({ type: "m.room.message", content: { msgtype: "m.text", body }, sender: ME, event_id: "$orig", room_id: "!r" });
 }
 
-function setup(opts: { fail?: boolean } = {}) {
+function setup(opts: { fail?: boolean; threadId?: string; replyTo?: MatrixEvent; onCancelReply?: () => void } = {}) {
   const echo = { status: EventStatus.NOT_SENT } as unknown as MatrixEvent;
   const client = {
     getUserId: () => ME,
@@ -32,12 +32,13 @@ function setup(opts: { fail?: boolean } = {}) {
     hasEncryptionStateEvent: () => false,
     getEventForTxnId: (t: string) => (t === "txn1" ? echo : undefined),
     getLiveTimeline: () => ({ getEvents: () => [] }),
+    eventShouldLiveIn: () => ({ shouldLiveInRoom: true, shouldLiveInThread: false }),
   } as unknown as Room;
   const onEdit = vi.fn();
   const onEditLast = vi.fn(() => true);
   const view = (editing: MatrixEvent | null) => (
     <ClientContext.Provider value={client}>
-      <Composer room={room} replyTo={null} onCancelReply={() => {}} editing={editing} onEdit={onEdit} onEditLast={onEditLast} />
+      <Composer room={room} replyTo={opts.replyTo ?? null} onCancelReply={opts.onCancelReply ?? (() => {})} editing={editing} onEdit={onEdit} onEditLast={onEditLast} threadId={opts.threadId} />
     </ClientContext.Provider>
   );
   const r = render(view(null));
@@ -60,6 +61,7 @@ describe("editing in the composer", () => {
     });
     expect(t.client.sendMessage).toHaveBeenCalledWith(
       "!r",
+      null,
       {
         msgtype: "m.text",
         body: "* hello there",
@@ -149,6 +151,7 @@ describe("with a real parent", () => {
       getMember: () => null,
       hasEncryptionStateEvent: () => false,
       getLiveTimeline: () => ({ getEvents: () => [] }),
+      eventShouldLiveIn: () => ({ shouldLiveInRoom: true, shouldLiveInThread: false }),
     } as unknown as Room;
     const ev = original();
     let start!: (e: MatrixEvent | null) => void;
@@ -196,7 +199,10 @@ describe("a failed edit on its message", () => {
       resendEvent: vi.fn(async () => ({})),
       cancelPendingEvent: vi.fn(),
     } as unknown as MatrixClient;
-    const room = { getLiveTimeline: () => ({ getEvents: () => edits }) } as unknown as Room;
+    const room = {
+      getLiveTimeline: () => ({ getEvents: () => edits }),
+      eventShouldLiveIn: () => ({ shouldLiveInRoom: true, shouldLiveInThread: false }),
+    } as unknown as Room;
     render(
       <ClientContext.Provider value={client}>
         <FailedEdit room={room} event={target} />
@@ -301,7 +307,7 @@ describe("Markdown and quotes", () => {
     await act(async () => {
       fireEvent.keyDown(t.box(), { key: "Enter" });
     });
-    expect(t.client.sendMessage).toHaveBeenCalledWith("!r", {
+    expect(t.client.sendMessage).toHaveBeenCalledWith("!r", null, {
       msgtype: "m.text",
       body: "```\nx < 1\n```",
       format: "org.matrix.custom.html",
@@ -315,7 +321,7 @@ describe("Markdown and quotes", () => {
     await act(async () => {
       fireEvent.keyDown(t.box(), { key: "Enter" });
     });
-    expect(t.client.sendMessage).toHaveBeenCalledWith("!r", { msgtype: "m.text", body: "just words" });
+    expect(t.client.sendMessage).toHaveBeenCalledWith("!r", null, { msgtype: "m.text", body: "just words" });
   });
 
   it("lets Enter add lines inside an open code block", async () => {
@@ -328,5 +334,31 @@ describe("Markdown and quotes", () => {
       expect(t.client.sendMessage).not.toHaveBeenCalled();
       cleanup();
     }
+  });
+});
+
+describe("replying in a thread", () => {
+  it("sends to the thread, and says so", async () => {
+    const t = setup({ threadId: "$root" });
+    expect(t.box().placeholder).toBe("Reply in thread");
+    fireEvent.change(t.box(), { target: { value: "in the thread" } });
+    await act(async () => {
+      fireEvent.keyDown(t.box(), { key: "Enter" });
+    });
+    expect(t.client.sendMessage).toHaveBeenCalledWith("!r", "$root", { msgtype: "m.text", body: "in the thread" });
+  });
+});
+
+describe("Escape while replying", () => {
+  it("cancels the reply and is handled there, so a panel around it stays open", () => {
+    const onCancelReply = vi.fn();
+    const target = new MatrixEvent({ type: "m.room.message", content: { msgtype: "m.text", body: "hi" }, sender: "@b:hs", event_id: "$t", room_id: "!r" });
+    const t = setup({ threadId: "$root", replyTo: target, onCancelReply });
+    fireEvent.change(t.box(), { target: { value: "draft" } });
+    const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    t.box().dispatchEvent(event);
+    expect(onCancelReply).toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(true);
+    expect(t.box().value).toBe("draft");
   });
 });

@@ -3,7 +3,7 @@ import { eventAt, landingIndex } from "../matrix/jump";
 import { JumpDateDialog, JumpMenu } from "./JumpToDate";
 import { quoteText } from "../matrix/quote";
 import { roomDisplayName, useRoomNames } from "../matrix/roomName";
-import { Direction, EventType, KnownMembership, RoomEvent, type MatrixEvent, type Room } from "matrix-js-sdk";
+import { Direction, EventType, KnownMembership, RoomEvent, type EventTimelineSet, type MatrixEvent, type Room } from "matrix-js-sdk";
 import { liveView, newView, pageView, type TimelineView } from "../matrix/timelineView";
 import { useClient, useTimeline, useTypingMembers } from "../matrix/hooks";
 import { canEdit, editableBody, describeState, formatDay, sameDay, timelineKind } from "../matrix/events";
@@ -18,6 +18,8 @@ import { joinedRoomFor, useNavigate } from "./navigate";
 import { parseMatrixLink } from "../matrix/rooms";
 import { encryptionUnavailable } from "../matrix/crypto";
 import { ErrorBoundary } from "./ErrorBoundary";
+import { ThreadPanel } from "./ThreadPanel";
+import { threadIdOf, threadsOn, useRoomThreads } from "../matrix/threads";
 
 const GROUP_WINDOW_MS = 5 * 60_000;
 
@@ -121,6 +123,13 @@ export function RoomView({
   const closeSettings = useCallback(() => setShowSettings(false), []);
   const [showSearch, setShowSearch] = useState(false);
   const closeSearch = useCallback(() => setShowSearch(false), []);
+  // The thread open beside the room (its root's id), if any.
+  const [threadId, setThreadId] = useState<string | null>(null);
+  const closeThread = useCallback(() => setThreadId(null), []);
+  const openThread = useCallback((rootId: string) => setThreadId(rootId), []);
+  // The lines under thread roots follow their threads.
+  useRoomThreads(room);
+  const threads = threadsOn(client);
   const scroller = useRef<HTMLDivElement>(null);
 
   const canLoadOlder = !!view && view.window.canPaginate(Direction.Backward);
@@ -296,7 +305,9 @@ export function RoomView({
   // following the live end moves to the new one. (The old timeline now has
   // a forward token, so whether it was following is what's remembered.)
   useEffect(() => {
-    const onReset = (r: Room | undefined) => {
+    const onReset = (r: Room | undefined, set?: EventTimelineSet) => {
+      // Only the room's own timeline: a thread's resets are its own business.
+      if (set && set !== room.getUnfilteredTimelineSet()) return;
       if (r?.roomId === room.roomId && shownView.current?.following) setView(liveView(client, room));
     };
     client.on(RoomEvent.TimelineReset, onReset);
@@ -309,7 +320,8 @@ export function RoomView({
   useEffect(() => {
     if (atPresent) return;
     const onEcho = (event: MatrixEvent, r: Room) => {
-      if (r.roomId === room.roomId && event.getSender() === client.getUserId()) jumpToLatest();
+      // Not a reply sent in a thread: that shows in the thread, not here.
+      if (r.roomId === room.roomId && event.getSender() === client.getUserId() && !threadIdOf(event)) jumpToLatest();
     };
     client.on(RoomEvent.LocalEchoUpdated, onEcho);
     return () => {
@@ -437,6 +449,7 @@ export function RoomView({
           onQuote={quoteMessage}
           onEdit={startEdit}
           onOpenPerson={openPerson}
+          onOpenThread={threads ? openThread : undefined}
         />
       </ErrorBoundary>,
     );
@@ -480,7 +493,7 @@ export function RoomView({
   }, [landing, landingId, events, atPresent, newerFailed, loadNewer, noteAnchor]);
 
   return (
-    <section className="room" aria-label={name}>
+    <section className={`room ${threadId ? "threaded" : ""}`} aria-label={name}>
       <header className="room-head">
         <button className="icon-btn back-btn" onClick={onBack} aria-label="Back to conversations">
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
@@ -525,6 +538,9 @@ export function RoomView({
           </button>
         )}
       </header>
+      {threadId && joined && (
+        <ThreadPanel key={threadId} room={room} threadId={threadId} onClose={closeThread} onOpenPerson={openPerson} />
+      )}
       {showSettings && joined && <RoomSettingsPanel room={room} onClose={closeSettings} />}
       {showSearch && joined && (
         <SearchPanel

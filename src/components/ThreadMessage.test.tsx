@@ -1,0 +1,91 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { MatrixEvent, type MatrixClient, type Room, type Thread } from "matrix-js-sdk";
+import { ClientContext } from "../matrix/hooks";
+import { Message } from "./Message";
+
+vi.mock("./Avatar", () => ({ Avatar: () => null, RoomAvatar: () => null }));
+afterEach(cleanup);
+// Anything a fake doesn't define returns nothing (0 for counts).
+const lenient = <T extends object>(o: T): T =>
+  new Proxy(o, {
+    get: (t, k) => (k in t ? (t as Record<string | symbol, unknown>)[k] : typeof k === "string" && /Count$/.test(k) ? () => 0 : () => undefined),
+  });
+
+function message(id: string, thread?: string) {
+  const relates = thread ? { "m.relates_to": { rel_type: "m.thread", event_id: thread, is_falling_back: true } } : {};
+  return new MatrixEvent({
+    type: "m.room.message",
+    content: { msgtype: "m.text", body: `text of ${id}`, ...relates },
+    sender: "@a:hs",
+    event_id: id,
+    room_id: "!r",
+    origin_server_ts: Date.now(),
+  });
+}
+
+function setup(event: MatrixEvent, opts: { threads?: boolean; thread?: Partial<Thread> | null } = {}) {
+  const client = lenient({
+    getUserId: () => "@me:hs",
+    supportsThreads: () => opts.threads ?? true,
+    makeTxnId: () => "txn",
+    sendEvent: vi.fn(async () => ({ event_id: "$re" })),
+    redactEvent: vi.fn(async () => ({})),
+  }) as unknown as MatrixClient & { sendEvent: ReturnType<typeof vi.fn> };
+  const room = lenient({
+    roomId: "!r",
+    getMember: () => null,
+    getJoinedMembers: () => [],
+    getJoinedMemberCount: () => 2,
+    getInvitedMemberCount: () => 0,
+    findEventById: () => undefined,
+    getThread: (id: string) => (opts.thread && id === "$m" ? ({ id: "$m", events: [], ...opts.thread } as Thread) : null),
+    getThreadUnreadNotificationCount: () => 0,
+    relations: { getChildEventsForEvent: () => undefined },
+  }) as unknown as Room;
+  const onOpenThread = vi.fn();
+  render(
+    <ClientContext.Provider value={client}>
+      <Message room={room} event={event} continuation={false} onReply={() => {}} onEdit={() => {}} onOpenThread={onOpenThread} />
+    </ClientContext.Provider>,
+  );
+  return { client, onOpenThread };
+}
+
+describe("threads on a message", () => {
+  it("offers Reply in thread, opening the message's thread", () => {
+    const { onOpenThread } = setup(message("$m"));
+    fireEvent.click(screen.getByRole("button", { name: "Reply in thread" }));
+    expect(onOpenThread).toHaveBeenCalledWith("$m");
+  });
+
+  it("doesn't offer it inside a thread, or with threads off", () => {
+    setup(message("$r", "$root"));
+    expect(screen.queryByRole("button", { name: "Reply in thread" })).toBeNull();
+    cleanup();
+    setup(message("$m"), { threads: false });
+    expect(screen.queryByRole("button", { name: "Reply in thread" })).toBeNull();
+  });
+
+  it("shows how many replied under a root, and opens the thread from there", () => {
+    const last = message("$2", "$m");
+    const { onOpenThread } = setup(message("$m"), { thread: { length: 2, replyToEvent: last } });
+    const line = screen.getByRole("button", { name: /^2 replies.*Open thread$/ });
+    fireEvent.click(line);
+    expect(onOpenThread).toHaveBeenCalledWith("$m");
+  });
+
+  it("shows no line for a thread with no replies yet", () => {
+    setup(message("$m"), { thread: { length: 0, replyToEvent: null } });
+    expect(screen.queryByRole("button", { name: /Open thread$/ })).toBeNull();
+  });
+
+  it("reacts to a thread reply in its thread", async () => {
+    const { client } = setup(message("$r", "$root"));
+    fireEvent.click(screen.getByRole("button", { name: "React" }));
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole("button", { name: /👍/ })[0]);
+    });
+    expect(client.sendEvent).toHaveBeenCalledWith("!r", "$root", "m.reaction", { "m.relates_to": { rel_type: "m.annotation", event_id: "$r", key: "👍" } }, "txn");
+  });
+});
