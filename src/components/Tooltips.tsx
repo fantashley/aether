@@ -29,13 +29,18 @@ export function Tooltips() {
       const r = el.getBoundingClientRect();
       setTip({ text, at: { top: r.top, bottom: r.bottom, center: r.left + r.width / 2 } });
     };
+    // A tooltip shown by press and hold: it stays until the next touch,
+    // whatever the lift and the browser's compatibility events do.
+    let held = false;
     const hide = () => {
       clearTimeout(timer.current);
       current.current = null;
+      held = false;
       setTip(null);
     };
     const target = (e: Event) => (e.target instanceof Element ? e.target.closest("[data-tip]") : null);
     const onOver = (e: PointerEvent) => {
+      if (held && e.pointerType === "touch") return;
       const el = target(e);
       if (el === current.current) return;
       hide();
@@ -52,6 +57,7 @@ export function Tooltips() {
       if (!(to instanceof Node) || !el.contains(to)) hide();
     };
     const onFocus = (e: FocusEvent) => {
+      if (held) return;
       const el = target(e);
       if (!el) return;
       hide();
@@ -77,7 +83,7 @@ export function Tooltips() {
         el, x: e.clientX, y: e.clientY, id: e.pointerId,
         timer: setTimeout(() => {
           hold = null;
-          current.current = el;
+          held = true;
           swallowClick = el;
           hapticTap();
           show(el);
@@ -95,12 +101,22 @@ export function Tooltips() {
     const onClick = (e: MouseEvent) => {
       const el = swallowClick;
       swallowClick = null;
-      if (el && e.target instanceof Node && el.contains(e.target)) {
+      // Only the lift's click: a keyboard one (detail 0) still goes through.
+      if (el && e.detail !== 0 && e.target instanceof Node && el.contains(e.target)) {
         e.preventDefault();
         e.stopImmediatePropagation();
         return;
       }
       hide();
+    };
+    // A key press hides it, and ends waiting for a lift's click (a hold
+    // the browser followed with no click, say).
+    const onKey = () => {
+      swallowClick = null;
+      hide();
+    };
+    const onFocusOut = () => {
+      if (!held) hide();
     };
     // Nor the browser's own long-press menu, on such an element.
     const onMenu = (e: Event) => {
@@ -117,9 +133,9 @@ export function Tooltips() {
     document.addEventListener("contextmenu", onMenu, true);
     // Activating it, by pointer or keyboard, hides it too.
     document.addEventListener("click", onClick, true);
-    document.addEventListener("keydown", hide, true);
+    document.addEventListener("keydown", onKey, true);
     document.addEventListener("focusin", onFocus);
-    document.addEventListener("focusout", hide);
+    document.addEventListener("focusout", onFocusOut);
     document.addEventListener("scroll", hide, true);
     window.addEventListener("blur", hide);
     return () => {
@@ -134,9 +150,9 @@ export function Tooltips() {
       document.removeEventListener("pointerup", onHoldUp, true);
       document.removeEventListener("pointercancel", onHoldUp, true);
       document.removeEventListener("contextmenu", onMenu, true);
-      document.removeEventListener("keydown", hide, true);
+      document.removeEventListener("keydown", onKey, true);
       document.removeEventListener("focusin", onFocus);
-      document.removeEventListener("focusout", hide);
+      document.removeEventListener("focusout", onFocusOut);
       document.removeEventListener("scroll", hide, true);
       window.removeEventListener("blur", hide);
     };

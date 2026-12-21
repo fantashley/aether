@@ -47,7 +47,11 @@ describe("press and hold, on a touch screen", () => {
     act(() => vi.advanceTimersByTime(60));
     expect(tipShown("Ann reacted with 👍")).toBeTruthy();
     fireEvent.pointerUp(chip, touch);
-    fireEvent.click(chip);
+    // The finger leaving the screen, and compatibility focus events.
+    fireEvent.pointerOut(chip, { ...touch, relatedTarget: null });
+    fireEvent.focusIn(chip);
+    fireEvent.focusOut(chip);
+    fireEvent.click(chip, { detail: 1 });
     expect(onClick).not.toHaveBeenCalled();
     expect(tipShown("Ann reacted with 👍")).toBeTruthy();
     fireEvent.pointerDown(document.body, touch);
@@ -55,7 +59,18 @@ describe("press and hold, on a touch screen", () => {
     // The next tap is a tap again.
     fireEvent.pointerDown(chip, touch);
     fireEvent.pointerUp(chip, touch);
-    fireEvent.click(chip);
+    fireEvent.click(chip, { detail: 1 });
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets a keyboard press through after a hold the browser followed with no click", () => {
+    const { onClick, chip } = setupHold();
+    fireEvent.pointerDown(chip, touch);
+    act(() => vi.advanceTimersByTime(LONG_PRESS_MS + 50));
+    fireEvent.pointerUp(chip, touch);
+    // No click; then Enter on the focused chip.
+    fireEvent.keyDown(chip, { key: "Enter" });
+    fireEvent.click(chip, { detail: 0 });
     expect(onClick).toHaveBeenCalledTimes(1);
   });
 
@@ -65,7 +80,7 @@ describe("press and hold, on a touch screen", () => {
     fireEvent.pointerUp(chip, touch);
     act(() => vi.advanceTimersByTime(LONG_PRESS_MS + 50));
     expect(tipShown("Ann reacted with 👍")).toBeNull();
-    fireEvent.click(chip);
+    fireEvent.click(chip, { detail: 1 });
     expect(onClick).toHaveBeenCalledTimes(1);
     fireEvent.pointerDown(chip, touch);
     fireEvent.pointerMove(chip, { ...touch, clientY: 40 });
