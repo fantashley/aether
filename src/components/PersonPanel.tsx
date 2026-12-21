@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { KnownMembership, RoomMemberEvent, type MatrixClient, type Room, type RoomMember } from "matrix-js-sdk";
+import { EventType, KnownMembership, RoomMemberEvent, RoomStateEvent, type MatrixClient, type MatrixEvent, type Room, type RoomMember, type RoomState } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
 import { memberColorSlot } from "../matrix/events";
 import { startDm, StartError } from "../matrix/rooms";
+import { ROLES, levelOf, powersOver } from "../matrix/moderation";
 import { Avatar } from "./Avatar";
 import { useNavigate } from "./navigate";
 
@@ -65,15 +66,22 @@ export function PersonPanel({
   const [, bump] = useState(0);
   useEffect(() => {
     const onChange = (_e: unknown, m: { userId: string }) => m.userId === userId && bump((n) => n + 1);
+    // Anyone's level (yours included) can change what you may do here.
+    const onLevel = (_e: unknown, m: { roomId: string }) => m.roomId === room.roomId && bump((n) => n + 1);
+    // The room's thresholds (kick, ban, who may change levels) and creators.
+    const onState = (e: MatrixEvent, state: RoomState) =>
+      state.roomId === room.roomId && (e.getType() === EventType.RoomPowerLevels || e.getType() === EventType.RoomCreate) && bump((n) => n + 1);
     client.on(RoomMemberEvent.Name, onChange);
-    client.on(RoomMemberEvent.PowerLevel, onChange);
+    client.on(RoomMemberEvent.PowerLevel, onLevel);
+    client.on(RoomStateEvent.Events, onState);
     client.on(RoomMemberEvent.Membership, onChange);
     return () => {
       client.off(RoomMemberEvent.Name, onChange);
-      client.off(RoomMemberEvent.PowerLevel, onChange);
+      client.off(RoomMemberEvent.PowerLevel, onLevel);
+      client.off(RoomStateEvent.Events, onState);
       client.off(RoomMemberEvent.Membership, onChange);
     };
-  }, [client, userId]);
+  }, [client, userId, room.roomId]);
   const member = room.getMember(userId);
   const name = member?.name || userId;
 
@@ -176,7 +184,196 @@ export function PersonPanel({
             {note.text}
           </p>
         )}
+        <Moderation room={room} userId={userId} name={name} />
       </aside>
     </>
+  );
+}
+
+type Action = { kind: "kick" } | { kind: "ban" } | { kind: "level"; level: number };
+
+/** For moderators: their role, and removing or banning them, as your own level allows. */
+function Moderation({ room, userId, name }: { room: Room; userId: string; name: string }) {
+  const client = useClient();
+  const me = client.getUserId();
+  const powers = powersOver(room, me, userId);
+  const level = levelOf(room, userId);
+  const [asking, setAsking] = useState<Action | null>(null);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ error: boolean; text: string } | null>(null);
+  if (!powers.kick && !powers.ban && !powers.unban && !powers.setLevels) return null;
+
+  const self = userId === me;
+  const roleName = (lv: number) => ROLES.find((r) => r.level === lv)?.label ?? `Custom (${lv})`;
+  // The levels to offer: those you may give, and theirs now.
+  const offered = powers.setLevels ? [...new Set([...powers.setLevels, level])].sort((a, b) => a - b) : [];
+
+  async function run(what: () => Promise<unknown>, done: string, failed: string) {
+    setBusy(true);
+    setNote(null);
+    try {
+      await what();
+      setAsking(null);
+      setReason("");
+      setNote({ error: false, text: done });
+    } catch {
+      setNote({ error: true, text: failed });
+    } finally {
+      setBusy(false);
+    }
+  }
+  function confirm() {
+    if (!asking) return;
+    const why = reason.trim() || undefined;
+    if (asking.kind === "kick") void run(() => client.kick(room.roomId, userId, why), `Removed ${name}.`, "Couldn't remove them. Try again.");
+    else if (asking.kind === "ban") void run(() => client.ban(room.roomId, userId, why), `Banned ${name}.`, "Couldn't ban them. Try again.");
+    else {
+      const lv = asking.level;
+      void run(() => client.setPowerLevel(room.roomId, userId, lv), `${self ? "You're" : `${name} is`} now ${roleName(lv)}.`, "Couldn't change the role. Try again.");
+    }
+  }
+  function chooseLevel(lv: number) {
+    if (lv === level) return;
+    const myLevel = me ? levelOf(room, me) : 0;
+    // Lowering yourself, or raising someone to your own level, can't be undone by you: ask.
+    if (self || lv >= myLevel) setAsking({ kind: "level", level: lv });
+    else void run(() => client.setPowerLevel(room.roomId, userId, lv), `${name} is now ${roleName(lv)}.`, "Couldn't change the role. Try again.");
+  }
+
+  const title = !asking ? "" : asking.kind === "level" ? `Make ${self ? "yourself" : name} ${roleName(asking.level)}?` : asking.kind === "kick" ? `Remove ${name}?` : `Ban ${name}?`;
+  const text = !asking
+    ? ""
+    : asking.kind === "kick"
+      ? "They'll leave the room. They can come back if it's open to them, or if they're invited again."
+      : asking.kind === "ban"
+        ? "They'll leave the room and can't come back until they're unbanned."
+        : self
+          ? "You won't be able to raise yourself back: someone above you would have to."
+          : "They'll have the same power as you, so you won't be able to undo this.";
+
+  return (
+    <section className="person-moderation" aria-label="Moderation">
+      <h3>Moderation</h3>
+      {powers.setLevels && (
+        <label className="person-role">
+          <span>Role</span>
+          <select value={level} disabled={busy} onChange={(e) => chooseLevel(Number(e.target.value))}>
+            {offered.map((lv) => (
+              <option key={lv} value={lv} disabled={!powers.setLevels!.includes(lv)}>
+                {roleName(lv)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <div className="person-actions">
+        {powers.kick && (
+          <button className="btn btn-sm btn-danger" onClick={() => setAsking({ kind: "kick" })} disabled={busy}>
+            Remove…
+          </button>
+        )}
+        {powers.ban && (
+          <button className="btn btn-sm btn-danger" onClick={() => setAsking({ kind: "ban" })} disabled={busy}>
+            Ban…
+          </button>
+        )}
+        {powers.unban && (
+          <button className="btn btn-sm" onClick={() => void run(() => client.unban(room.roomId, userId), `Unbanned ${name}.`, "Couldn't unban them. Try again.")} disabled={busy}>
+            Unban
+          </button>
+        )}
+      </div>
+      {note && !asking && (
+        <p className={note.error ? "form-error" : "muted"} role={note.error ? "alert" : "status"}>
+          {note.text}
+        </p>
+      )}
+      {asking && (
+        <ConfirmDialog
+          title={title}
+          text={text}
+          action={asking.kind === "kick" ? "Remove" : asking.kind === "ban" ? "Ban" : "Change role"}
+          danger={asking.kind !== "level"}
+          busy={busy}
+          error={note?.error ? note.text : null}
+          reason={asking.kind === "level" ? undefined : { value: reason, set: setReason }}
+          onCancel={() => {
+            setAsking(null);
+            setReason("");
+            setNote(null);
+          }}
+          onConfirm={confirm}
+        />
+      )}
+    </section>
+  );
+}
+
+/** Asks before a moderation action, optionally with a reason. Escape cancels unless busy. */
+function ConfirmDialog({
+  title,
+  text,
+  action,
+  danger,
+  busy,
+  error,
+  reason,
+  onCancel,
+  onConfirm,
+}: {
+  title: string;
+  text: string;
+  action: string;
+  danger: boolean;
+  busy: boolean;
+  error: string | null;
+  reason?: { value: string; set(v: string): void };
+  onCancel(): void;
+  onConfirm(): void;
+}) {
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (!busy) onCancel();
+    };
+    // Before the panel's own Escape (which would close it).
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [busy, onCancel]);
+  return (
+    <div className="dialog-backdrop" role="dialog" aria-modal="true" aria-label={title}>
+      <form
+        className="dialog dialog-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!busy) onConfirm();
+        }}
+      >
+        <h2>{title}</h2>
+        <p className="muted">{text}</p>
+        {reason && (
+          <label>
+            Reason (optional; they'll see it)
+            <input value={reason.value} onChange={(e) => reason.set(e.target.value)} disabled={busy} maxLength={500} />
+          </label>
+        )}
+        {error && (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="dialog-actions">
+          <button type="button" className="btn" onClick={onCancel} disabled={busy} autoFocus={!reason}>
+            Cancel
+          </button>
+          <button type="submit" className={`btn ${danger ? "btn-danger" : "btn-primary"}`} disabled={busy}>
+            {busy ? "Working…" : action}
+          </button>
+        </div>
+      </form>
+    </div>
   );
 }
