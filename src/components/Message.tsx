@@ -152,7 +152,7 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit }:
 
       {canAct && (
         <div className="msg-actions" role="toolbar" aria-label="Message actions">
-          <button className="icon-btn" onClick={() => setPicking((p) => !p)} aria-label="React" title="React">
+          <button className="icon-btn" onClick={() => setPicking((p) => !p)} aria-label="React" data-tip="React">
             <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" strokeWidth="1.7"/><path d="M8.5 14.2a4.2 4.2 0 0 0 7 0" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/><circle cx="9.3" cy="10" r="1.1" fill="currentColor"/><circle cx="14.7" cy="10" r="1.1" fill="currentColor"/></svg>
           </button>
           {/* In the toolbar itself, so it's never clipped with the quick row. */}
@@ -164,21 +164,21 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit }:
               setAllEmoji((o) => !o);
             }}
             aria-label="React with any emoji"
-            title="React with any emoji"
+            data-tip="React with any emoji"
             aria-expanded={allEmoji}
           >
             <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><circle cx="11" cy="12" r="7.5" fill="none" stroke="currentColor" strokeWidth="1.7"/><path d="M8 13.5a3.5 3.5 0 0 0 6 0" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/><circle cx="8.8" cy="10" r="1" fill="currentColor"/><circle cx="13.2" cy="10" r="1" fill="currentColor"/><path d="M19 3v5M16.5 5.5h5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/></svg>
           </button>
-          <button className="icon-btn" onClick={() => onReply(event)} aria-label="Reply" title="Reply">
+          <button className="icon-btn" onClick={() => onReply(event)} aria-label="Reply" data-tip="Reply">
             <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M10 7L5 12l5 5M5.5 12H14a5 5 0 0 1 5 5v1" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
           </button>
           {onQuote && QUOTABLE.has(event.getContent().msgtype as string) && !event.isRedacted() && (
-            <button className="icon-btn" onClick={() => onQuote(event)} aria-label="Quote" title="Quote">
+            <button className="icon-btn" onClick={() => onQuote(event)} aria-label="Quote" data-tip="Quote">
               <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M5 17.5c0-4 1.2-7.3 4.5-9.5M12.5 17.5c0-4 1.2-7.3 4.5-9.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/><circle cx="7" cy="16" r="2.2" fill="currentColor"/><circle cx="14.5" cy="16" r="2.2" fill="currentColor"/></svg>
             </button>
           )}
           {canEdit(event, client.getUserId()) && (
-            <button className="icon-btn" onClick={() => onEdit(event)} aria-label="Edit" title="Edit">
+            <button className="icon-btn" onClick={() => onEdit(event)} aria-label="Edit" data-tip="Edit">
               <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M5 19l1-4L15.5 5.5a2.1 2.1 0 0 1 3 3L9 18l-4 1zM13.5 7.5l3 3" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
             </button>
           )}
@@ -190,7 +190,7 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit }:
                   void act("Couldn't delete this message.", (txnId) => client.redactEvent(room.roomId, eventId!, txnId));
               }}
               aria-label="Delete"
-              title="Delete"
+              data-tip="Delete"
             >
               <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
             </button>

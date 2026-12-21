@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Tooltips } from "./Tooltips";
 import { SyncState } from "matrix-js-sdk";
 import { useClient, useRoomList, useSyncState } from "../matrix/hooks";
 import { Splash } from "../App";
@@ -48,6 +49,7 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
     <div className="frame">
       {/* Above both panes, so it shows on narrow screens whichever pane is open. */}
       <SecurityBanner client={client} />
+      <Tooltips />
     <div
       className={`shell ${room ? "has-room" : ""} ${appearanceOpen ? "drawer-open" : ""}`}
       style={{ ["--sidebar-width" as string]: `${sidebarWidth}px` }}
