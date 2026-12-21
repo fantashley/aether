@@ -11,7 +11,7 @@ Aether is an installable web app: once installed it opens in its own window (or 
 ### Mac
 
 - **Safari** (macOS Sonoma or later): open Aether, then choose **File → Add to Dock**, or click the Share button and choose **Add to Dock**. Name it and click **Add**. It appears in the Dock and in Applications.
-- **Chrome or Edge:** click **Install** in the address bar (the screen-with-arrow icon), or open the browser's menu and choose **Cast, save, and share → Install page as app** (Chrome) or **Apps → Install this site as an app** (Edge).
+- **Chrome or Edge:** click **Install** in the address bar (the screen-with-arrow icon), or open the browser's menu and choose **Cast, save, and share → Install page as app** (Chrome) or **More tools → Apps → Install this site as an app** (Edge). To keep its icon in the Dock after you quit it, right-click the icon and choose **Options → Keep in Dock**.
 - **Firefox** can't install web apps on macOS. Open Aether in Safari once to add it to the Dock; you can keep using Firefox for everything else.
 
 To remove it, drag its icon out of the Dock and delete it from Applications (Safari), or use **Uninstall** from the app's own menu (Chrome, Edge).
@@ -20,7 +20,7 @@ To remove it, drag its icon out of the Dock and delete it from Applications (Saf
 
 1. Open Aether in **Safari**. (On iOS 16.4 and later, Chrome, Edge and Firefox can do this too, through their own Share button.)
 2. Tap the **Share** button (the square with an arrow), then **Add to Home Screen**. You may need to scroll down the list, or tap **More** first.
-3. Keep **Open as Web App** on, and tap **Add**.
+3. If you see **Open as Web App** (iOS 26 and later), leave it on. Tap **Add**.
 
 It opens full screen, edge to edge, from its Home Screen icon. You'll need to sign in once in the installed app: it doesn't share Safari's session.
 
