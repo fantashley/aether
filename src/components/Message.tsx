@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { EmojiPicker } from "./EmojiPicker";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { useLongPress } from "./useLongPress";
@@ -535,6 +535,12 @@ function ImageBody({ content }: { content: Record<string, unknown> }) {
   );
 }
 
+/** How far (px) a swipe must carry the image to close the viewer; a quicker flick (px/ms) does too. */
+const SWIPE_CLOSE = 120;
+const FLICK_SPEED = 0.6;
+/** How long the image takes to leave the screen. */
+const SWIPE_MS = 180;
+
 /** Room left above a full-size image (see .lightbox-canvas), so the toolbar never hides any of it. */
 const TOOLBAR_SPACE = 64;
 
@@ -578,7 +584,24 @@ export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string;
   const scroller = useRef<HTMLDivElement>(null);
   // Where to center after zooming in: a fraction of the image's width and height.
   const focus = useRef<{ x: number; y: number }>({ x: 0.5, y: 0.5 });
-  const drag = useRef<{ x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
+  // A drag, followed for the pointer that started it only. `pinch`: a second
+  // finger came down, so it's no swipe (and no click).
+  const drag = useRef<{
+    id: number;
+    x: number;
+    y: number;
+    left: number;
+    top: number;
+    moved: boolean;
+    touch: boolean;
+    at: number;
+    pinch?: boolean;
+  } | null>(null);
+  // Swiping the fitted image away on a touch screen: how far it's moved
+  // (px, up or down), and whether it's springing back or leaving.
+  const [swipe, setSwipe] = useState<{ dy: number; settling?: "back" | "away" }>({ dy: 0 });
+  const leaving = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(leaving.current), []);
 
   const measure = useCallback(() => {
     const el = img.current;
@@ -639,12 +662,30 @@ export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string;
   function onPointerDown(e: ReactPointerEvent<HTMLDivElement>) {
     const el = scroller.current;
     if (!el || e.button !== 0) return;
-    drag.current = { x: e.clientX, y: e.clientY, left: el.scrollLeft, top: el.scrollTop, moved: false };
+    const d = drag.current;
+    if (d && d.id !== e.pointerId) {
+      // Another finger: a pinch, not a swipe. Put the image back.
+      d.pinch = true;
+      d.moved = true;
+      if (swipe.settling !== "away" && swipe.dy) setSwipe({ dy: 0, settling: "back" });
+      return;
+    }
+    drag.current = {
+      id: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      left: el.scrollLeft,
+      top: el.scrollTop,
+      moved: false,
+      touch: e.pointerType === "touch",
+      at: Date.now(),
+    };
   }
   function onPointerMove(e: ReactPointerEvent<HTMLElement>) {
     const d = drag.current;
     const el = scroller.current;
-    if (!d || !el) return;
+    if (!d || !el || d.id !== e.pointerId) return;
+    if (d.pinch) return;
     const dx = e.clientX - d.x;
     const dy = e.clientY - d.y;
     if (!d.moved && Math.hypot(dx, dy) < 4) return;
@@ -656,11 +697,27 @@ export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string;
       }
     }
     d.moved = true;
-    if (!actual) return;
+    if (!actual) {
+      // Fitted, by touch: the image follows your finger up or down.
+      if (d.touch && swipe.settling !== "away") setSwipe({ dy });
+      return;
+    }
     el.scrollLeft = d.left - dx;
     el.scrollTop = d.top - dy;
   }
-  function onPointerUp() {
+  function onPointerUp(e: ReactPointerEvent<HTMLElement>) {
+    const d = drag.current;
+    // Another finger lifting: the drag is still the first one's.
+    if (d && d.id !== e.pointerId) return;
+    if (d?.touch && d.moved && !d.pinch && !actual && swipe.settling !== "away") {
+      const dy = e.clientY - d.y;
+      const speed = Math.abs(dy) / Math.max(1, Date.now() - d.at);
+      // Far enough, or flicked: off the screen it goes, then the viewer closes.
+      if (e.type === "pointerup" && (Math.abs(dy) > SWIPE_CLOSE || (speed > FLICK_SPEED && Math.abs(dy) > 30))) {
+        setSwipe({ dy: Math.sign(dy) * window.innerHeight, settling: "away" });
+        leaving.current = window.setTimeout(onClose, SWIPE_MS);
+      } else setSwipe({ dy: 0, settling: "back" });
+    }
     // Keep `moved` until the click that follows has seen it.
     setTimeout(() => (drag.current = null), 0);
   }
@@ -670,6 +727,9 @@ export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string;
     // (the backdrop, the toolbar) is never taken for a click.
     <div
       className="lightbox"
+      // The backdrop fades as the image is swiped away.
+      style={swipe.dy ? ({ "--swipe-fade": String(Math.max(0, 1 - Math.abs(swipe.dy) / (window.innerHeight * 0.6))) } as CSSProperties) : undefined}
+      data-swipe={swipe.settling}
       role="dialog"
       aria-modal="true"
       aria-label={alt}
@@ -684,6 +744,8 @@ export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string;
             ref={scroller}
             className={`lightbox-stage ${actual ? "actual" : "fit"}`}
             onPointerDown={onPointerDown}
+            style={!actual && swipe.dy ? { transform: `translateY(${swipe.dy}px)` } : undefined}
+            onTransitionEnd={() => swipe.settling === "back" && setSwipe({ dy: 0 })}
           >
             <div className="lightbox-canvas">
             <img
