@@ -176,7 +176,13 @@ body.resizing { cursor: col-resize; user-select: none; }
   padding: 10px 10px 12px 14px;
   border-top: 1px solid var(--line);
 }
-.me { display: grid; min-width: min(5rem, 100%); flex: 1 1 0; line-height: 1.25; }
+.me-button {
+  display: flex; align-items: center; gap: 10px; flex: 1 1 0; min-width: min(7rem, 100%);
+  margin: -4px; padding: 4px; border: 0; border-radius: var(--radius-md);
+  background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.me-button:hover { background: var(--surface-hover); }
+.me { display: grid; min-width: 0; flex: 1 1 0; line-height: 1.25; }
 .me-actions { display: flex; gap: 2px; margin-left: auto; }
 .me strong, .me span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .me strong { font-size: 14px; }
