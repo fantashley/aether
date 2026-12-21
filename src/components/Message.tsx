@@ -369,9 +369,14 @@ export function Reactions({ room, eventId, onToggle }: { room: Room; eventId: st
 
 function ReplyQuote({ room, event, anchorPrefix }: { room: Room; event: MatrixEvent; anchorPrefix: string }) {
   const client = useClient();
-  const ignored = useIgnoredUsers(client);
   const targetId = quotedReplyId(event, threadsOn(client));
   if (!targetId || event.isRedacted()) return null;
+  // Only replies follow your ignore list, not every message.
+  return <QuoteOf room={room} targetId={targetId} anchorPrefix={anchorPrefix} />;
+}
+
+function QuoteOf({ room, targetId, anchorPrefix }: { room: Room; targetId: string; anchorPrefix: string }) {
+  const ignored = useIgnoredUsers(useClient());
   const found = room.findEventById(targetId);
   // A message from someone you've ignored is hidden, here too.
   if (found && ignored.has(found.getSender() ?? ""))
