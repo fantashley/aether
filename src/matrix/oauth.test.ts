@@ -502,6 +502,45 @@ describe("OAuthTokens", () => {
     expect(ended).toHaveBeenCalledOnce();
   }, 15_000);
 
+  it("bounds every request's retries, however many are refused at once", async () => {
+    saveSession(oauthSession());
+    let n = 1;
+    const server = startServer({ grant: () => grantOf(`at-${++n}`, `rt-${n}`)() });
+    const { client, ended } = clientFor();
+    const downloads = Array.from({ length: 70 }, (_, i) =>
+      client.http.authedFetch(`https://hs.example.org/_matrix/client/v1/media/download/example.org/m${i}`),
+    );
+    const results = await Promise.allSettled(downloads);
+    expect(results.every((r) => r.status === "rejected")).toBe(true);
+    expect(server.grants).toEqual(["rt-1"]);
+    expect(ended).toHaveBeenCalledOnce();
+  }, 15_000);
+
+  it("gives a later, independent request its own retry after one failed on the network", async () => {
+    saveSession(oauthSession());
+    let n = 1;
+    const server = startServer({ valid: new Set(["at-2"]), grant: () => grantOf(`at-${++n}`, `rt-${n}`)() });
+    const { client, ended } = clientFor();
+    // The retry after the first refresh never gets an answer.
+    const real = vi.mocked(fetch).getMockImplementation()!;
+    let drop: "armed" | "next" | "done" = "armed";
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (drop === "next" && !input.toString().includes("/oauth2/")) {
+        drop = "done";
+        throw new TypeError("network down");
+      }
+      const res = await real(input, init);
+      if (drop === "armed" && input.toString().includes("/oauth2/token")) drop = "next";
+      return res;
+    });
+    await expect(client.whoami()).rejects.toThrow();
+    // Later at-2 expires, unannounced; the same request again refreshes and succeeds.
+    server.valid = new Set(["at-3"]);
+    await expect(client.whoami()).resolves.toBeTruthy();
+    expect(server.grants).toEqual(["rt-1", "rt-2"]);
+    expect(ended).not.toHaveBeenCalled();
+  });
+
   it("downloads media with the SDK's token handling, refreshing a stale token", async () => {
     saveSession(oauthSession());
     const server = startServer({ valid: new Set(["at-2"]), grant: grantOf("at-2", "rt-2", 300) });

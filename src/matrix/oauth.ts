@@ -17,6 +17,7 @@ import {
   createClient,
   type OAuthRegistrationRequest,
   type ValidatedAuthMetadata,
+  MatrixError,
   type MatrixClient,
 } from "matrix-js-sdk";
 import {
@@ -431,24 +432,54 @@ export function haltClient(client: MatrixClient) {
   client.http.abort();
 }
 
-/** How many refused requests to remember, for the retry bound. */
-const MAX_REFUSALS_TRACKED = 64;
+/**
+ * Attempts the SDK gets at one request: the first, and one retry after its
+ * token is refreshed. Its own retries (FetchHttpApi.withTokenRefresh) have
+ * no limit: refused again with a fresh token, a request would go round
+ * refreshing for as long as the issuer kept issuing.
+ */
+const MAX_ATTEMPTS = 2;
+
+type WithTokenRefresh = (request: (token?: string) => Promise<unknown>, inhibitLogoutEmit?: boolean, attempt?: number) => Promise<unknown>;
+
+/**
+ * Cap the SDK's retries of each request at MAX_ATTEMPTS. The SDK retries by
+ * calling withTokenRefresh on itself with the next attempt number, so
+ * wrapping it on this client's http object bounds each logical request,
+ * whatever its transport, and nothing else. A token refused on the last
+ * attempt ends the session there, before the SDK spends another grant.
+ */
+function limitRetries(client: MatrixClient, onExhausted: () => void) {
+  const http = client.http as unknown as { withTokenRefresh?: WithTokenRefresh };
+  const original = http.withTokenRefresh;
+  if (typeof original !== "function") {
+    // A newer SDK changed this: refuse to run unbounded (tests catch it).
+    throw new Error("matrix-js-sdk no longer has FetchHttpApi.withTokenRefresh; update limitRetries.");
+  }
+  const exhausted = () => {
+    onExhausted();
+    // Not a MatrixError, so the SDK passes it on rather than refreshing.
+    return new Error("The homeserver refused a freshly refreshed access token.");
+  };
+  http.withTokenRefresh = function (request, inhibitLogoutEmit, attempt = 1) {
+    if (attempt > MAX_ATTEMPTS) return Promise.reject(exhausted());
+    if (attempt < MAX_ATTEMPTS) return original.call(this, request, inhibitLogoutEmit, attempt);
+    const last = async (token?: string) => {
+      try {
+        return await request(token);
+      } catch (err) {
+        if (err instanceof MatrixError && err.errcode === "M_UNKNOWN_TOKEN") throw exhausted();
+        throw err;
+      }
+    };
+    return original.call(this, last, inhibitLogoutEmit, attempt);
+  };
+}
 
 export class OAuthTokens {
   private ended = false;
-  /**
-   * The bound on the SDK's retries, which have no limit of their own. Each
-   * token we hand the SDK starts a new generation (the saved one is 0). A
-   * request refused with one generation's token and then again with the
-   * next's (the SDK's retry after refreshing) ends the session: a fresh
-   * token didn't help. Per request, so other requests succeeding meanwhile
-   * don't hide it, and not time-based, so slow responses don't either.
-   */
+  /** The last token we gave the SDK. */
   private handedOut: string | null = null;
-  private generation = 0;
-  private readonly generations = new Map<string, number>();
-  /** Requests ("METHOD url") last refused, with that token's generation. */
-  private readonly refused = new Map<string, number>();
   private client: MatrixClient | null = null;
   private readonly id: string;
   private readonly grant: OAuthGrant;
@@ -460,14 +491,14 @@ export class OAuthTokens {
   ) {
     if (!session.oauth) throw new Error("not an OAuth session");
     this.id = session.id;
-    this.generations.set(session.accessToken, 0);
     this.grant = session.oauth;
     this.homeserver = new URL(session.baseUrl);
   }
 
-  /** The client using these tokens, to halt when the session ends. */
+  /** The client using these tokens: bound its retries, and halt it when the session ends. */
   attach(client: MatrixClient) {
     this.client = client;
+    limitRetries(client, () => this.end());
   }
 
   /** The session is over (refused, replaced, signed out): nothing more is sent with its tokens. */
@@ -506,42 +537,10 @@ export class OAuthTokens {
       // didn't get from a grant through us (one loaded after a reload, or
       // from another tab): those came with their expiry, so it refreshes
       // them ahead of time itself.
-      this.refusedWith(`${method} ${url.href}`, bearer);
       return unknownToken();
     }
-    const res = await fetch(input, init);
-    if (bearer) await this.track(`${method} ${url.href}`, bearer, res);
-    return res;
+    return fetch(input, init);
   };
-
-  /** Record what the homeserver made of a request, ending the session at a refused retry (see `generation`). */
-  private async track(request: string, token: string, res: Response) {
-    let unknown = false;
-    if (res.status === 401) {
-      try {
-        unknown = (await res.clone().json())?.errcode === "M_UNKNOWN_TOKEN";
-      } catch {
-        // Not a Matrix error.
-      }
-    }
-    this.refusedWith(request, unknown ? token : null);
-  }
-
-  private refusedWith(request: string, token: string | null) {
-    const generation = token === null ? undefined : this.generations.get(token);
-    if (generation === undefined) {
-      // Accepted, or refused with a token we can't place (one adopted from another tab).
-      this.refused.delete(request);
-      return;
-    }
-    if (this.refused.get(request) === generation - 1) {
-      this.end();
-      return;
-    }
-    this.refused.delete(request);
-    this.refused.set(request, generation);
-    if (this.refused.size > MAX_REFUSALS_TRACKED) this.refused.delete(this.refused.keys().next().value!);
-  }
 
   /**
    * Whether `token` is the saved one, expires within the margin, and can be
@@ -555,14 +554,9 @@ export class OAuthTokens {
     return expiresAt !== undefined && expiresAt - Date.now() < EXPIRY_MARGIN_MS;
   }
 
-  /** Give the SDK these tokens, remembering which, to bound its retries. */
+  /** Give the SDK these tokens, remembering which. */
   private handOut(stored: Session): Response {
     this.handedOut = stored.accessToken;
-    this.generations.set(stored.accessToken, ++this.generation);
-    // Only the latest two generations matter to the bound.
-    for (const [token, generation] of this.generations) {
-      if (generation < this.generation - 1) this.generations.delete(token);
-    }
     return tokenResponse(stored);
   }
 
