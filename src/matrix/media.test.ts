@@ -1,7 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MatrixClient } from "matrix-js-sdk";
 import { decryptAttachment, encryptAttachment } from "matrix-encrypt-attachment";
-import { disposeMedia, downloadMxc, encryptedFileOf, uploadEncryptedFile, type EncryptedFile } from "./media";
+import {
+  MediaTooLargeError,
+  cacheKey,
+  disposeMedia,
+  downloadMxc,
+  encryptedFileOf,
+  readLimited,
+  uploadEncryptedFile,
+  type EncryptedFile,
+} from "./media";
 
 const plaintext = new TextEncoder().encode("hello, encrypted world");
 
@@ -91,5 +100,55 @@ describe("uploading in an encrypted room", () => {
     expect(desc.url).toBe("mxc://hs.example.org/up");
     expect(encryptedFileOf(desc)).not.toBeNull();
     expect(Array.from(new Uint8Array(await decryptAttachment(sent.buffer, desc)))).toEqual(Array.from(plaintext));
+  });
+});
+
+describe("untrusted sources", () => {
+  it("rejects malformed objects without reading into them", async () => {
+    const { client } = clientServing(new ArrayBuffer(0));
+    for (const bad of [{ file: null }, { file: {} }, { file: "mxc://a/b" }, { file: { url: 7 } }]) {
+      await expect(downloadMxc(client, bad, "x")).rejects.toThrow(/can't be downloaded/);
+    }
+    expect(client.http.authedFetch).not.toHaveBeenCalled();
+    disposeMedia(client);
+  });
+});
+
+describe("cache keys", () => {
+  it("can't be made to collide by moving text between fields", async () => {
+    const { file } = await encrypted();
+    const H = file.hashes.sha256;
+    const a = cacheKey("image", "u", { file, mimetype: "image/png; charset=utf-8" }, undefined);
+    const b = cacheKey("image", "u", { file: { ...file, hashes: { sha256: `${H} image/png;` } }, mimetype: "charset=utf-8" }, undefined);
+    expect(a).not.toBe(b);
+    expect(cacheKey("image", "u", { file: { ...file, v: "v1" } }, undefined)).not.toBe(cacheKey("image", "u", { file }, undefined));
+    expect(cacheKey("image", "u", "mxc://a/b", 10)).not.toBe(cacheKey("image", "u", "mxc://a/b", undefined));
+  });
+});
+
+describe("bounded reads", () => {
+  const body = (n: number, headers: Record<string, string> = {}) =>
+    new Response(
+      new ReadableStream({
+        start(c) {
+          for (let i = 0; i < n; i += 1000) c.enqueue(new Uint8Array(Math.min(1000, n - i)));
+          c.close();
+        },
+      }),
+      { headers },
+    );
+
+  it("stops once the body passes the limit, whatever Content-Length says", async () => {
+    await expect(readLimited(body(5000, { "content-length": "10" }), 2500)).rejects.toBeInstanceOf(MediaTooLargeError);
+    await expect(readLimited(body(5000), 2500)).rejects.toBeInstanceOf(MediaTooLargeError);
+  });
+
+  it("refuses up front when Content-Length is over the limit", async () => {
+    await expect(readLimited(body(10, { "content-length": "9999" }), 100)).rejects.toBeInstanceOf(MediaTooLargeError);
+  });
+
+  it("reads a body within the limit, and anything without one", async () => {
+    expect((await readLimited(body(2500), 2500)).byteLength).toBe(2500);
+    expect((await readLimited(body(9000), undefined)).byteLength).toBe(9000);
   });
 });

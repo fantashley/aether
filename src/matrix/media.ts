@@ -55,11 +55,57 @@ export function encryptedFileOf(v: unknown): EncryptedFile | null {
   };
 }
 
-/** The cache key part that tells one encrypted file from another at the same URL. */
-function descriptorKey(source: MediaSource): string {
-  if (typeof source === "string") return "";
-  const f = source.file;
-  return ` enc ${f.key.k} ${f.iv} ${f.hashes.sha256} ${source.mimetype ?? ""}`;
+/**
+ * The cache key: everything that decides what a load gives, as an
+ * unambiguous tuple (no two different descriptors can share it).
+ */
+export function cacheKey(kind: MediaKind, httpUrl: string, source: MediaSource | undefined, maxBytes: number | undefined): string {
+  const f = source && typeof source !== "string" ? source.file : undefined;
+  return JSON.stringify([
+    kind,
+    httpUrl,
+    maxBytes ?? null,
+    f ? [f.v, f.key.k, f.iv, f.hashes.sha256, (source as { mimetype?: string }).mimetype ?? null] : null,
+  ]);
+}
+
+/** Thrown when an automatic load (a preview) would be bigger than it may be. */
+export class MediaTooLargeError extends Error {
+  constructor() {
+    super("too large to preview");
+  }
+}
+
+/** Read a response's body, giving up once it passes `maxBytes` (whatever Content-Length says). */
+export async function readLimited(res: Response, maxBytes: number | undefined): Promise<ArrayBuffer> {
+  if (maxBytes === undefined) return res.arrayBuffer();
+  const declared = Number(res.headers.get("content-length"));
+  if (declared > maxBytes) throw new MediaTooLargeError();
+  if (!res.body) {
+    const buf = await res.arrayBuffer();
+    if (buf.byteLength > maxBytes) throw new MediaTooLargeError();
+    return buf;
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      void reader.cancel().catch(() => {});
+      throw new MediaTooLargeError();
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.byteLength;
+  }
+  return out.buffer;
 }
 
 /** Why media couldn't be loaded: refused (not a type we will display) or failed (network, server error). */
@@ -95,12 +141,17 @@ class MediaStore {
 
   constructor(private readonly client: MatrixClient) {}
 
-  acquire(httpUrl: string, kind: MediaKind, source?: MediaSource): { promise: Promise<string>; release(): void } {
-    const key = `${kind} ${httpUrl}${source ? descriptorKey(source) : ""}`;
+  acquire(
+    httpUrl: string,
+    kind: MediaKind,
+    source?: MediaSource,
+    maxBytes?: number,
+  ): { promise: Promise<string>; release(): void } {
+    const key = cacheKey(kind, httpUrl, source, maxBytes);
     let entry = this.entries.get(key);
     if (!entry) {
       const created: Entry = { refs: 0, promise: Promise.resolve("") };
-      created.promise = this.load(httpUrl, kind, source).then(
+      created.promise = this.load(httpUrl, kind, source, maxBytes).then(
         (url) => {
           if (this.disposed || this.entries.get(key) !== created) {
             URL.revokeObjectURL(url);
@@ -141,17 +192,24 @@ class MediaStore {
     };
   }
 
-  private async load(httpUrl: string, kind: MediaKind, source?: MediaSource): Promise<string> {
+  private async load(httpUrl: string, kind: MediaKind, source?: MediaSource, maxBytes?: number): Promise<string> {
+    const encrypted = source && typeof source !== "string" ? source : undefined;
+    // An encrypted image of a type we won't show isn't worth fetching.
+    if (encrypted && kind === "image") {
+      const type = (encrypted.mimetype ?? "").split(";")[0].trim().toLowerCase();
+      if (!SAFE_IMAGE_TYPES.has(type)) throw new MediaRefusedError(type);
+    }
     // The SDK's authenticated fetch: it adds the current token, and refreshes
     // and retries once if the homeserver rejects it.
     const res = await this.client.http.authedFetch(httpUrl, { signal: this.abort.signal });
     if (!res.ok) throw new Error(`media ${res.status}`);
     let blob: Blob;
-    if (source && typeof source !== "string") {
+    if (encrypted) {
+      const ciphertext = await readLimited(res, maxBytes);
       // Checks the ciphertext's SHA-256 before decrypting; throws on a mismatch.
-      const plain = await decryptAttachment(await res.arrayBuffer(), source.file);
+      const plain = await decryptAttachment(ciphertext, encrypted.file);
       if (this.disposed) throw new Error("media cache disposed");
-      blob = new Blob([plain], { type: source.mimetype ?? "" });
+      blob = new Blob([plain], { type: encrypted.mimetype ?? "" });
     } else {
       blob = await res.blob();
     }
@@ -168,8 +226,8 @@ class MediaStore {
    * the next acquire refetches. Only if it is still that blob: another
    * consumer may already have evicted it and fetched a fresh one.
    */
-  evict(httpUrl: string, kind: MediaKind, blobUrl: string, source?: MediaSource) {
-    const key = `${kind} ${httpUrl}${source ? descriptorKey(source) : ""}`;
+  evict(httpUrl: string, kind: MediaKind, blobUrl: string, source?: MediaSource, maxBytes?: number) {
+    const key = cacheKey(kind, httpUrl, source, maxBytes);
     const e = this.entries.get(key);
     if (!e || e.url !== blobUrl) return;
     this.entries.delete(key);
@@ -241,10 +299,9 @@ type Size = { width: number; height: number; method?: "crop" | "scale" };
 
 /** The URL to fetch for a source; an encrypted file is always fetched whole (no server thumbnails of ciphertext). */
 function sourceUrl(client: MatrixClient, source: unknown, size?: Size): string | null {
-  if (source && typeof source === "object" && "file" in source) {
-    return httpUrlFor(client, (source as { file: EncryptedFile }).file.url);
-  }
-  return httpUrlFor(client, source, size);
+  const s = asSource(source);
+  if (s && typeof s !== "string") return httpUrlFor(client, s.file.url);
+  return httpUrlFor(client, s, size);
 }
 
 function httpUrlFor(client: MatrixClient, mxc: unknown, size?: Size): string | null {
@@ -308,7 +365,14 @@ type Result = { url?: string; error?: unknown };
  * that isn't a valid mxc:// URI is untrusted junk and fails as "invalid".
  * With a size, the server's thumbnail; without, the original.
  */
-export function useMxcMedia(client: MatrixClient, mxc: unknown, kind: MediaKind, size?: Size): MediaState {
+export function useMxcMedia(
+  client: MatrixClient,
+  mxc: unknown,
+  kind: MediaKind,
+  size?: Size,
+  /** For an automatic load (a preview): the most bytes of an encrypted file to fetch. */
+  maxBytes?: number,
+): MediaState {
   const httpUrl = useMemo(
     () => sourceUrl(client, mxc, size),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -316,7 +380,7 @@ export function useMxcMedia(client: MatrixClient, mxc: unknown, kind: MediaKind,
   );
   // An encrypted source's identity is its descriptor, not the object.
   const source = asSource(mxc);
-  const sourceKey = source ? descriptorKey(source) : "";
+  const sourceKey = source && httpUrl ? cacheKey(kind, httpUrl, source, maxBytes) : "";
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<Result | null>(null);
 
@@ -335,7 +399,7 @@ export function useMxcMedia(client: MatrixClient, mxc: unknown, kind: MediaKind,
     const store = storeFor(client);
     if (!httpUrl || store.disposed) return;
     let cancelled = false;
-    const { promise, release } = store.acquire(httpUrl, kind, source ?? undefined);
+    const { promise, release } = store.acquire(httpUrl, kind, source ?? undefined, maxBytes);
     promise.then(
       (url) => !cancelled && setResult({ url }),
       (error) => !cancelled && setResult({ error }),
@@ -361,7 +425,7 @@ export function useMxcMedia(client: MatrixClient, mxc: unknown, kind: MediaKind,
       url,
       broken: () => {
         // Evict the bad blob so a retry refetches it rather than reusing it.
-        storeFor(client).evict(httpUrl, kind, url, source ?? undefined);
+        storeFor(client).evict(httpUrl, kind, url, source ?? undefined, maxBytes);
         setResult({ error: new Error("image could not be decoded") });
       },
     };
@@ -380,11 +444,20 @@ export function useMxcMedia(client: MatrixClient, mxc: unknown, kind: MediaKind,
 /** A source from what useMxcMedia/downloadMxc were given: an mxc string, or an encrypted file. */
 function asSource(v: unknown): MediaSource | null {
   if (typeof v === "string") return v;
-  if (v && typeof v === "object" && "file" in v) return v as MediaSource;
-  return null;
+  // Anything else is untrusted (an avatar_url can be any JSON): only a fully
+  // valid encrypted file counts, and nothing in it is read before checking.
+  if (!v || typeof v !== "object") return null;
+  const o = v as { file?: unknown; mimetype?: unknown };
+  const file = encryptedFileOf(o.file);
+  if (!file) return null;
+  return { file, mimetype: typeof o.mimetype === "string" ? o.mimetype : undefined };
 }
 
-/** Just the blob: URL from {@link useMxcMedia}, or null while loading or on failure. */
+/**
+ * Just the blob: URL from {@link useMxcMedia}, or null while loading or on
+ * failure. For avatars: only a plain mxc:// string is taken (an avatar_url
+ * is any JSON a member chose).
+ */
 export function useMxcUrl(client: MatrixClient, mxc: unknown, kind: MediaKind, size?: Size): string | null {
-  return useMxcMedia(client, mxc, kind, size).url;
+  return useMxcMedia(client, typeof mxc === "string" ? mxc : null, kind, size).url;
 }

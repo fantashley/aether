@@ -293,7 +293,7 @@ function infoOf(content: Record<string, unknown>): Record<string, unknown> {
   return content.info && typeof content.info === "object" ? (content.info as Record<string, unknown>) : {};
 }
 
-/** An encrypted original over this size isn't fetched for an inline preview, only when opened. */
+/** The most of an encrypted image (thumbnail or original) fetched for an inline preview; more only when opened. */
 const MAX_ENCRYPTED_PREVIEW = 4 * 1024 * 1024;
 
 /**
@@ -342,7 +342,14 @@ function ImageBody({ content }: { content: Record<string, unknown> }) {
   const w = iw ? Math.round(iw * scale) : undefined;
   const h = ih ? Math.round(ih * scale) : undefined;
   const alt = text(content.body, "Image");
-  const thumb = useMxcMedia(client, preview, "image", { width: 720, height: 640, method: "scale" });
+  // An encrypted preview is fetched only up to the limit, whatever the event claims its size is.
+  const thumb = useMxcMedia(
+    client,
+    preview,
+    "image",
+    { width: 720, height: 640, method: "scale" },
+    typeof preview === "string" ? undefined : MAX_ENCRYPTED_PREVIEW,
+  );
 
   if (!url && content.file) return <p className="msg-muted">This encrypted image's details are damaged, so it can't be shown.</p>;
   if (!url) return <p className="msg-muted">This image is missing its address, so it can't be shown.</p>;
