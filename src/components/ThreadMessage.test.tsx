@@ -4,6 +4,7 @@ import { MatrixEvent, type MatrixClient, type Room, type Thread } from "matrix-j
 import { EventEmitter } from "events";
 import { ClientContext } from "../matrix/hooks";
 import { Message } from "./Message";
+import { PinsContext } from "../matrix/pins";
 
 vi.mock("./Avatar", () => ({ Avatar: () => null, RoomAvatar: () => null }));
 afterEach(cleanup);
@@ -215,5 +216,40 @@ describe("a spoiler in a message", () => {
     expect(spoiler.classList.contains("revealed")).toBe(false);
     fireEvent.keyDown(spoiler, { key: "Enter" });
     expect(spoiler.classList.contains("revealed")).toBe(true);
+  });
+});
+
+describe("pinning a message", () => {
+  function pinSetup(pins: { ids: string[]; can: boolean } | null) {
+    const set = vi.fn(async () => {});
+    const e = message("$m");
+    const client = lenient(Object.assign(new EventEmitter(), { getUserId: () => "@me:hs", getIgnoredUsers: () => [] })) as unknown as MatrixClient;
+    const room = lenient({ roomId: "!r", getMember: () => null, relations: { getChildEventsForEvent: () => undefined }, findEventById: () => undefined }) as unknown as Room;
+    render(
+      <ClientContext.Provider value={client}>
+        <PinsContext.Provider value={pins && { ...pins, set }}>
+          <Message room={room} event={e} continuation={false} onReply={() => {}} onEdit={() => {}} />
+        </PinsContext.Provider>
+      </ClientContext.Provider>,
+    );
+    return { set };
+  }
+
+  it("pins, or unpins a pinned one, for those allowed", () => {
+    const { set } = pinSetup({ ids: [], can: true });
+    fireEvent.click(screen.getByRole("button", { name: "Pin" }));
+    expect(set).toHaveBeenCalledWith("$m", true);
+    cleanup();
+    const again = pinSetup({ ids: ["$m"], can: true });
+    fireEvent.click(screen.getByRole("button", { name: "Unpin" }));
+    expect(again.set).toHaveBeenCalledWith("$m", false);
+  });
+
+  it("isn't offered to those not allowed, or outside a room's timeline", () => {
+    pinSetup({ ids: [], can: false });
+    expect(screen.queryByRole("button", { name: "Pin" })).toBeNull();
+    cleanup();
+    pinSetup(null);
+    expect(screen.queryByRole("button", { name: "Pin" })).toBeNull();
   });
 });

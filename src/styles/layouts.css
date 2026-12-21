@@ -339,3 +339,17 @@ button.msg-file:disabled { cursor: progress; }
 .sas-emoji li { display: grid; justify-items: center; gap: 4px; text-align: center; }
 .sas-glyph { font-size: 2.2rem; line-height: 1; }
 .sas-name { font-size: 0.8em; color: var(--text-muted); }
+
+/* Pinned messages: a bar under the room header. */
+.pinned-bar {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 16px; border-bottom: 1px solid var(--line); background: var(--bg-elev);
+}
+.pinned-current {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 1px;
+  padding: 2px 0 2px 10px; border: 0; border-left: 3px solid var(--accent); background: none;
+  color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.pinned-label { font-size: 12px; font-weight: 600; color: var(--accent); }
+.pinned-text { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.context-menu .pinned-text { max-width: 320px; display: inline-block; }

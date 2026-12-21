@@ -173,9 +173,11 @@ const room = lenient({
   hasEncryptionStateEvent: () => false,
   getMyMembership: () => "join",
   getMembers: () => [],
-  currentState: { getStateEvents: () => undefined },
+  currentState: { getStateEvents: (type: string) => (type === "m.room.pinned_events" && pinned.length ? { getContent: () => ({ pinned }) } : undefined), maySendStateEvent: () => true },
   relations: { getChildEventsForEvent: () => undefined },
 }) as unknown as Room;
+// The room's pins, for the pinned bar.
+let pinned: string[] = [];
 const other = lenient({ roomId: "!other:hs", getMyMembership: () => "join", getCanonicalAlias: () => "#other:hs", getAltAliases: () => [] }) as unknown as Room;
 const client = Object.assign(new EventEmitter(), {
   getUserId: () => "@me:hs",
@@ -661,5 +663,21 @@ describe("people you've ignored", () => {
       await new Promise((r) => requestAnimationFrame(r));
     });
     expect(screen.getByText("$theirs")).toBeTruthy();
+  });
+});
+
+describe("the room's pinned messages", () => {
+  afterEach(() => {
+    pinned = [];
+  });
+
+  it("shows the pinned bar under the header when there are pins", async () => {
+    show();
+    expect(screen.queryByRole("region", { name: "Pinned messages" })).toBeNull();
+    cleanup();
+    pinned = ["$live1"];
+    show();
+    await flush();
+    expect(screen.getByRole("region", { name: "Pinned messages" }).textContent).toContain("Pinned");
   });
 });
