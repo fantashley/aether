@@ -26,32 +26,39 @@ export function AppearancePanel({ onClose }: { onClose(): void }) {
 
         <fieldset className="setting">
           <legend>Theme</legend>
-          <div className="theme-grid">
-            {THEMES.map((t) => (
-              <label key={t.id} className={`theme-card ${t.id === theme.id ? "active" : ""}`}>
-                <input type="radio" name="theme" checked={t.id === theme.id} onChange={() => update({ themeId: t.id })} />
-                <span
-                  className="theme-preview"
-                  style={{ background: t.vars["--backdrop"], borderRadius: t.vars["--radius-md"] }}
-                  aria-hidden
-                >
-                  <span className="tp-side" style={{ background: t.vars["--bg-elev"] }}>
-                    <i style={{ background: t.vars["--surface-hover"] }} />
-                    <i style={{ background: t.vars["--surface"] }} />
-                    <i style={{ background: t.vars["--surface"] }} />
-                  </span>
-                  <span className="tp-chat">
-                    <i className="tp-other" style={{ background: t.vars["--other-bubble"], borderRadius: t.vars["--radius-sm"] }} />
-                    <i className="tp-own" style={{ background: t.vars["--own-bubble"], borderRadius: t.vars["--radius-sm"] }} />
-                    <i className="tp-other short" style={{ background: t.vars["--other-bubble"], borderRadius: t.vars["--radius-sm"] }} />
-                    <i className="tp-dot" style={{ background: t.vars["--accent"] }} />
-                  </span>
-                </span>
-                <span className="theme-name">{t.name}</span>
-                <span className="theme-desc">{t.description}</span>
-              </label>
-            ))}
-          </div>
+          {(["dark", "light"] as const).map((scheme) => (
+            <div key={scheme} className="theme-group" role="group" aria-labelledby={`themes-${scheme}`}>
+              <h3 id={`themes-${scheme}`} className="theme-group-head">
+                {scheme === "dark" ? "Dark" : "Light"}
+              </h3>
+              <div className="theme-grid">
+                {THEMES.filter((t) => t.scheme === scheme).map((t) => (
+                  <label key={t.id} className={`theme-card ${t.id === theme.id ? "active" : ""}`} title={t.description}>
+                    <input type="radio" name="theme" checked={t.id === theme.id} onChange={() => update({ themeId: t.id })} />
+                    <span
+                      className="theme-preview"
+                      style={{ background: t.vars["--backdrop"], borderRadius: t.vars["--radius-md"] }}
+                      aria-hidden
+                    >
+                      <span className="tp-side" style={{ background: t.vars["--bg-elev"] }}>
+                        <i style={{ background: t.vars["--surface-hover"] }} />
+                        <i style={{ background: t.vars["--surface"] }} />
+                        <i style={{ background: t.vars["--surface"] }} />
+                      </span>
+                      <span className="tp-chat">
+                        <i className="tp-other" style={{ background: t.vars["--other-bubble"], borderRadius: t.vars["--radius-sm"] }} />
+                        <i className="tp-own" style={{ background: t.vars["--own-bubble"], borderRadius: t.vars["--radius-sm"] }} />
+                        <i className="tp-other short" style={{ background: t.vars["--other-bubble"], borderRadius: t.vars["--radius-sm"] }} />
+                        <i className="tp-dot" style={{ background: t.vars["--accent"] }} />
+                      </span>
+                    </span>
+                    <span className="theme-name">{t.name}</span>
+                    <span className="theme-desc">{t.description}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          ))}
         </fieldset>
 
         <fieldset className="setting">
