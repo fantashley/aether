@@ -1,5 +1,5 @@
 import { ExploreSpace } from "./ExploreSpace";
-import { useCallback, useMemo, useRef, useState, useSyncExternalStore, type LiHTMLAttributes } from "react";
+import { createContext, useCallback, useContext, useMemo, useRef, useState, useSyncExternalStore, type LiHTMLAttributes } from "react";
 import { KnownMembership, type Room } from "matrix-js-sdk";
 import { useClient, type RoomGroup, type RoomSummary } from "../matrix/hooks";
 import { previewText } from "../matrix/events";
@@ -13,9 +13,12 @@ import { LeaveDialog } from "./LeaveDialog";
 import { useLongPress } from "./useLongPress";
 import { hapticTap } from "./haptics";
 import { SectionDivider, stepsPast, useSectionOrder, useSectionPrefs, type SectionPref } from "./RoomSections";
-import { roomsInSpace, topLevelSpaces } from "../matrix/spaces";
+import { canAddToSpace, isDirectChild, removeFromSpace, roomsInSpace, topLevelSpaces } from "../matrix/spaces";
 import { SpaceRail, type SpaceItem } from "./SpaceRail";
 import { FAVORITE, LOW_PRIORITY, byFavoriteOrder, favoriteOrder, favoriteOrderVersion, hasTag, markRead, mentionsOnly, moveFavorite, roomLink, setMentionsOnly, setSection, subscribeFavoriteOrder } from "../matrix/roomActions";
+
+/** The space chosen in the rail, for the room rows' menus. */
+export const CurrentSpace = createContext<Room | null>(null);
 
 const GROUP_TITLES: Record<RoomGroup, string> = {
   invites: "Invites",
@@ -145,6 +148,7 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onOpenN
         />
       </header>
 
+      <CurrentSpace.Provider value={current?.space ?? null}>
       <div className="room-list">
         {groups.map(({ group, items }) => (
           <RoomSection
@@ -174,6 +178,7 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onOpenN
           </button>
         )}
       </div>
+      </CurrentSpace.Provider>
 
       {exploring && current && (
         <ExploreSpace
@@ -457,6 +462,7 @@ function RoomRow({
       setMenu({ ...at, touch: true });
     }, []),
   );
+  const space = useContext(CurrentSpace);
   const note = useRoomNote(room.roomId);
   const setNote = (n: Note | null) => setRoomNote(room.roomId, n);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -497,8 +503,17 @@ function RoomRow({
         label: "Copy link",
         onSelect: () => void run(() => navigator.clipboard.writeText(roomLink(room)), "Couldn't copy the link.", "Link copied."),
       },
-      { label: "Leave…", danger: true, separator: true, onSelect: () => setLeaving(true) },
     );
+    // Only a room the chosen space itself holds: one in a subspace is that subspace's.
+    const removable = !!space && isDirectChild(space, room.roomId) && canAddToSpace(client, space);
+    if (space && removable) {
+      list.push({
+        label: `Remove from ${space.name}`,
+        separator: true,
+        onSelect: () => void run(() => removeFromSpace(client, space.roomId, room.roomId), `Couldn't remove it from ${space.name}. Try again.`),
+      });
+    }
+    list.push({ label: "Leave…", danger: true, separator: !removable, onSelect: () => setLeaving(true) });
     return list;
   }
 
