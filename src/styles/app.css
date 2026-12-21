@@ -421,3 +421,11 @@ body.resizing { cursor: col-resize; user-select: none; }
   animation: fade 80ms ease-out;
 }
 .tooltip.below { transform: translate(-50%, 0); }
+
+/* The quick reactions, along the top of the reaction picker. */
+.emoji-quick { display: flex; gap: 2px; padding: 8px 8px 0; }
+.emoji-quick button {
+  flex: 1; height: 36px; border: 0; border-radius: var(--radius-sm);
+  background: none; font-size: 22px; cursor: pointer;
+}
+.emoji-quick button:hover, .emoji-quick button:focus-visible { background: var(--surface-hover); }

@@ -26,10 +26,12 @@ interface Props {
   /** Where focus goes when Escape closes it (default: the anchor). */
   returnFocus?: HTMLElement | null;
   label?: string;
+  /** A row of one-click choices above the search (the quick reactions). */
+  quick?: readonly string[];
 }
 
 /** Every emoji, searchable by name, tag or :shortcode:, with recent ones first and a skin tone. */
-export function EmojiPicker({ anchor, onPick, onClose, stayOpen, returnFocus, label = "Emoji" }: Props) {
+export function EmojiPicker({ anchor, onPick, onClose, stayOpen, returnFocus, label = "Emoji", quick }: Props) {
   const [all, setAll] = useState<Emoji[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -137,6 +139,15 @@ export function EmojiPicker({ anchor, onPick, onClose, stayOpen, returnFocus, la
       aria-label={label}
       style={{ left: pos.left, top: pos.top, width: Math.min(WIDTH, window.innerWidth - 16), height: Math.min(HEIGHT, window.innerHeight - 16) }}
     >
+      {quick && quick.length > 0 && (
+        <div className="emoji-quick" role="group" aria-label="Quick reactions">
+          {quick.map((q) => (
+            <button key={q} type="button" onClick={() => pick(q)} aria-label={`React with ${q}`}>
+              {q}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="emoji-top">
         <input
           ref={search}

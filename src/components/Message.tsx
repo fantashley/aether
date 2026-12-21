@@ -34,7 +34,6 @@ const QUOTABLE = new Set(["m.text", "m.notice", "m.emote"]);
 
 export function Message({ room, event, continuation, onReply, onQuote, onEdit }: Props) {
   const client = useClient();
-  const [picking, setPicking] = useState(false);
   const moreButton = useRef<HTMLButtonElement>(null);
   const [allEmoji, setAllEmoji] = useState(false);
   const sender = event.getSender() ?? "";
@@ -74,7 +73,6 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit }:
   }
 
   function react(key: string) {
-    setPicking(false);
     setAllEmoji(false);
     if (!eventId) return;
     const mine = myReaction(room, eventId, key, client.getUserId()!);
@@ -152,22 +150,16 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit }:
 
       {canAct && (
         <div className="msg-actions" role="toolbar" aria-label="Message actions">
-          <button className="icon-btn" onClick={() => setPicking((p) => !p)} aria-label="React" data-tip="React">
-            <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" strokeWidth="1.7"/><path d="M8.5 14.2a4.2 4.2 0 0 0 7 0" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/><circle cx="9.3" cy="10" r="1.1" fill="currentColor"/><circle cx="14.7" cy="10" r="1.1" fill="currentColor"/></svg>
-          </button>
-          {/* In the toolbar itself, so it's never clipped with the quick row. */}
+          {/* One React button: the picker it opens has the quick reactions along its top. */}
           <button
             ref={moreButton}
             className="icon-btn"
-            onClick={() => {
-              setPicking(false);
-              setAllEmoji((o) => !o);
-            }}
-            aria-label="React with any emoji"
-            data-tip="React with any emoji"
+            onClick={() => setAllEmoji((o) => !o)}
+            aria-label="React"
+            data-tip="React"
             aria-expanded={allEmoji}
           >
-            <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><circle cx="11" cy="12" r="7.5" fill="none" stroke="currentColor" strokeWidth="1.7"/><path d="M8 13.5a3.5 3.5 0 0 0 6 0" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/><circle cx="8.8" cy="10" r="1" fill="currentColor"/><circle cx="13.2" cy="10" r="1" fill="currentColor"/><path d="M19 3v5M16.5 5.5h5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/></svg>
+            <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" strokeWidth="1.7"/><path d="M8.5 14.2a4.2 4.2 0 0 0 7 0" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/><circle cx="9.3" cy="10" r="1.1" fill="currentColor"/><circle cx="14.7" cy="10" r="1.1" fill="currentColor"/></svg>
           </button>
           <button className="icon-btn" onClick={() => onReply(event)} aria-label="Reply" data-tip="Reply">
             <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M10 7L5 12l5 5M5.5 12H14a5 5 0 0 1 5 5v1" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
@@ -195,19 +187,11 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit }:
               <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
             </button>
           )}
-          {picking && (
-            <div className="quick-reactions">
-              {QUICK_REACTIONS.map((r) => (
-                <button key={r} onClick={() => react(r)} aria-label={`React with ${r}`}>
-                  {r}
-                </button>
-              ))}
-            </div>
-          )}
           {allEmoji && moreButton.current && (
             <EmojiPicker
               anchor={moreButton.current}
               label="React with an emoji"
+              quick={QUICK_REACTIONS}
               onPick={react}
               onClose={() => setAllEmoji(false)}
             />
