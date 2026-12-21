@@ -8,6 +8,8 @@ describe("reading what people type", () => {
     expect(parseUserId("https://matrix.to/#/@bob:example.org")).toBe("@bob:example.org");
     expect(parseUserId("https://matrix.to/#/%40bob%3Aexample.org")).toBe("@bob:example.org");
     expect(parseUserId("@bob:[::1]:8448")).toBe("@bob:[::1]:8448");
+    expect(parseUserId("@bob:[2001:db8::1]")).toBe("@bob:[2001:db8::1]");
+    expect(parseUserId("@support:example.org")).toBe("@support:example.org");
     expect(parseUserId("@bob:10.0.0.1:443")).toBe("@bob:10.0.0.1:443");
     for (const bad of [
       "bob",
@@ -17,6 +19,10 @@ describe("reading what people type", () => {
       "@bob:example.org?x",
       "@bob:example.org:bad",
       "@bob:example.org:123456",
+      "@bob:[ab]",
+      "@bob:[:::]",
+      "@bob:[::1",
+      "@bob:[::1]x",
       "#room:example.org",
       "https://evil.example/#/@bob:x",
       "http://matrix.to/#/@bob:x",
@@ -37,12 +43,23 @@ describe("reading what people type", () => {
     });
     expect(parseRoomAddress("https://matrix.to/#/%23lounge%3Aexample.org")).toEqual({ idOrAlias: "#lounge:example.org", via: [] });
     expect(parseRoomAddress("!aBc123-_.~+/=")).toEqual({ idOrAlias: "!aBc123-_.~+/=", via: [] });
+    // Letters that a lost escape would swallow, raw and in a link.
+    expect(parseRoomAddress("#support:example.org")).toEqual({ idOrAlias: "#support:example.org", via: [] });
+    expect(parseRoomAddress("https://matrix.to/#/%23support%3Aexample.org")).toEqual({ idOrAlias: "#support:example.org", via: [] });
+    expect(parseRoomAddress("https://matrix.to/#/!abc:hs?via=[2001:db8::1]:8448")).toEqual({
+      idOrAlias: "!abc:hs",
+      via: ["[2001:db8::1]:8448"],
+    });
     for (const bad of [
       "lounge",
       "#lounge",
       "@bob:example.org",
       "https://example.org/#/#lounge:x",
       "#room:example.org:bad",
+      "#two words:example.org",
+      "https://matrix.to/#/%23two%20words%3Aexample.org",
+      "#room:[:::]",
+      "https://matrix.to/#/!abc:hs?via=[12]",
       "!abc?bad",
       "!abc:bad/host",
       "https://matrix.to/#/!abc:hs?via=user%40example.org",

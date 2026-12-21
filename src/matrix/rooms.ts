@@ -3,16 +3,54 @@ import { EventType, KnownMembership, Preset, type MatrixClient } from "matrix-js
 // Starting conversations: a direct message, a new room, or joining one by
 // its address. Everything a person types is checked before any request.
 
-// A server name, as the spec has it: a DNS name, IPv4 address or [IPv6]
-// literal, with an optional port.
-const SERVER = String.raw`(?:\[[0-9A-Fa-f:.]{2,45}\]|[A-Za-z0-9.-]{1,255})(?::[0-9]{1,5})?`;
-const SERVER_NAME = new RegExp(`^${SERVER}$`);
+/**
+ * A server name, as the spec has it: a DNS name or IPv4 address
+ * (`[A-Za-z0-9.-]`), or an IPv6 literal in brackets (checked by the URL
+ * parser), with an optional port of 1 to 5 digits.
+ */
+export function isServerName(s: string): boolean {
+  let host = s;
+  let port = "";
+  if (s.startsWith("[")) {
+    const end = s.indexOf("]");
+    if (end < 0) return false;
+    host = s.slice(0, end + 1);
+    port = s.slice(end + 1);
+    if (!/^\[[0-9A-Fa-f:.]+\]$/.test(host)) return false;
+    try {
+      // The URL parser takes only a valid IPv6 address in brackets (it may normalise it).
+      if (!new URL(`http://${host}/`).hostname.startsWith("[")) return false;
+    } catch {
+      return false;
+    }
+  } else {
+    const colon = s.indexOf(":");
+    if (colon >= 0) {
+      host = s.slice(0, colon);
+      port = s.slice(colon);
+    }
+    if (!/^[A-Za-z0-9.-]{1,255}$/.test(host)) return false;
+  }
+  return port === "" || /^:[0-9]{1,5}$/.test(port);
+}
+
+/**
+ * `sigil` + a localpart matching `local` + `:` + a server name. With
+ * `serverOptional`, the `:server` part may be missing (newer room IDs).
+ */
+function isId(s: string, sigil: string, local: RegExp, serverOptional = false): boolean {
+  if (!s.startsWith(sigil)) return false;
+  const colon = s.indexOf(":");
+  const localpart = colon < 0 ? s.slice(1) : s.slice(1, colon);
+  if (!local.test(localpart)) return false;
+  return colon < 0 ? serverOptional : isServerName(s.slice(colon + 1));
+}
+
 // Localparts: user IDs may hold any printable ASCII but ':' (historical IDs
-// included); aliases anything but ':' and whitespace. Room IDs are opaque,
-// with or without a server (newer room versions have none).
-const USER_ID = new RegExp(`^@[\x21-\x39\x3B-\x7E]+:${SERVER}$`);
-const ROOM_ALIAS = new RegExp(`^#[^:\s]+:${SERVER}$`);
-const ROOM_ID = new RegExp(`^![A-Za-z0-9._~+/=-]+(?::${SERVER})?$`);
+// included); aliases anything but ':' and whitespace. Room IDs are opaque.
+const isUserId = (s: string) => isId(s, "@", /^[\x21-\x39\x3B-\x7E]+$/);
+const isAlias = (s: string) => isId(s, "#", /^[^:\s]+$/);
+const isRoomId = (s: string) => isId(s, "!", /^[A-Za-z0-9._~+/=-]+$/, true);
 
 /** A matrix.to link's target ("#/…") and its via servers, if `input` is one. */
 function fromMatrixTo(input: string): { target: string; via: string[] } | null {
@@ -32,7 +70,7 @@ function fromMatrixTo(input: string): { target: string; via: string[] } | null {
   }
   const via = new URLSearchParams(query).getAll("via");
   // A link that names servers wrongly is refused, not quietly trimmed.
-  if (!via.every((s) => SERVER_NAME.test(s))) return null;
+  if (!via.every(isServerName)) return null;
   return { target, via };
 }
 
@@ -45,13 +83,13 @@ function targetOf(s: string): { target: string; via: string[] } | null {
 /** A user ID from `@user:server` or a matrix.to link to one; null if it isn't one. */
 export function parseUserId(input: string): string | null {
   const t = targetOf(input.trim());
-  return t && USER_ID.test(t.target) ? t.target : null;
+  return t && isUserId(t.target) ? t.target : null;
 }
 
 /** A room to join, from `#alias:server`, `!id:server` or a matrix.to link to one; null if it isn't one. */
 export function parseRoomAddress(input: string): { idOrAlias: string; via: string[] } | null {
   const t = targetOf(input.trim());
-  if (!t || (!ROOM_ALIAS.test(t.target) && !ROOM_ID.test(t.target))) return null;
+  if (!t || (!isAlias(t.target) && !isRoomId(t.target))) return null;
   return { idOrAlias: t.target, via: t.via };
 }
 
