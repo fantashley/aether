@@ -365,12 +365,13 @@ body.resizing { cursor: col-resize; user-select: none; }
 .emoji-tabs { display: flex; justify-content: space-between; padding: 0 8px 4px; border-bottom: 1px solid var(--line); }
 .emoji-tabs button:hover, .emoji-tones button:hover { background: var(--surface-hover); }
 .emoji-body {
-  flex: 1; overflow-y: auto; padding: 4px 8px 8px;
+  /* No top padding: a sticky header sticks inside it, and emoji would show above. */
+  flex: 1; overflow-y: auto; padding: 0 8px 8px;
   scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: transparent transparent;
 }
 .emoji-body:hover { scrollbar-color: color-mix(in srgb, var(--text-muted) 45%, transparent) transparent; }
 .emoji-body h4 {
-  position: sticky; top: 0; margin: 0; padding: 8px 2px 4px; background: var(--bg-elev);
+  position: sticky; top: 0; z-index: 1; margin: 0; padding: 8px 2px 4px; background: var(--bg-elev);
   font-size: 12px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em;
 }
 .emoji-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(36px, 1fr)); }
