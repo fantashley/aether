@@ -79,6 +79,7 @@ export function useRoomList(client: MatrixClient): RoomSummary[] {
     ClientEvent.Room,
     ClientEvent.DeleteRoom,
     ClientEvent.AccountData,
+    RoomEvent.AccountData,
     RoomEvent.Timeline,
     RoomEvent.Name,
     RoomEvent.MyMembership,
@@ -91,7 +92,8 @@ export function useRoomList(client: MatrixClient): RoomSummary[] {
     const direct = directRoomIds(client);
     return client
       .getVisibleRooms()
-      .filter((room) => !room.isSpaceRoom())
+      // Spaces aren't rooms to read; an invitation to one shows with the other invites.
+      .filter((room) => !room.isSpaceRoom() || room.getMyMembership() === KnownMembership.Invite)
       .filter((room) => {
         const m = room.getMyMembership();
         return m === KnownMembership.Join || m === KnownMembership.Invite;

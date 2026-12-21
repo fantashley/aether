@@ -90,7 +90,7 @@ body.resizing { cursor: col-resize; user-select: none; }
 }
 
 .sidebar {
-  display: flex; flex-direction: column; min-height: 0;
+  display: flex; flex-direction: row; min-height: 0;
   background: var(--bg-elev);
   border-right: 1px solid var(--line);
 }
@@ -429,3 +429,36 @@ body.resizing { cursor: col-resize; user-select: none; }
   background: none; font-size: 22px; cursor: pointer;
 }
 .emoji-quick button:hover, .emoji-quick button:focus-visible { background: var(--surface-hover); }
+
+/* The sidebar's column beside the space rail. */
+.sidebar-main { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.space-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 19px; }
+
+/* Spaces: a narrow rail at the sidebar's left edge. */
+.space-rail {
+  flex: none; width: 60px; padding: 14px 0;
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  overflow-y: auto; scrollbar-width: none;
+  border-right: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 55%, var(--bg-elev));
+}
+.space-rail-rule { width: 24px; border-top: 1px solid var(--line); margin: 2px 0; }
+.space-btn {
+  position: relative; flex: none;
+  width: 42px; height: 42px; padding: 0; border: 0; border-radius: 14px;
+  display: grid; place-items: center;
+  background: none; color: var(--text-muted); cursor: pointer;
+}
+.space-btn.home { background: var(--surface); }
+.space-btn:hover { background: var(--surface-hover); color: var(--text); }
+.space-btn.active { box-shadow: 0 0 0 2px var(--accent); color: var(--text); }
+.space-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.space-badge {
+  position: absolute; right: -5px; bottom: -4px;
+  min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px;
+  display: grid; place-items: center;
+  font-size: 11px; font-weight: 700; line-height: 1;
+  background: var(--text-muted); color: var(--bg-elev);
+  box-shadow: 0 0 0 2px var(--bg-elev);
+}
+.space-badge.highlight { background: var(--accent); color: var(--on-accent); }

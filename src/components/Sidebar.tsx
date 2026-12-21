@@ -7,6 +7,8 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { NewChat } from "./NewChat";
 import { roomDisplayName, useRoomNames } from "../matrix/roomName";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
+import { roomsInSpace, savedSpace, saveSpace, topLevelSpaces } from "../matrix/spaces";
+import { SpaceRail, type SpaceItem } from "./SpaceRail";
 import { FAVORITE, LOW_PRIORITY, hasTag, markRead, mentionsOnly, roomLink, setMentionsOnly, setSection } from "../matrix/roomActions";
 
 const GROUP_TITLES: Record<RoomGroup, string> = {
@@ -35,18 +37,56 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onSignO
   const me = client.getUser(client.getUserId()!);
 
   const namesVersion = useRoomNames();
+
+  // Spaces: the rail, and the rooms of the chosen one. `rooms` changes
+  // whenever the room list or a space's children may have.
+  const [chosen, setChosen] = useState(savedSpace);
+  const spaces = useMemo<SpaceItem[]>(() => {
+    return topLevelSpaces(client).map((space) => {
+      const ids = roomsInSpace(client, space.roomId);
+      const inIt = rooms.filter((r) => r.group !== "invites" && ids.has(r.room.roomId));
+      return {
+        space,
+        name: space.name,
+        unread: inIt.reduce((n, r) => n + r.unread, 0),
+        highlight: inIt.reduce((n, r) => n + r.highlight, 0),
+      };
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [client, rooms]);
+  // A space you've left (or that isn't loaded) falls back to Home.
+  const current = spaces.find((s) => s.space.roomId === chosen) ?? null;
+  const inSpace = useMemo(
+    () => (current ? roomsInSpace(client, current.space.roomId) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [client, current?.space.roomId, rooms],
+  );
+  function choose(id: string | null) {
+    setChosen(id);
+    saveSpace(id);
+  }
+
   const groups = useMemo(() => {
     const q = filter.trim().toLowerCase();
-    const visible = q ? rooms.filter((r) => roomDisplayName(client, r.room).toLowerCase().includes(q) || r.room.name.toLowerCase().includes(q)) : rooms;
+    // Invitations always show, whichever space is chosen.
+    const here = inSpace ? rooms.filter((r) => r.group === "invites" || inSpace.has(r.room.roomId)) : rooms;
+    const visible = q ? here.filter((r) => roomDisplayName(client, r.room).toLowerCase().includes(q) || r.room.name.toLowerCase().includes(q)) : here;
     return ORDER.map((g) => ({ group: g, items: visible.filter((r) => r.group === g) })).filter((g) => g.items.length);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rooms, filter, client, namesVersion]);
+  }, [rooms, filter, client, namesVersion, inSpace]);
+
+  const homeUnread = rooms.reduce((n, r) => n + (r.group === "invites" ? 0 : r.unread), 0);
+  const homeHighlight = rooms.reduce((n, r) => n + (r.group === "invites" ? 0 : r.highlight), 0);
 
   return (
     <nav className="sidebar" aria-label="Conversations">
+      {spaces.length > 0 && (
+        <SpaceRail spaces={spaces} current={current?.space.roomId ?? null} homeUnread={homeUnread} homeHighlight={homeHighlight} onChoose={choose} />
+      )}
+      <div className="sidebar-main">
       <header className="sidebar-head">
         <div className="sidebar-title">
-          <span className="wordmark">Aether</span>
+          {current ? <span className="wordmark space-title" title={current.name}>{current.name}</span> : <span className="wordmark">Aether</span>}
           <button className="icon-btn" onClick={() => setStarting(true)} title="New conversation" aria-label="New conversation">
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round"/></svg>
           </button>
@@ -74,7 +114,11 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onSignO
             </ul>
           </section>
         ))}
-        {!groups.length && <p className="room-list-empty">{filter ? "No conversations match that filter." : "You're not in any rooms yet."}</p>}
+        {!groups.length && (
+          <p className="room-list-empty">
+            {filter ? "No conversations match that filter." : current ? "You haven't joined any of this space's rooms yet." : "You're not in any rooms yet."}
+          </p>
+        )}
       </div>
 
       {starting && (
@@ -105,6 +149,7 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onSignO
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M10 16l-4-4 4-4M6 12h10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>
         </button>
       </footer>
+      </div>
     </nav>
   );
 }
