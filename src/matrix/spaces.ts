@@ -333,3 +333,15 @@ export async function addToSpace(client: MatrixClient, spaceId: string, roomId: 
   await client.sendStateEvent(spaceId, EventType.SpaceChild, { via: domain ? [domain] : [] }, roomId);
 }
 
+/**
+ * Rooms you're in that you could add to a space: not spaces, not already
+ * its direct children, by name.
+ */
+export function addableRooms(client: MatrixClient, space: Room): Room[] {
+  const children = new Set(childIds(space));
+  return client
+    .getVisibleRooms()
+    .filter((r) => r.getMyMembership() === KnownMembership.Join && !r.isSpaceRoom() && r.roomId !== space.roomId && !children.has(r.roomId))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+

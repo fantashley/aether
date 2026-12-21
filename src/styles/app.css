@@ -658,4 +658,6 @@ body.resizing { cursor: col-resize; user-select: none; }
 .explore-info .muted, .explore-topic { font-size: 0.85em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .explore-tag { font-size: 0.7em; font-weight: 600; padding: 1px 6px; border-radius: 999px; background: var(--surface-hover); color: var(--text-muted); }
 .room-list-explore { display: block; margin: 0 auto; }
+.explore-room.add-room { cursor: pointer; }
+.dialog.explore > .search { width: 100%; }
 
