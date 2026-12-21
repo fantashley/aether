@@ -1,17 +1,37 @@
 import { useState, type FormEvent } from "react";
+import type { Room } from "matrix-js-sdk";
 import { createPortal } from "react-dom";
 import { useClient } from "../matrix/hooks";
 import { createRoom, joinByAddress, parseRoomAddress, parseUserId, startDm, StartError } from "../matrix/rooms";
 import { encryptionUnavailable } from "../matrix/crypto";
+import { addToSpace, canAddToSpace, createSpace } from "../matrix/spaces";
 
-type Mode = "dm" | "room" | "join";
+export type Mode = "dm" | "room" | "join" | "space";
 
-const TITLES: Record<Mode, string> = { dm: "Message someone", room: "New room", join: "Join a room" };
+const TITLES: Record<Mode, string> = { dm: "Message someone", room: "New room", join: "Join a room", space: "New space" };
 
-/** Start a direct message, create a room, or join one by address; `onDone` gets the room to open. */
-export function NewChat({ onDone, onClose }: { onDone(roomId: string): void; onClose(): void }) {
+interface Props {
+  /** The room to open: a conversation started, created or joined. */
+  onDone(roomId: string): void;
+  /** A space created: to choose on the rail. */
+  onSpace(spaceId: string): void;
+  onClose(): void;
+  /** The space chosen in the rail: a new room can go in it. */
+  space?: Room | null;
+  initialMode?: Mode;
+}
+
+/** Start a direct message, create a room or a space, or join a room by address. */
+export function NewChat({ onDone, onSpace, onClose, space, initialMode = "dm" }: Props) {
   const client = useClient();
-  const [mode, setMode] = useState<Mode>("dm");
+  const [mode, setMode] = useState<Mode>(initialMode);
+  // A new room goes in the chosen space, if you may add to it, unless you say not.
+  const canAdd = !!space && canAddToSpace(client, space);
+  const [inSpace, setInSpace] = useState(true);
+  // A room made whose link into a space failed: the room, and that space
+  // (as it was when you submitted, whatever is chosen since). `stuck`: you
+  // may no longer add to it, so the room can only be opened.
+  const [partly, setPartly] = useState<{ roomId: string; space: Room; stuck?: boolean } | null>(null);
   const [who, setWho] = useState("");
   const [name, setName] = useState("");
   const [topic, setTopic] = useState("");
@@ -19,11 +39,13 @@ export function NewChat({ onDone, onClose }: { onDone(roomId: string): void; onC
   const [address, setAddress] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // While working, and once a room is made, what it was made from stays as it is.
+  const frozen = busy || !!partly;
   const cryptoOff = !client.getCrypto() || !!encryptionUnavailable(client);
 
   const userId = parseUserId(who);
   const room = parseRoomAddress(address);
-  const ready = mode === "dm" ? !!userId : mode === "room" ? !!name.trim() : !!room;
+  const ready = partly ? true : mode === "dm" ? !!userId : mode === "room" || mode === "space" ? !!name.trim() : !!room;
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -31,12 +53,41 @@ export function NewChat({ onDone, onClose }: { onDone(roomId: string): void; onC
     setBusy(true);
     setError(null);
     try {
+      if (mode === "space") {
+        onSpace(await createSpace(client, { name, topic, isPublic }));
+        return;
+      }
+      if (partly) {
+        // Made already; only adding it to the space failed. Try that again,
+        // in the same space, if you still may.
+        if (!partly.stuck && !canAddToSpace(client, partly.space)) {
+          setPartly({ ...partly, stuck: true });
+          setError(`You can't add rooms to ${partly.space.name} any more. The room is under Home.`);
+          setBusy(false);
+          return;
+        }
+        if (!partly.stuck) await addToSpace(client, partly.space.roomId, partly.roomId);
+        onDone(partly.roomId);
+        return;
+      }
+      // The space as it is now, kept for a retry.
+      const target = space;
       const id =
         mode === "dm"
           ? await startDm(client, userId!)
           : mode === "room"
             ? await createRoom(client, { name, topic, isPublic })
             : await joinByAddress(client, address);
+      if (mode === "room" && canAdd && inSpace && target) {
+        try {
+          await addToSpace(client, target.roomId, id);
+        } catch {
+          setPartly({ roomId: id, space: target });
+          setError(`The room was made, but couldn't be added to ${target.name}. Try again, or open it from Home.`);
+          setBusy(false);
+          return;
+        }
+      }
       onDone(id);
     } catch (err) {
       const message = (err as Error).message;
@@ -66,7 +117,7 @@ export function NewChat({ onDone, onClose }: { onDone(roomId: string): void; onC
                 setMode(m);
                 setError(null);
               }}
-              disabled={busy}
+              disabled={frozen}
             >
               {TITLES[m]}
             </button>
@@ -78,20 +129,27 @@ export function NewChat({ onDone, onClose }: { onDone(roomId: string): void; onC
             <input value={who} onChange={(e) => setWho(e.target.value)} placeholder="@name:server" spellCheck={false} autoFocus />
           </label>
         )}
-        {mode === "room" && (
+        {(mode === "room" || mode === "space") && (
           <>
             <label>
               Name
-              <input value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+              <input value={name} onChange={(e) => setName(e.target.value)} disabled={frozen} autoFocus />
             </label>
             <label>
               Topic (optional)
-              <input value={topic} onChange={(e) => setTopic(e.target.value)} />
+              <input value={topic} onChange={(e) => setTopic(e.target.value)} disabled={frozen} />
             </label>
             <label className="dialog-check">
-              <input type="checkbox" checked={isPublic} onChange={(e) => setPublic(e.target.checked)} /> Anyone can join
-              (not encrypted)
+              <input type="checkbox" checked={isPublic} onChange={(e) => setPublic(e.target.checked)} disabled={frozen} /> Anyone
+              can join{mode === "room" ? " (not encrypted)" : ""}
             </label>
+            {mode === "room" && canAdd && (
+              <label className="dialog-check">
+                <input type="checkbox" checked={inSpace} onChange={(e) => setInSpace(e.target.checked)} disabled={frozen} /> Add it to{" "}
+                {space!.name}
+              </label>
+            )}
+            {mode === "space" && <p className="muted">A space groups rooms. Add rooms to it once it's made.</p>}
           </>
         )}
         {mode === "join" && (
@@ -117,7 +175,7 @@ export function NewChat({ onDone, onClose }: { onDone(roomId: string): void; onC
             Cancel
           </button>
           <button className="btn btn-primary btn-sm" disabled={!ready || busy}>
-            {busy ? "Working…" : mode === "dm" ? "Message" : mode === "room" ? "Create" : "Join"}
+            {busy ? "Working…" : partly?.stuck ? "Open it" : partly ? "Try again" : mode === "dm" ? "Message" : mode === "join" ? "Join" : "Create"}
           </button>
         </div>
       </form>

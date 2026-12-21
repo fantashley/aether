@@ -23,7 +23,7 @@ function show(current: string | null = "!work") {
   const space = { roomId: "!work", name: "Work" } as unknown as Room;
   render(
     <ClientContext.Provider value={client}>
-      <SpaceRail spaces={[{ space, name: "Work", unread: 0, highlight: 0 }]} current={current} homeUnread={0} homeHighlight={0} onChoose={onChoose} />
+      <SpaceRail spaces={[{ space, name: "Work", unread: 0, highlight: 0 }]} current={current} homeUnread={0} homeHighlight={0} onChoose={onChoose} onCreateSpace={() => {}} />
     </ClientContext.Provider>,
   );
   const openLeave = () => {

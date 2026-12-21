@@ -560,6 +560,8 @@ body.resizing { cursor: col-resize; user-select: none; }
   background: none; color: var(--text-muted); cursor: pointer;
 }
 .space-btn.home { background: var(--surface); }
+.space-btn.add { border: 1px dashed var(--line); }
+.space-btn.add:hover { color: var(--text); border-color: var(--text-muted); }
 .space-btn:hover { background: var(--surface-hover); color: var(--text); }
 .space-btn.active { box-shadow: 0 0 0 2px var(--accent); color: var(--text); }
 .space-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

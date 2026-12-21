@@ -1,5 +1,5 @@
 // Matrix Spaces: rooms that group other rooms through m.space.child state.
-import { EventType, KnownMembership, type MatrixClient, type Room } from "matrix-js-sdk";
+import { EventType, KnownMembership, Preset, type MatrixClient, type Room } from "matrix-js-sdk";
 
 /** A child link counts while its content has a non-empty `via` list (an empty one is a removed link). */
 function childIds(space: Room): string[] {
@@ -305,3 +305,31 @@ export async function spaceDirectory(
     }));
   return { rooms, next: page.next_batch };
 }
+
+/** Create a space. Like Element's: only admins post in it, since it holds no conversation. */
+export async function createSpace(client: MatrixClient, opts: { name: string; topic?: string; isPublic: boolean }): Promise<string> {
+  const topic = opts.topic?.trim();
+  const { room_id } = await client.createRoom({
+    name: opts.name.trim(),
+    ...(topic ? { topic } : {}),
+    preset: opts.isPublic ? Preset.PublicChat : Preset.PrivateChat,
+    creation_content: { type: "m.space" },
+    power_level_content_override: { events_default: 100, invite: opts.isPublic ? 0 : 50 },
+  });
+  return room_id;
+}
+
+/** Whether you may add rooms to a space (send its m.space.child state). */
+export function canAddToSpace(client: MatrixClient, space: Room): boolean {
+  const me = client.getUserId();
+  return !!me && space.currentState.maySendStateEvent(EventType.SpaceChild, me);
+}
+
+/** Add a room to a space, joinable through your own server. */
+export async function addToSpace(client: MatrixClient, spaceId: string, roomId: string): Promise<void> {
+  const domain = client.getDomain();
+  // An empty via would be a removed link.
+  if (!domain) throw new Error("Your server's name isn't known yet.");
+  await client.sendStateEvent(spaceId, EventType.SpaceChild, { via: domain ? [domain] : [] }, roomId);
+}
+

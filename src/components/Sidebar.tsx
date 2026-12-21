@@ -6,7 +6,7 @@ import { previewText } from "../matrix/events";
 import { latestMessage } from "../matrix/roomActivity";
 import { Avatar, RoomAvatar } from "./Avatar";
 import { ErrorBoundary } from "./ErrorBoundary";
-import { NewChat } from "./NewChat";
+import { NewChat, type Mode as NewChatMode } from "./NewChat";
 import { roomDisplayName, useRoomNames } from "../matrix/roomName";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { LeaveDialog } from "./LeaveDialog";
@@ -44,7 +44,8 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onOpenN
   const client = useClient();
   const [filter, setFilter] = useState("");
   const [exploring, setExploring] = useState(false);
-  const [starting, setStarting] = useState(false);
+  // The New conversation dialog, and which tab it opens on.
+  const [starting, setStarting] = useState<NewChatMode | null>(null);
   const me = client.getUser(client.getUserId()!);
 
   const namesVersion = useRoomNames();
@@ -118,7 +119,7 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onOpenN
       {/* The rail and the room list side by side, the account bar under both. */}
       <div className="sidebar-body">
       {spaces.length > 0 && (
-        <SpaceRail spaces={spaces} current={current?.space.roomId ?? null} homeUnread={homeUnread} homeHighlight={homeHighlight} onChoose={onChooseSpace} />
+        <SpaceRail spaces={spaces} current={current?.space.roomId ?? null} homeUnread={homeUnread} homeHighlight={homeHighlight} onChoose={onChooseSpace} onCreateSpace={() => setStarting("space")} />
       )}
       <div className="sidebar-main">
       <header className="sidebar-head">
@@ -130,7 +131,7 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onOpenN
               <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" strokeWidth="1.8"/><path d="M15.5 8.5l-2 5-5 2 2-5z" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round"/></svg>
             </button>
           )}
-          <button className="icon-btn" onClick={() => setStarting(true)} title="New conversation" aria-label="New conversation">
+          <button className="icon-btn" onClick={() => setStarting("dm")} title="New conversation" aria-label="New conversation">
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round"/></svg>
           </button>
         </div>
@@ -188,10 +189,16 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onOpenN
       )}
       {starting && (
         <NewChat
-          onClose={() => setStarting(false)}
+          initialMode={starting}
+          space={current?.space ?? null}
+          onClose={() => setStarting(null)}
           onDone={(id) => {
-            setStarting(false);
+            setStarting(null);
             onSelect(id);
+          }}
+          onSpace={(id) => {
+            setStarting(null);
+            onChooseSpace(id);
           }}
         />
       )}
