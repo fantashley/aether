@@ -319,11 +319,14 @@ describe("Markdown and quotes", () => {
   });
 
   it("lets Enter add lines inside an open code block", async () => {
-    const t = plain();
-    t.type("```\nfirst line");
-    await act(async () => {
-      fireEvent.keyDown(t.box(), { key: "Enter" });
-    });
-    expect(t.client.sendMessage).not.toHaveBeenCalled();
+    for (const draft of ["```\nfirst line", "````\n```", "```\n~~~", "```\n```js"]) {
+      const t = plain();
+      t.type(draft);
+      await act(async () => {
+        fireEvent.keyDown(t.box(), { key: "Enter" });
+      });
+      expect(t.client.sendMessage).not.toHaveBeenCalled();
+      cleanup();
+    }
   });
 });

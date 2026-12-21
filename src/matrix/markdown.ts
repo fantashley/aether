@@ -21,9 +21,23 @@ export function markdownHtml(body: string): string | null {
   return html === plain ? null : html;
 }
 
-/** Whether the caret, after `before`, is inside an unclosed ``` code fence. */
+/**
+ * Whether the caret, after `before`, is inside an unclosed fenced code
+ * block, by CommonMark's rules: a fence opens with three or more ` or ~
+ * (up to three spaces in; a backtick fence's info string has no
+ * backticks) and closes only on a run of the same character at least as
+ * long, with nothing but spaces after it.
+ */
 export function inCodeFence(before: string): boolean {
-  let open = false;
-  for (const line of before.split("\n")) if (/^\s{0,3}(```|~~~)/.test(line)) open = !open;
-  return open;
+  let open: { char: string; length: number } | null = null;
+  for (const line of before.split("\n")) {
+    if (open) {
+      const close = /^ {0,3}(`+|~+)[ \t]*$/.exec(line);
+      if (close && close[1][0] === open.char && close[1].length >= open.length) open = null;
+    } else {
+      const start = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+      if (start && !(start[1][0] === "`" && start[2].includes("`"))) open = { char: start[1][0], length: start[1].length };
+    }
+  }
+  return open !== null;
 }

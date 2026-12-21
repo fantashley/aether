@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { inCodeFence, markdownHtml } from "./markdown";
-import { insertQuote, quoteText } from "./quote";
+import { escapeMarkdown, insertQuote, quoteText } from "./quote";
 
 describe("markdown for sending", () => {
   it("leaves plain messages plain", () => {
@@ -29,11 +29,36 @@ describe("markdown for sending", () => {
     expect(inCodeFence("```\ncode\n```")).toBe(false);
     expect(inCodeFence("say ``` mid-line")).toBe(false);
   });
+
+  it("closes a fence only as CommonMark does", () => {
+    // A shorter run doesn't close a longer fence.
+    expect(inCodeFence("````\n```")).toBe(true);
+    expect(inCodeFence("````\n```\n````")).toBe(false);
+    // The other character, or a run with an info string, doesn't close it.
+    expect(inCodeFence("```\n~~~")).toBe(true);
+    expect(inCodeFence("```\n```js")).toBe(true);
+    expect(inCodeFence("~~~\n~~~~  ")).toBe(false);
+    // A backtick fence's info string can't hold backticks, so this is no fence.
+    expect(inCodeFence("``` a`b")).toBe(false);
+    // Four spaces in is not a fence.
+    expect(inCodeFence("    ```")).toBe(false);
+  });
 });
 
 describe("quoting", () => {
   it("quotes every line, then leaves a blank line", () => {
     expect(quoteText("one\n\ntwo\n")).toBe("> one\n>\n> two\n\n");
+  });
+
+  it("keeps quoted text literal, so it can't reach the rest of the message", () => {
+    const html = markdownHtml(quoteText("[docs]: https://example.org") + "See [docs]");
+    expect(html).toBe("<blockquote>\n<p>[docs]: https://example.org</p>\n</blockquote>\n<p>See [docs]</p>");
+    for (const line of ["*not bold* _nor this_", "# not a heading", "- not a list", "1. nor this", "`x` <https://a.b> &amp; ~~~", "![img](u) \\", "        indented"]) {
+      const out = markdownHtml(`> ${escapeMarkdown(line)}`)!;
+      const text = out.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&").trim();
+      expect(text).toBe(line.trimStart());
+      expect(out).not.toMatch(/<(em|strong|h1|ul|ol|code|a|img|pre)\b/);
+    }
   });
 
   it("puts the quote on lines of its own at the caret", () => {
