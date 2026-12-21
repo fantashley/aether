@@ -127,6 +127,11 @@ const SAFE_IMAGE_TYPES = new Set([
   "image/bmp",
 ]);
 
+/** Whether Aether shows images of this type (and accepts them as avatars). */
+export function isSafeImageType(type: string): boolean {
+  return SAFE_IMAGE_TYPES.has(type);
+}
+
 /** How long an unused blob stays cached, in case it's shown again (scrolling, re-renders). */
 const IDLE_REVOKE_MS = 60_000;
 

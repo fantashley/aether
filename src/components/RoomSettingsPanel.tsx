@@ -1,0 +1,242 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { JoinRule, RoomStateEvent, type MatrixEvent, type Room, type RoomState } from "matrix-js-sdk";
+import { useClient } from "../matrix/hooks";
+import {
+  currentSettings,
+  enableEncryption,
+  MAX_NAME,
+  MAX_TOPIC,
+  removeRoomAvatar,
+  saveNameAndTopic,
+  setRoomAvatar,
+  settingsPermissions,
+  SettingsError,
+} from "../matrix/roomSettings";
+import { RoomAvatar } from "./Avatar";
+
+function describe(err: unknown, what: string): string {
+  return err instanceof SettingsError ? err.message : `Couldn't ${what}: ${(err as Error).message}`;
+}
+
+/** Follow the room's state, re-rendering when it changes. */
+function useRoomState(room: Room): number {
+  const client = useClient();
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    const onEvent = (_e: MatrixEvent, state: RoomState) => {
+      if (state.roomId === room.roomId) setVersion((v) => v + 1);
+    };
+    client.on(RoomStateEvent.Events, onEvent);
+    return () => {
+      client.off(RoomStateEvent.Events, onEvent);
+    };
+  }, [client, room]);
+  return version;
+}
+
+export function RoomSettingsPanel({ room, onClose }: { room: Room; onClose(): void }) {
+  const panel = useRef<HTMLElement>(null);
+  useRoomState(room);
+
+  useEffect(() => {
+    panel.current?.focus();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return (
+    <>
+      <div className="drawer-scrim" onClick={onClose} />
+      <aside className="drawer" ref={panel} tabIndex={-1} aria-label="Room settings" role="dialog">
+        <header className="drawer-head">
+          <h2>Room settings</h2>
+          <button className="icon-btn" onClick={onClose} aria-label="Close room settings">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
+          </button>
+        </header>
+        <AvatarSetting room={room} />
+        <NameAndTopic room={room} />
+        <EncryptionSetting room={room} />
+      </aside>
+    </>
+  );
+}
+
+function AvatarSetting({ room }: { room: Room }) {
+  const client = useClient();
+  const may = settingsPermissions(client, room).avatar;
+  const has = !!currentSettings(room).avatar;
+  const picker = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function run(what: string, fn: () => Promise<void>) {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+    } catch (err) {
+      setError(describe(err, what));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <fieldset className="setting">
+      <legend>Picture</legend>
+      <div className="avatar-setting">
+        <RoomAvatar room={room} size={64} />
+        {may ? (
+          <span className="avatar-actions">
+            <button type="button" className="btn btn-sm" disabled={busy} onClick={() => picker.current?.click()}>
+              {busy ? "Saving…" : "Change"}
+            </button>
+            {has && (
+              <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void run("remove it", () => removeRoomAvatar(client, room))}>
+                Remove
+              </button>
+            )}
+            <input
+              ref={picker}
+              type="file"
+              accept="image/png,image/jpeg,image/gif,image/webp,image/avif,image/bmp"
+              hidden
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = "";
+                if (file) void run("change it", () => setRoomAvatar(client, room, file));
+              }}
+            />
+          </span>
+        ) : (
+          <span className="muted">Only some members can change it.</span>
+        )}
+      </div>
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
+    </fieldset>
+  );
+}
+
+function NameAndTopic({ room }: { room: Room }) {
+  const client = useClient();
+  const now = currentSettings(room);
+  const may = settingsPermissions(client, room);
+  // Edits start from the current values, and keep what you've typed if the
+  // room changes underneath.
+  const [name, setName] = useState(now.name);
+  const [topic, setTopic] = useState(now.topic);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
+  const changed = name.trim() !== now.name || topic.trim() !== now.topic;
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!changed || busy) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      await saveNameAndTopic(client, room, { name, topic });
+      setMessage({ error: false, text: "Saved." });
+    } catch (err) {
+      setMessage({ error: true, text: describe(err, "save") });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!may.name && !may.topic) {
+    return (
+      <fieldset className="setting">
+        <legend>Name and topic</legend>
+        <p className="muted">Only some members can change these.</p>
+      </fieldset>
+    );
+  }
+
+  return (
+    <form className="setting dialog-form" onSubmit={submit}>
+      <label>
+        Name
+        <input value={name} maxLength={MAX_NAME} onChange={(e) => setName(e.target.value)} disabled={!may.name || busy} />
+      </label>
+      <label>
+        Topic
+        <textarea value={topic} maxLength={MAX_TOPIC} rows={3} onChange={(e) => setTopic(e.target.value)} disabled={!may.topic || busy} />
+      </label>
+      <div className="dialog-actions">
+        <button className="btn btn-primary btn-sm" disabled={!changed || busy}>
+          {busy ? "Saving…" : "Save"}
+        </button>
+      </div>
+      {message && (
+        <p className={message.error ? "form-error" : "muted"} role={message.error ? "alert" : "status"}>
+          {message.text}
+        </p>
+      )}
+    </form>
+  );
+}
+
+function EncryptionSetting({ room }: { room: Room }) {
+  const client = useClient();
+  const { encrypted } = currentSettings(room);
+  const may = settingsPermissions(client, room).encryption;
+  const isPublic = room.getJoinRule() === JoinRule.Public;
+  const [sure, setSure] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  return (
+    <fieldset className="setting">
+      <legend>Encryption</legend>
+      {encrypted ? (
+        <p className="muted">Messages here are end-to-end encrypted. This can't be turned off.</p>
+      ) : !may ? (
+        <p className="muted">Messages here aren't encrypted, and only some members can turn it on.</p>
+      ) : (
+        <>
+          <p className="muted">
+            Messages here aren't encrypted. Once on, encryption can't be turned off, and people who join later
+            can't read what was sent before.
+            {isPublic && " Anyone can join this room, so encrypting it isn't recommended: it slows things down without keeping much private."}
+          </p>
+          <label className="dialog-check">
+            <input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} disabled={busy} /> I understand it
+            can't be undone
+          </label>
+          <div className="dialog-actions">
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={!sure || busy}
+              onClick={async () => {
+                setBusy(true);
+                setError(null);
+                try {
+                  await enableEncryption(client, room);
+                } catch (err) {
+                  setError(describe(err, "turn it on"));
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              {busy ? "Turning on…" : "Turn on encryption"}
+            </button>
+          </div>
+        </>
+      )}
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
+    </fieldset>
+  );
+}
