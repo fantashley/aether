@@ -8,6 +8,7 @@ import { newestReply, showingThread, summarize, threadUnread, useThread } from "
 import { Composer } from "./Composer";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { Message } from "./Message";
+import { personClicked } from "./personLinks";
 
 const GROUP_WINDOW_MS = 5 * 60_000;
 
@@ -26,6 +27,7 @@ export function ThreadPanel({
   focus,
   onClose,
   onOpenPerson,
+  mention,
 }: {
   room: Room;
   threadId: string;
@@ -33,6 +35,8 @@ export function ThreadPanel({
   focus?: { eventId: string; n: number } | null;
   onClose(): void;
   onOpenPerson?(userId: string): void;
+  /** A person to mention in this thread's composer; a new object each time. */
+  mention?: { userId: string; name: string } | null;
 }) {
   const client = useClient();
   useRoomNames();
@@ -228,7 +232,17 @@ export function ThreadPanel({
         </button>
       </header>
       <div className="thread-scroller" ref={scroller} onScroll={onScroll}>
-        <div className="timeline thread-timeline">
+        <div
+          className="timeline thread-timeline"
+          onClick={(e) => {
+            // A mention opens the person's details.
+            const id = onOpenPerson && personClicked(e);
+            if (id) {
+              e.preventDefault();
+              onOpenPerson(id);
+            }
+          }}
+        >
           {root ? (
             <ErrorBoundary fallback={<div className="state-line">This message couldn't be shown.</div>}>
               <Message anchorPrefix={THREAD_ANCHOR} room={room} event={root} continuation={false} onReply={reply} onQuote={quoteMessage} onEdit={startEdit} onOpenPerson={onOpenPerson} />
@@ -265,6 +279,7 @@ export function ThreadPanel({
         onEdit={startEdit}
         onEditLast={editLast}
         quote={quote}
+        mention={mention}
       />
     </aside>
   );

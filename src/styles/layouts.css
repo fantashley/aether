@@ -31,6 +31,31 @@ button.msg-sender:not(:disabled):hover { text-decoration: underline; }
 .rich code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0.88em; padding: 0.1em 0.35em; border-radius: 5px; background: color-mix(in srgb, var(--text) 10%, transparent); }
 .rich pre { margin: 0.4em 0; padding: 0.7em 0.9em; overflow-x: auto; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--text) 8%, transparent); }
 .rich pre code { padding: 0; background: none; }
+/* A mention of a person (a matrix.to link to them) shows as a pill. */
+.rich a[href^="https://matrix.to/#/@"], .rich a[href^="https://matrix.to/#/%40"] {
+  display: inline-block; padding: 0 0.45em; border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: inherit; font-weight: 600; text-decoration: none; line-height: 1.35;
+}
+.rich a[href^="https://matrix.to/#/@"]:hover, .rich a[href^="https://matrix.to/#/%40"]:hover {
+  background: color-mix(in srgb, var(--accent) 34%, transparent);
+}
+
+/* Suggestions of people to mention, above the composer. */
+.mention-list {
+  list-style: none; margin: 0 0 6px; padding: 4px;
+  background: var(--bg-elev); border: 1px solid var(--line); border-radius: var(--radius-md);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
+  max-height: 260px; overflow-y: auto;
+}
+.mention-list li {
+  display: flex; align-items: center; gap: 8px; padding: 6px 8px;
+  border-radius: var(--radius-sm); cursor: pointer;
+}
+.mention-list li.active, .mention-list li:hover { background: var(--surface-hover); }
+.mention-name { font-weight: 600; }
+.mention-id { color: var(--text-muted); font-size: 0.86em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (pointer: coarse) { .mention-list li { min-height: 44px; } }
 .msg.own .msg-bubble a { color: inherit; }
 
 .reply-quote {

@@ -65,7 +65,8 @@ describe("editing in the composer", () => {
       {
         msgtype: "m.text",
         body: "* hello there",
-        "m.new_content": { msgtype: "m.text", body: "hello there" },
+        "m.mentions": { user_ids: [] },
+        "m.new_content": { msgtype: "m.text", body: "hello there", "m.mentions": { user_ids: [] } },
         "m.relates_to": { rel_type: "m.replace", event_id: "$orig" },
       },
     );
@@ -312,6 +313,7 @@ describe("Markdown and quotes", () => {
       body: "```\nx < 1\n```",
       format: "org.matrix.custom.html",
       formatted_body: "<pre><code>x &lt; 1\n</code></pre>",
+      "m.mentions": { user_ids: [] },
     });
   });
 
@@ -321,7 +323,7 @@ describe("Markdown and quotes", () => {
     await act(async () => {
       fireEvent.keyDown(t.box(), { key: "Enter" });
     });
-    expect(t.client.sendMessage).toHaveBeenCalledWith("!r", null, { msgtype: "m.text", body: "just words" });
+    expect(t.client.sendMessage).toHaveBeenCalledWith("!r", null, { msgtype: "m.text", body: "just words", "m.mentions": { user_ids: [] } });
   });
 
   it("lets Enter add lines inside an open code block", async () => {
@@ -345,7 +347,7 @@ describe("replying in a thread", () => {
     await act(async () => {
       fireEvent.keyDown(t.box(), { key: "Enter" });
     });
-    expect(t.client.sendMessage).toHaveBeenCalledWith("!r", "$root", { msgtype: "m.text", body: "in the thread" });
+    expect(t.client.sendMessage).toHaveBeenCalledWith("!r", "$root", { msgtype: "m.text", body: "in the thread", "m.mentions": { user_ids: [] } });
   });
 });
 

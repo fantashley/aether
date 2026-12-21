@@ -17,17 +17,41 @@ vi.mock("./Message", () => ({
     );
   },
 }));
-vi.mock("./Composer", () => ({ Composer: () => null }));
+// What the room's composer and the thread's were last given.
+const lastProps: { composer?: Record<string, unknown>; thread?: Record<string, unknown> } = {};
+// Every person each was asked to mention, as given.
+const mentioned: { composer: unknown[]; thread: { threadId: string; mention: unknown }[] } = { composer: [], thread: [] };
+vi.mock("./Composer", () => ({
+  Composer: (props: Record<string, unknown>) => {
+    lastProps.composer = props;
+    if (props.mention) mentioned.composer.push(props.mention);
+    return null;
+  },
+}));
+vi.mock("./PersonPanel", () => ({
+  PersonPanel: ({ userId, onMention }: { userId: string; onMention?: (id: string, name: string) => void }) => (
+    <aside aria-label="Person">
+      {userId}
+      {onMention && <button onClick={() => onMention(userId, "Bob")}>Mention</button>}
+    </aside>
+  ),
+}));
 vi.mock("./Avatar", () => ({ RoomAvatar: () => null }));
 vi.mock("./MembersPanel", () => ({ MembersPanel: () => null }));
 vi.mock("./RoomSettingsPanel", () => ({ RoomSettingsPanel: () => null }));
 vi.mock("./SearchPanel", () => ({ SearchPanel: () => null }));
 vi.mock("./ThreadPanel", () => ({
-  ThreadPanel: ({ threadId, focus }: { threadId: string; focus?: { eventId: string } | null }) => (
-    <aside aria-label="Thread">
-      thread {threadId} at {focus?.eventId ?? "none"}
-    </aside>
-  ),
+  ThreadPanel: (props: { threadId: string; focus?: { eventId: string } | null; onOpenPerson?: (id: string) => void }) => {
+    lastProps.thread = props as unknown as Record<string, unknown>;
+    const m = (props as { mention?: unknown }).mention;
+    if (m) mentioned.thread.push({ threadId: props.threadId, mention: m });
+    return (
+      <aside aria-label="Thread">
+        thread {props.threadId} at {props.focus?.eventId ?? "none"}
+        <button hidden onClick={() => props.onOpenPerson?.("@bob:hs")}>person in thread</button>
+      </aside>
+    );
+  },
 }));
 vi.mock("../matrix/crypto", () => ({ encryptionUnavailable: () => null }));
 vi.mock("../matrix/roomName", () => ({ roomDisplayName: () => "Room", useRoomNames: () => 0 }));
@@ -215,7 +239,16 @@ describe("going to a thread reply", () => {
     rerenderWith({ target: { eventId: "$reply", n: 1 } });
     await flush();
     await flush();
-    expect(screen.getByRole("complementary", { name: "Thread" }).textContent).toBe("thread $root at $reply");
+    expect(screen.getByRole("complementary", { name: "Thread" }).textContent).toBe("thread $root at $reply" + "person in thread");
+    // Mention, for a person opened from the thread, goes to the thread's composer.
+    fireEvent.click(screen.getByText("person in thread"));
+    mentioned.composer.length = 0;
+    mentioned.thread.length = 0;
+    fireEvent.click(screen.getByRole("button", { name: "Mention" }));
+    expect(mentioned.thread).toEqual([{ threadId: "$root", mention: expect.objectContaining({ userId: "@bob:hs", name: "Bob" }) }]);
+    expect(mentioned.composer).toEqual([]);
+    // Used once: it's gone again, so a thread shown later doesn't take it.
+    expect(lastProps.thread!.mention ?? null).toBeNull();
     // The room's view loaded around the root, not the reply.
     expect(windows.at(-1)!.events.map((e) => e.getId())).toContain("$root");
   });
@@ -479,6 +512,18 @@ describe("links to messages", () => {
     screen.getByText("a link").dispatchEvent(click);
     expect(click.defaultPrevented).toBe(true);
     expect(navigate).toHaveBeenCalledWith({ roomId: "!other:hs", eventId: "$there" });
+  });
+
+  it("opens the person a mention links to; Mention goes to the room's composer", () => {
+    next.live = [linking("https://matrix.to/#/%40bob%3Ahs")];
+    showWith();
+    expect(fireEvent.click(screen.getByText("a link"))).toBe(false);
+    expect(screen.getByRole("complementary", { name: "Person" }).textContent).toContain("@bob:hs");
+    mentioned.composer.length = 0;
+    fireEvent.click(screen.getByRole("button", { name: "Mention" }));
+    expect(screen.queryByRole("complementary", { name: "Person" })).toBeNull();
+    expect(mentioned.composer).toEqual([expect.objectContaining({ userId: "@bob:hs", name: "Bob" })]);
+    expect(lastProps.composer!.mention ?? null).toBeNull();
   });
 
   it("leaves links to rooms we're not in, and other links, to the browser", () => {

@@ -11,6 +11,11 @@ function escapeHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
+/** `body` rendered as Markdown, always (see markdownHtml for when to send it). */
+export function renderMarkdown(body: string): string {
+  return md.render(body).trim();
+}
+
 /**
  * The HTML to send with `body`, or null when the Markdown adds nothing (a
  * plain paragraph), so ordinary messages stay plain text.
