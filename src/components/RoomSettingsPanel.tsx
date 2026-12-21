@@ -37,7 +37,13 @@ function useRoomState(room: Room): number {
   return version;
 }
 
-export function RoomSettingsPanel({ room, onClose }: { room: Room; onClose(): void }) {
+/**
+ * A room's settings, or a space's: a space has no conversation to
+ * encrypt, and is left from the spaces rail, so it shows only its picture,
+ * name and topic.
+ */
+export function RoomSettingsPanel({ room, onClose, space = false }: { room: Room; onClose(): void; space?: boolean }) {
+  const title = space ? "Space settings" : "Room settings";
   const panel = useRef<HTMLElement>(null);
   useRoomState(room);
 
@@ -51,17 +57,17 @@ export function RoomSettingsPanel({ room, onClose }: { room: Room; onClose(): vo
   return (
     <>
       <div className="drawer-scrim" onClick={onClose} />
-      <aside className="drawer" ref={panel} tabIndex={-1} aria-label="Room settings" role="dialog">
+      <aside className="drawer" ref={panel} tabIndex={-1} aria-label={title} role="dialog">
         <header className="drawer-head">
-          <h2>Room settings</h2>
-          <button className="icon-btn" onClick={onClose} aria-label="Close room settings">
+          <h2>{title}</h2>
+          <button className="icon-btn" onClick={onClose} aria-label={`Close ${title.toLowerCase()}`}>
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
           </button>
         </header>
         <AvatarSetting room={room} />
         <NameAndTopic room={room} />
-        <EncryptionSetting room={room} />
-        <LeaveSetting room={room} onLeft={onClose} />
+        {!space && <EncryptionSetting room={room} />}
+        {!space && <LeaveSetting room={room} onLeft={onClose} />}
       </aside>
     </>
   );

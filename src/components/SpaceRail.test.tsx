@@ -18,6 +18,11 @@ vi.mock("../matrix/spaces", () => ({
   addToSpace,
 }));
 vi.mock("./Avatar", () => ({ RoomAvatar: () => null }));
+vi.mock("./RoomSettingsPanel", () => ({
+  RoomSettingsPanel: ({ room, space }: { room: { roomId: string }; space?: boolean }) => (
+    <div role="dialog" aria-label={space ? "Space settings" : "Room settings"} data-room={room.roomId} />
+  ),
+}));
 
 const { SpaceRail } = await import("./SpaceRail");
 
@@ -205,6 +210,15 @@ describe("inviting people to a space from the rail", () => {
     show();
     menu();
     expect(screen.queryByRole("menuitem", { name: "Invite people…" })).toBeNull();
+  });
+});
+
+describe("a space's settings from the rail", () => {
+  it("opens the settings panel for the space, as a space", () => {
+    show();
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Work" }), { clientX: 30, clientY: 40 });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Space settings" }));
+    expect(screen.getByRole("dialog", { name: "Space settings" }).dataset.room).toBe("!work");
   });
 });
 

@@ -7,7 +7,7 @@ import { RoomSettingsPanel } from "./RoomSettingsPanel";
 
 afterEach(cleanup);
 
-function setup(opts: { crypto?: boolean; encrypted?: boolean; leave?: () => Promise<unknown> } = {}) {
+function setup(opts: { crypto?: boolean; encrypted?: boolean; leave?: () => Promise<unknown>; space?: boolean } = {}) {
   const state: Record<string, Record<string, unknown>> = { "m.room.name": { name: "Old" }, "m.room.topic": { topic: "Old topic" } };
   const room = {
     roomId: "!r",
@@ -31,7 +31,7 @@ function setup(opts: { crypto?: boolean; encrypted?: boolean; leave?: () => Prom
   const onClose = vi.fn();
   render(
     <ClientContext.Provider value={client}>
-      <RoomSettingsPanel room={room} onClose={onClose} />
+      <RoomSettingsPanel room={room} onClose={onClose} space={opts.space} />
     </ClientContext.Provider>,
   );
   const changeState = (type: string, content: Record<string, unknown>) => {
@@ -123,3 +123,17 @@ describe("room settings drawer", () => {
     expect((screen.getByRole("button", { name: "Leave" }) as HTMLButtonElement).disabled).toBe(false);
   });
 });
+
+describe("a space's settings", () => {
+  it("are its picture, name and topic, without encryption or leaving", () => {
+    setup({ space: true });
+    expect(screen.getByRole("dialog", { name: "Space settings" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Close space settings" })).toBeTruthy();
+    expect([...document.querySelectorAll("legend")].map((l) => l.textContent)).toEqual(["Picture"]);
+    expect(screen.getByLabelText(/^Name/)).toBeTruthy();
+    expect(screen.getByLabelText(/^Topic/)).toBeTruthy();
+    expect(screen.queryByText(/encrypt/i)).toBeNull();
+    expect(screen.queryByText(/Leave/)).toBeNull();
+  });
+});
+

@@ -8,6 +8,7 @@ import { useLongPress } from "./useLongPress";
 import { useClient } from "../matrix/hooks";
 import { canAddToSpace, leaveSpace, spaceLeavePlan } from "../matrix/spaces";
 import { AddRooms } from "./AddRooms";
+import { RoomSettingsPanel } from "./RoomSettingsPanel";
 import { InviteForm } from "./MembersPanel";
 import { createPortal } from "react-dom";
 
@@ -67,6 +68,8 @@ function SpaceButton({ item, active, onChoose }: { item: SpaceItem; active: bool
   const closeMenu = useCallback(() => setMenu(null), []);
   const [adding, setAdding] = useState(false);
   const [inviting, setInviting] = useState(false);
+  const [settings, setSettings] = useState(false);
+  const closeSettings = useCallback(() => setSettings(false), []);
   const longPress = useLongPress(
     useCallback((at: { x: number; y: number }) => {
       hapticTap();
@@ -101,6 +104,15 @@ function SpaceButton({ item, active, onChoose }: { item: SpaceItem; active: bool
     setLeaving({ rooms: remaining, alsoRooms: leaving.alsoRooms && remaining.length > 0, busy: false, error: `Couldn't leave the space.${done}${notDone} Try again.` });
   }
 
+  // What you may do in the space, for its menu.
+  const me = client.getUserId();
+  const managing = menu
+    ? [
+        ...(me && space.canInvite(me) ? [{ label: "Invite people…", onSelect: () => setInviting(true) }] : []),
+        ...(canAddToSpace(client, space) ? [{ label: "Add existing rooms…", onSelect: () => setAdding(true) }] : []),
+      ]
+    : [];
+
   return (
     <>
       <button
@@ -133,8 +145,9 @@ function SpaceButton({ item, active, onChoose }: { item: SpaceItem; active: bool
           onClose={closeMenu}
           returnFocus={button.current}
           items={[
-            ...(client.getUserId() && space.canInvite(client.getUserId()!) ? [{ label: "Invite people…", onSelect: () => setInviting(true) }] : []),
-            ...(canAddToSpace(client, space) ? [{ label: "Add existing rooms…", onSelect: () => setAdding(true) }] : []),
+            ...managing,
+            // A line between what you can do in the space and the space itself, where there's both.
+            { label: "Space settings", separator: managing.length > 0, onSelect: () => setSettings(true) },
             {
               label: "Leave space…",
               danger: true,
@@ -146,6 +159,7 @@ function SpaceButton({ item, active, onChoose }: { item: SpaceItem; active: bool
         />
       )}
       {adding && <AddRooms space={space} onClose={() => setAdding(false)} />}
+      {settings && <RoomSettingsPanel room={space} space onClose={closeSettings} />}
       {inviting && <InviteToSpace space={space} onClose={() => setInviting(false)} />}
       {leaving && (
         <LeaveDialog
