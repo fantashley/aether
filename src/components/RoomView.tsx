@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type UIEvent } from "react";
+import { quoteText } from "../matrix/quote";
 import { Direction, EventType, KnownMembership, type MatrixEvent, type Room } from "matrix-js-sdk";
 import { useClient, useTimeline, useTypingMembers } from "../matrix/hooks";
-import { canEdit, describeState, formatDay, sameDay, timelineKind } from "../matrix/events";
+import { canEdit, editableBody, describeState, formatDay, sameDay, timelineKind } from "../matrix/events";
 import { RoomAvatar } from "./Avatar";
 import { Message } from "./Message";
 import { Composer } from "./Composer";
@@ -19,6 +20,8 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
   const typing = useTypingMembers(client, room);
   const [replyTo, setReplyTo] = useState<MatrixEvent | null>(null);
   const [editing, setEditing] = useState<MatrixEvent | null>(null);
+  const [quote, setQuote] = useState<{ text: string } | null>(null);
+  const quoteMessage = useCallback((e: MatrixEvent) => setQuote({ text: quoteText(editableBody(e)) }), []);
   // Replying and editing are one at a time.
   const reply = useCallback((e: MatrixEvent) => {
     setEditing(null);
@@ -155,7 +158,7 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
     const key = event.getTxnId() ?? event.getId();
     rows.push(
       <ErrorBoundary key={key} fallback={<div className="state-line">This message couldn't be shown.</div>}>
-        <Message room={room} event={event} continuation={continuation} onReply={reply} onEdit={startEdit} />
+        <Message room={room} event={event} continuation={continuation} onReply={reply} onQuote={quoteMessage} onEdit={startEdit} />
       </ErrorBoundary>,
     );
     prev = event;
@@ -242,6 +245,7 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
           editing={editing}
           onEdit={startEdit}
           onEditLast={editLast}
+          quote={quote}
         />
       )}
     </section>

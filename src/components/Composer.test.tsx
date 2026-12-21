@@ -284,3 +284,46 @@ describe("saving a new edit", () => {
     expect(t.client.sendMessage).not.toHaveBeenCalled();
   });
 });
+
+describe("Markdown and quotes", () => {
+  function plain() {
+    const t = setup();
+    const type = (value: string, caret = value.length) => {
+      fireEvent.change(t.box(), { target: { value } });
+      t.box().setSelectionRange(caret, caret);
+    };
+    return { ...t, type };
+  }
+
+  it("sends a code block as HTML, with the Markdown as its body", async () => {
+    const t = plain();
+    t.type("```\nx < 1\n```");
+    await act(async () => {
+      fireEvent.keyDown(t.box(), { key: "Enter" });
+    });
+    expect(t.client.sendMessage).toHaveBeenCalledWith("!r", {
+      msgtype: "m.text",
+      body: "```\nx < 1\n```",
+      format: "org.matrix.custom.html",
+      formatted_body: "<pre><code>x &lt; 1\n</code></pre>",
+    });
+  });
+
+  it("sends a plain message without HTML", async () => {
+    const t = plain();
+    t.type("just words");
+    await act(async () => {
+      fireEvent.keyDown(t.box(), { key: "Enter" });
+    });
+    expect(t.client.sendMessage).toHaveBeenCalledWith("!r", { msgtype: "m.text", body: "just words" });
+  });
+
+  it("lets Enter add lines inside an open code block", async () => {
+    const t = plain();
+    t.type("```\nfirst line");
+    await act(async () => {
+      fireEvent.keyDown(t.box(), { key: "Enter" });
+    });
+    expect(t.client.sendMessage).not.toHaveBeenCalled();
+  });
+});

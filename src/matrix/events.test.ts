@@ -172,6 +172,18 @@ describe("editing", () => {
       "m.relates_to": { rel_type: "m.replace", event_id: "$e" },
     });
   });
+
+  it("carries formatted HTML in the edit and its fallback", () => {
+    const original = message({ msgtype: "m.text", body: "x" });
+    expect(editContent(original, "`y`", "<p><code>y</code></p>")).toEqual({
+      msgtype: "m.text",
+      body: "* `y`",
+      format: "org.matrix.custom.html",
+      formatted_body: "* <p><code>y</code></p>",
+      "m.new_content": { msgtype: "m.text", body: "`y`", format: "org.matrix.custom.html", formatted_body: "<p><code>y</code></p>" },
+      "m.relates_to": { rel_type: "m.replace", event_id: "$e" },
+    });
+  });
 });
 
 describe("failed edits", () => {
