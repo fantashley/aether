@@ -28,6 +28,18 @@ const raw = [
       { hexcode: "1FAF1-1F3FB-200D-1FAF2-1F3FC", unicode: "🫱🏻‍🫲🏼" },
     ],
   },
+  {
+    hexcode: "1F9D1-200D-1F91D-200D-1F9D1",
+    label: "people holding hands",
+    unicode: "🧑‍🤝‍🧑",
+    group: 1,
+    order: 400,
+    // Same-tone pairs repeat the modifier; mixed pairs come first here, darkest first.
+    skins: [
+      { hexcode: "1F9D1-1F3FF-200D-1F91D-200D-1F9D1-1F3FB", unicode: "mixed" },
+      ...["1F3FF", "1F3FE", "1F3FD", "1F3FC", "1F3FB"].map((t) => ({ hexcode: `1F9D1-${t}-200D-1F91D-200D-1F9D1-${t}`, unicode: `pair-${t}` })),
+    ],
+  },
 ];
 const codes = { "1F44D": ["+1", "thumbsup"], "1F600": "grinning" };
 
@@ -35,7 +47,7 @@ describe("emoji data", () => {
   const all = toEmoji(raw, codes);
 
   it("keeps pickable emoji in Unicode's order, without components", () => {
-    expect(all.map((e) => e.unicode)).toEqual(["😀", "😆", "👋", "👍", "🤝"]);
+    expect(all.map((e) => e.unicode)).toEqual(["😀", "😆", "👋", "👍", "🤝", "🧑‍🤝‍🧑"]);
   });
 
   it("searches names, tags and :shortcodes:, best match first", () => {
@@ -54,6 +66,10 @@ describe("emoji data", () => {
     expect(withSkin(hand, 3)).toBe("👋🏽");
     expect(withSkin(all.find((e) => e.unicode === "👍")!, 3)).toBe("👍");
     expect(all.find((e) => e.unicode === "🤝")!.skins).toHaveLength(5);
+    // Same-tone pairs count, indexed by their tone, not by the order given.
+    const pair = all.find((e) => e.label === "people holding hands")!;
+    expect(withSkin(pair, 1)).toBe("pair-1F3FB");
+    expect(withSkin(pair, 5)).toBe("pair-1F3FF");
   });
 });
 

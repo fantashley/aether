@@ -23,11 +23,13 @@ interface Props {
   onClose(): void;
   /** Stay open after a pick (for typing several into a message). */
   stayOpen?: boolean;
+  /** Where focus goes when Escape closes it (default: the anchor). */
+  returnFocus?: HTMLElement | null;
   label?: string;
 }
 
 /** Every emoji, searchable by name, tag or :shortcode:, with recent ones first and a skin tone. */
-export function EmojiPicker({ anchor, onPick, onClose, stayOpen, label = "Emoji" }: Props) {
+export function EmojiPicker({ anchor, onPick, onClose, stayOpen, returnFocus, label = "Emoji" }: Props) {
   const [all, setAll] = useState<Emoji[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -78,7 +80,7 @@ export function EmojiPicker({ anchor, onPick, onClose, stayOpen, label = "Emoji"
       if (e.key === "Escape") {
         e.stopPropagation();
         onClose();
-        anchor.focus();
+        (returnFocus ?? anchor).focus();
       }
     };
     document.addEventListener("pointerdown", onDown, true);
@@ -87,7 +89,7 @@ export function EmojiPicker({ anchor, onPick, onClose, stayOpen, label = "Emoji"
       document.removeEventListener("pointerdown", onDown, true);
       document.removeEventListener("keydown", onKey, true);
     };
-  }, [anchor, onClose]);
+  }, [anchor, onClose, returnFocus]);
 
   const results = useMemo(() => (all && query.trim() ? searchEmoji(all, query) : null), [all, query]);
   const byGroup = useMemo(() => {

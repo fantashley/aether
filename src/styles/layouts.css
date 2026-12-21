@@ -112,7 +112,6 @@ button.msg-file:disabled { cursor: progress; }
 }
 .quick-reactions button { border: 0; background: none; font-size: 20px; width: 34px; height: 34px; border-radius: var(--radius-sm); }
 .quick-reactions button:hover { background: var(--surface-hover); }
-.quick-reactions .quick-more { color: var(--text-muted); display: grid; place-items: center; }
 
 /* ==== Bubbles ============================================================ */
 

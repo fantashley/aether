@@ -35,6 +35,33 @@ describe("emoji picker", () => {
     expect(onPick).toHaveBeenCalledWith("👍");
   });
 
+  it("puts an exact :shortcode: first, ahead of emoji that merely carry it as a tag", async () => {
+    const { onPick } = open({ stayOpen: true });
+    await waitFor(() => screen.getByRole("button", { name: "red heart" }));
+    const search = screen.getByRole("searchbox", { name: "Search emoji" });
+    for (const [q, want] of [
+      [":heart:", "❤️"],
+      [":fire:", "🔥"],
+      [":joy:", "😂"],
+      ["heart", "❤️"],
+    ]) {
+      fireEvent.change(search, { target: { value: q } });
+      fireEvent.keyDown(search, { key: "Enter" });
+      expect(onPick).toHaveBeenLastCalledWith(want);
+    }
+  });
+
+  it("returns focus where the caller asks on Escape", () => {
+    const { onClose } = open();
+    cleanup();
+    const anchor = document.createElement("button");
+    const box = document.createElement("textarea");
+    document.body.append(anchor, box);
+    render(<EmojiPicker anchor={anchor} returnFocus={box} onPick={() => {}} onClose={onClose} />);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(document.activeElement).toBe(box);
+  });
+
   it("uses the chosen skin tone, and remembers it", async () => {
     const { onPick } = open({ stayOpen: true });
     await waitFor(() => screen.getByRole("button", { name: "waving hand" }));

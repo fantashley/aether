@@ -7,8 +7,10 @@ export interface Emoji {
   /** Group index (see GROUPS). */
   group: number;
   order: number;
-  /** Lowercased words to match: label, tags and shortcodes. */
-  terms: string[];
+  /** Lowercased, for matching: the name, its :shortcodes: and tags. */
+  name: string;
+  shortcodes: string[];
+  tags: string[];
   /** Variants by skin tone 1 (light) to 5 (dark), when it has them. */
   skins?: string[];
 }
@@ -54,36 +56,65 @@ export function toEmoji(raw: RawEmoji[], shortcodes: Record<string, string | str
     .sort((a, b) => a.order! - b.order!)
     .map((e) => {
       const codes = shortcodes[e.hexcode];
-      const terms = [e.label, ...(e.tags ?? []), ...(Array.isArray(codes) ? codes : codes ? [codes] : [])].map((t) => t.toLowerCase());
-      // Single-tone variants only (two-person emoji also come in mixed pairs).
-      const skins = e.skins?.filter((s) => s.hexcode.split("-").filter((p) => /^1F3F[B-F]$/.test(p)).length === 1);
       return {
         unicode: e.unicode,
         label: e.label,
         group: e.group!,
         order: e.order!,
-        terms,
-        skins: skins && skins.length === 5 ? skins.map((s) => s.unicode) : undefined,
+        name: e.label.toLowerCase(),
+        shortcodes: (Array.isArray(codes) ? codes : codes ? [codes] : []).map((c) => c.toLowerCase()),
+        tags: (e.tags ?? []).map((t) => t.toLowerCase()),
+        skins: toneVariants(e.skins),
       };
     });
 }
 
+const TONE_MODIFIERS = ["1F3FB", "1F3FC", "1F3FD", "1F3FE", "1F3FF"];
+
 /**
- * Emoji matching `query` (words or a :shortcode:), best first: a term that
- * is the query, then terms starting with it, then terms containing it.
+ * The five variants with a single skin tone, indexed by tone (light to
+ * dark). Two-person emoji also come in mixed pairs, which are left out;
+ * same-tone pairs repeat one modifier and count as that tone.
  */
+function toneVariants(skins: RawEmoji["skins"]): string[] | undefined {
+  if (!skins) return undefined;
+  const byTone: (string | undefined)[] = [];
+  for (const s of skins) {
+    const mods = new Set(s.hexcode.split("-").filter((p) => TONE_MODIFIERS.includes(p)));
+    if (mods.size !== 1) continue;
+    const tone = TONE_MODIFIERS.indexOf([...mods][0]);
+    byTone[tone] ??= s.unicode;
+  }
+  return byTone.length === 5 && byTone.every(Boolean) ? (byTone as string[]) : undefined;
+}
+
+/**
+ * How well `e` matches `q`: an exact :shortcode: first (most of all when
+ * the query is written as one), then the exact name, an exact tag, then
+ * words starting with it, then containing it.
+ */
+function score(e: Emoji, q: string, asShortcode: boolean): number {
+  if (e.shortcodes.includes(q)) return asShortcode ? 100 : 9;
+  if (e.name === q) return 8;
+  if (e.tags.includes(q)) return 7;
+  if (e.shortcodes.some((c) => c.startsWith(q))) return 6;
+  if (e.name.startsWith(q) || e.name.split(/[\s:,]+/).some((w) => w.startsWith(q))) return 5;
+  if (e.tags.some((t) => t.startsWith(q))) return 4;
+  if (e.name.includes(q) || e.shortcodes.some((c) => c.includes(q))) return 2;
+  if (e.tags.some((t) => t.includes(q))) return 1;
+  return 0;
+}
+
+/** Emoji matching `query` (words or a :shortcode:), best first. */
 export function searchEmoji(all: Emoji[], query: string, limit = 200): Emoji[] {
-  const q = query.trim().toLowerCase().replace(/^:|:$/g, "");
+  const raw = query.trim().toLowerCase();
+  const asShortcode = raw.startsWith(":");
+  const q = raw.replace(/^:|:$/g, "");
   if (!q) return [];
   const scored: { e: Emoji; score: number }[] = [];
   for (const e of all) {
-    let score = 0;
-    for (const t of e.terms) {
-      const s = t === q ? 3 : t.startsWith(q) ? 2 : t.includes(q) ? 1 : 0;
-      if (s > score) score = s;
-      if (score === 3) break;
-    }
-    if (score) scored.push({ e, score });
+    const s = score(e, q, asShortcode);
+    if (s) scored.push({ e, score: s });
   }
   return scored.sort((a, b) => b.score - a.score || a.e.order - b.e.order).slice(0, limit).map((s) => s.e);
 }

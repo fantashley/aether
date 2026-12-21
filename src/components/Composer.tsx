@@ -258,11 +258,9 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
             anchor={emojiButton.current}
             stayOpen
             label="Insert emoji"
+            returnFocus={input.current}
             onPick={insertEmoji}
-            onClose={() => {
-              setEmojiOpen(false);
-              input.current?.focus();
-            }}
+            onClose={() => setEmojiOpen(false)}
           />
         )}
         <button
