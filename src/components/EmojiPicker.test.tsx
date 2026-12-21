@@ -82,6 +82,53 @@ describe("emoji picker", () => {
   });
 });
 
+describe("on a touch screen (#203)", () => {
+  const coarse = (on: boolean) =>
+    vi.spyOn(window, "matchMedia").mockImplementation(((q: string) => ({ matches: on && q === "(pointer: coarse)", media: q })) as unknown as typeof window.matchMedia);
+  afterEach(() => vi.restoreAllMocks());
+
+  it("doesn't put the cursor in search, so no keyboard hides the message box", () => {
+    if (!window.matchMedia) window.matchMedia = (() => ({ matches: false })) as unknown as typeof window.matchMedia;
+    coarse(true);
+    open({ stayOpen: true });
+    expect(document.activeElement).not.toBe(screen.getByRole("searchbox", { name: "Search emoji" }));
+  });
+
+  it("still does with a mouse", () => {
+    if (!window.matchMedia) window.matchMedia = (() => ({ matches: false })) as unknown as typeof window.matchMedia;
+    coarse(false);
+    open({ stayOpen: true });
+    expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "Search emoji" }));
+  });
+
+  it("takes focus once, not again when the page re-renders it (a pick changing the message box)", () => {
+    if (!window.matchMedia) window.matchMedia = (() => ({ matches: false })) as unknown as typeof window.matchMedia;
+    coarse(false);
+    const anchor = document.createElement("button");
+    document.body.append(anchor);
+    const box = document.createElement("textarea");
+    document.body.append(box);
+    const { rerender } = render(<EmojiPicker anchor={anchor} stayOpen onPick={() => {}} onClose={() => {}} />);
+    box.focus();
+    rerender(<EmojiPicker anchor={anchor} stayOpen onPick={() => {}} onClose={() => {}} />);
+    expect(document.activeElement).toBe(box);
+  });
+
+  it("puts the keyboard away after a pick from search, staying open", async () => {
+    if (!window.matchMedia) window.matchMedia = (() => ({ matches: false })) as unknown as typeof window.matchMedia;
+    coarse(true);
+    const { onPick, onClose } = open({ stayOpen: true });
+    await waitFor(() => screen.getByRole("button", { name: "red heart" }));
+    const search = screen.getByRole("searchbox", { name: "Search emoji" });
+    search.focus();
+    fireEvent.change(search, { target: { value: "heart" } });
+    fireEvent.click(screen.getByRole("button", { name: "red heart" }));
+    expect(onPick).toHaveBeenCalledWith("❤️");
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.activeElement).not.toBe(search);
+  });
+});
+
 describe("quick choices", () => {
   it("shows them along the top, and picks one in a click", async () => {
     const anchor = document.createElement("button");

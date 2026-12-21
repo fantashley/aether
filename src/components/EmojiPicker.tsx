@@ -76,9 +76,17 @@ export function EmojiPicker({ anchor, onPick, onClose, stayOpen, returnFocus, la
     return () => window.removeEventListener("resize", place);
   }, [anchor]);
 
+  // Search takes focus once, when the picker first shows (not again as the
+  // page re-renders under it, a pick changing the message box, say). Not on
+  // a touch screen: there the keyboard would come up over the page, hiding
+  // the message box the emoji go into. Search is a tap away.
+  const placed = pos !== null;
+  useEffect(() => {
+    if (placed && !touchScreen()) search.current?.focus();
+  }, [placed]);
+
   // Close on Escape, or a click outside (the anchor toggles it itself).
   useEffect(() => {
-    search.current?.focus();
     const onDown = (e: PointerEvent) => {
       const t = e.target as Node;
       if (!box.current?.contains(t) && !anchor.contains(t)) onClose();
@@ -117,6 +125,9 @@ export function EmojiPicker({ anchor, onPick, onClose, stayOpen, returnFocus, la
     setRecent(recentEmoji());
     onPick(unicode);
     if (!stayOpen) onClose();
+    // Picked from a search on a touch screen: put the keyboard away, so
+    // what was picked shows where it went.
+    else if (touchScreen()) search.current?.blur();
   }
 
   function onSearchKey(e: KeyboardEvent<HTMLInputElement>) {
@@ -243,4 +254,9 @@ export function EmojiPicker({ anchor, onPick, onClose, stayOpen, returnFocus, la
     </div>,
     document.body,
   );
+}
+
+/** Whether the main pointer is a finger. */
+function touchScreen(): boolean {
+  return typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
 }
