@@ -119,6 +119,20 @@ export class StartError extends Error {}
 const ENCRYPTED = [{ type: EventType.RoomEncryption, state_key: "", content: { algorithm: "m.megolm.v1.aes-sha2" } }];
 
 /**
+ * Refuse a user ID with no account behind it (StartError). Servers that
+ * don't share profiles are given the benefit of the doubt: the invite
+ * itself decides then.
+ */
+export async function checkUserExists(client: MatrixClient, userId: string): Promise<void> {
+  try {
+    await client.getProfileInfo(userId);
+  } catch (e) {
+    const code = (e as { data?: { errcode?: string } })?.data?.errcode;
+    if (code === "M_NOT_FOUND") throw new StartError(`There's no one called ${userId}.`);
+  }
+}
+
+/**
  * Open a direct message with `userId`: the existing one if there is one,
  * otherwise a new encrypted room inviting them, recorded as a DM (m.direct).
  * Returns its room ID.
@@ -127,13 +141,7 @@ export async function startDm(client: MatrixClient, userId: string): Promise<str
   if (userId === client.getUserId()) throw new StartError("That's you.");
   const existing = await existingDm(client, userId);
   if (existing) return existing;
-  try {
-    await client.getProfileInfo(userId);
-  } catch (e) {
-    const code = (e as { errcode?: string; data?: { errcode?: string } })?.data?.errcode;
-    if (code === "M_NOT_FOUND") throw new StartError(`There's no one called ${userId}.`);
-    // Some servers don't share profiles; go on and let the invite decide.
-  }
+  await checkUserExists(client, userId);
   const { room_id } = await client.createRoom({
     preset: Preset.TrustedPrivateChat,
     is_direct: true,
