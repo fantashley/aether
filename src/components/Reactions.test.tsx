@@ -28,7 +28,7 @@ describe("Reactions", () => {
     );
     const chip = screen.getByRole("button", { pressed: true });
     expect(chip.getAttribute("data-tip")).toBe("Ana, You, Bo reacted with 🎉");
-    expect(chip.getAttribute("aria-label")).toBe("🎉: Ana, You, Bo");
+    expect(chip.getAttribute("aria-label")).toBe("🎉, 3: Ana, You, Bo");
     expect(chip.hasAttribute("title")).toBe(false);
   });
 });

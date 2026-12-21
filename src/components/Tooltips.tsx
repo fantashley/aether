@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 const HOVER_DELAY = 150;
@@ -9,7 +9,8 @@ const HOVER_DELAY = 150;
  * second and can't be sped up), or at once on keyboard focus. Mount once.
  */
 export function Tooltips() {
-  const [tip, setTip] = useState<{ text: string; left: number; top: number; below: boolean } | null>(null);
+  // The text, and the element's box it belongs to.
+  const [tip, setTip] = useState<{ text: string; at: { top: number; bottom: number; center: number } } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const current = useRef<Element | null>(null);
 
@@ -18,8 +19,7 @@ export function Tooltips() {
       const text = el.getAttribute("data-tip");
       if (!text || !el.isConnected) return;
       const r = el.getBoundingClientRect();
-      const below = r.top < 40;
-      setTip({ text, left: r.left + r.width / 2, top: below ? r.bottom + 6 : r.top - 6, below });
+      setTip({ text, at: { top: r.top, bottom: r.bottom, center: r.left + r.width / 2 } });
     };
     const hide = () => {
       clearTimeout(timer.current);
@@ -75,27 +75,56 @@ export function Tooltips() {
     };
   }, []);
 
-  // Keep it inside the window.
+  // Placed once measured: above the element if it fits there, else below
+  // if it fits there, else on the side with more room; always inside the
+  // window (a tooltip taller than the window is cut to fit).
   const box = useRef<HTMLDivElement>(null);
-  const [shift, setShift] = useState(0);
-  useEffect(() => {
+  const [pos, setPos] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
+  useLayoutEffect(() => {
     const el = box.current;
-    if (!el || !tip) return setShift(0);
-    const r = el.getBoundingClientRect();
-    setShift(r.left < 4 ? 4 - r.left : r.right > window.innerWidth - 4 ? window.innerWidth - 4 - r.right : 0);
+    if (!el || !tip) return setPos(null);
+    const { width, height } = el.getBoundingClientRect();
+    setPos(placeTooltip(tip.at, width, height, window.innerWidth, window.innerHeight));
   }, [tip]);
 
   if (!tip) return null;
   return createPortal(
     <div
       ref={box}
-      className={`tooltip ${tip.below ? "below" : ""}`}
+      className="tooltip"
       role="tooltip"
       aria-hidden
-      style={{ left: tip.left + shift, top: tip.top }}
+      style={
+        pos
+          ? { left: pos.left, top: pos.top, maxHeight: pos.maxHeight }
+          : // Measured first, unseen.
+            { left: 0, top: 0, visibility: "hidden" }
+      }
     >
       {tip.text}
     </div>,
     document.body,
   );
+}
+
+const GAP = 6;
+const EDGE = 4;
+
+/** Where a tooltip of this size goes for an element at `at`, in a window of this size. */
+export function placeTooltip(
+  at: { top: number; bottom: number; center: number },
+  width: number,
+  height: number,
+  winWidth: number,
+  winHeight: number,
+): { left: number; top: number; maxHeight: number } {
+  const roomAbove = at.top - GAP - EDGE;
+  const roomBelow = winHeight - EDGE - (at.bottom + GAP);
+  let top: number;
+  if (height <= roomAbove) top = at.top - GAP - height;
+  else if (height <= roomBelow) top = at.bottom + GAP;
+  else top = roomAbove >= roomBelow ? EDGE : at.bottom + GAP;
+  const maxHeight = winHeight - EDGE - top;
+  const left = Math.min(Math.max(at.center - width / 2, EDGE), Math.max(EDGE, winWidth - EDGE - width));
+  return { left, top: Math.max(EDGE, top), maxHeight: Math.max(0, maxHeight) };
 }

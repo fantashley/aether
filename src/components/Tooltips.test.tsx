@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { Tooltips } from "./Tooltips";
+import { placeTooltip, Tooltips } from "./Tooltips";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
@@ -77,5 +77,25 @@ describe("tooltips", () => {
     act(() => vi.advanceTimersByTime(200));
     fireEvent.click(btn);
     expect(screen.queryByText("Reply", { selector: ".tooltip" })).toBeNull();
+  });
+});
+
+describe("placeTooltip", () => {
+  const at = (top: number, bottom = top + 20, center = 300) => ({ top, bottom, center });
+  it("goes above the element when it fits there", () => {
+    expect(placeTooltip(at(200), 100, 24, 800, 600)).toMatchObject({ top: 200 - 6 - 24, left: 250 });
+  });
+  it("goes below a multi-line tooltip that wouldn't fit above (near the top)", () => {
+    // 60 px down, an 83 px tall list: below it, whole.
+    const p = placeTooltip(at(60, 80), 280, 83, 800, 600);
+    expect(p.top).toBe(86);
+    expect(p.top + 83).toBeLessThanOrEqual(600 - 4);
+  });
+  it("stays inside the window when it fits on neither side, and sideways too", () => {
+    const p = placeTooltip(at(100, 500, 5), 280, 300, 800, 600);
+    expect(p.top).toBeGreaterThanOrEqual(4);
+    expect(p.top + p.maxHeight).toBeLessThanOrEqual(600 - 4);
+    expect(p.left).toBe(4);
+    expect(placeTooltip(at(200, 220, 795), 100, 24, 800, 600).left).toBe(800 - 4 - 100);
   });
 });
