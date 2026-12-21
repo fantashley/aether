@@ -118,15 +118,19 @@ export function roomLink(room: Room, eventId?: string): string {
 // Orders being saved, by room: they count as the room's order (for showing
 // it, and for planning the next move), so moves made in quick succession
 // build on each other. One is held while any of the room's writes are in
-// flight (a synced value then may be an earlier write's, even one that
-// matches). Once the last is done, it's cleared when sync shows it, or, if
-// sync shows something else (a change made elsewhere), after a grace period.
-// A failed save drops it if it was the latest.
+// flight, since a synced value may be an earlier write's, even one that
+// matches. Once the last is done, it's cleared when a sync after that shows
+// it (the SDK replaces room.tags with each tag event, so a new object is a
+// new sync; the snapshot from when it finished may predate the writes), or,
+// if sync shows something else (a change made elsewhere), after a grace
+// period. A failed save drops it if it was the latest.
 interface Pending {
   order: number;
   inFlight: number;
   /** Counts writes, so a timer can tell its write is still the latest. */
   gen: number;
+  /** The room's tags when its last write finished: only a later snapshot can confirm it. */
+  seen?: object;
 }
 const pendingOrder = new Map<string, Pending>();
 export const PENDING_ORDER_GRACE_MS = 10_000;
@@ -149,13 +153,16 @@ function addPending(roomId: string, order: number): Pending {
   p.order = order;
   p.inFlight++;
   p.gen++;
+  p.seen = undefined;
   pendingOrder.set(roomId, p);
   return p;
 }
-function writeDone(roomId: string, p: Pending, gen: number, ok: boolean) {
+function writeDone(room: Room, p: Pending, gen: number, ok: boolean) {
+  const roomId = room.roomId;
   if (pendingOrder.get(roomId) !== p) return;
   p.inFlight--;
   if (p.gen !== gen) return; // A newer write will settle it.
+  p.seen = room.tags ?? {};
   if (!ok) {
     pendingOrder.delete(roomId);
     orderChanged();
@@ -178,7 +185,7 @@ export function favoriteOrder(room: Room): number | undefined {
   const synced = typeof tagged === "number" && Number.isFinite(tagged) ? tagged : undefined;
   const pending = pendingOrder.get(room.roomId);
   if (!pending) return synced;
-  if (!pending.inFlight && synced === pending.order) {
+  if (!pending.inFlight && pending.seen && room.tags !== pending.seen && synced === pending.order) {
     pendingOrder.delete(room.roomId); // Synced: no longer needed.
     return synced;
   }
@@ -274,13 +281,15 @@ export function arrangeFavorites<T extends { roomId: string }>(all: T[], shown: 
 export async function moveFavorite(client: MatrixClient, all: Room[], shown: Room[], moved: string, to: number): Promise<void> {
   const arranged = arrangeFavorites(all, shown, moved, to);
   const plan = planFavoriteOrder(arranged.map((r) => ({ id: r.roomId, order: favoriteOrder(r) })), moved);
+  const byId = new Map(arranged.map((r) => [r.roomId, r]));
   const saves = [...plan].map(([id, order]) => {
     const p = addPending(id, order);
     const gen = p.gen;
+    const room = byId.get(id)!;
     return setFavoriteOrder(client, id, order).then(
-      () => writeDone(id, p, gen, true),
+      () => writeDone(room, p, gen, true),
       (err) => {
-        writeDone(id, p, gen, false);
+        writeDone(room, p, gen, false);
         throw err;
       },
     );

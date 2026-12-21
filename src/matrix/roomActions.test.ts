@@ -169,7 +169,8 @@ describe("your own order of favorites", () => {
     clearPendingFavoriteOrders();
     vi.useRealTimers();
   });
-  const sync = (r: Room, order: number) => ((r.tags as Record<string, object>)[FAVORITE] = { order });
+  // As the SDK does: each tag event replaces room.tags.
+  const sync = (r: Room, order: number) => (r.tags = { [FAVORITE]: { order } });
   const fav = (id: string, order?: number) => room({ roomId: id, tags: { [FAVORITE]: order === undefined ? {} : { order } } });
   const ids = (rooms: Room[]) => rooms.map((r) => r.roomId);
 
@@ -266,6 +267,8 @@ describe("your own order of favorites", () => {
     // The synced value (still .5) matches, but writes are in flight: kept.
     expect(ids(shown())).toEqual(["!a", "!b", "!c"]);
     await Promise.all([up, down]);
+    // Both done, no echo yet: the snapshot (.5) predates them, so it confirms nothing.
+    expect(ids(shown())).toEqual(["!a", "!b", "!c"]);
     sync(b, 0.125); // The first write's echo, late.
     expect(ids(shown())).toEqual(["!a", "!b", "!c"]);
     const cUp = moveFavorite(c, shown(), shown(), "!c", 1);
