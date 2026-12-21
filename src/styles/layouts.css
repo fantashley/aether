@@ -143,8 +143,10 @@ button.msg-file:disabled { cursor: progress; }
   border-bottom-right-radius: var(--radius-sm);
 }
 [data-layout="bubbles"] .msg.own .reply-quote { border-left-color: currentColor; }
-[data-layout="bubbles"] .msg.own .msg-actions { right: auto; left: 12px; }
-[data-layout="bubbles"] .msg.own .quick-reactions { right: auto; left: 0; }
+/* The toolbar sits on the bubble's side: beside the avatar for others,
+   at the right for your own, so it's clear which message it acts on. */
+[data-layout="bubbles"] .msg:not(.own) .msg-actions { right: auto; left: 45px; }
+[data-layout="bubbles"] .msg:not(.own) .quick-reactions { right: auto; left: 0; }
 
 /* ==== Cards ============================================================== */
 
