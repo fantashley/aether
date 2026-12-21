@@ -131,6 +131,8 @@ button.msg-file:disabled { cursor: progress; }
 @media (hover: none) {
   .msg:hover .msg-actions, .msg:focus-within .msg-actions { display: none; }
   .msg { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+  /* A held image would lift out as a drag (iOS), hiding and closing our menu. */
+  .msg img { -webkit-user-drag: none; }
 }
 .msg-actions .icon-btn { width: 28px; height: 28px; }
 
