@@ -12,6 +12,7 @@ import { AppearancePanel } from "./AppearancePanel";
 import { SecurityBanner } from "./Security";
 import { SidebarResizer, useSidebarWidth } from "./SidebarResizer";
 import { watchNotifications } from "../matrix/notify";
+import { NARROW, useMedia, useSwipeBack } from "./useSwipeBack";
 
 const LAST_ROOM_KEY = "aether.lastRoom";
 
@@ -22,6 +23,12 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
   const { roomId, setRoomId, room, space, chooseSpace } = useSelection(client);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [sidebarWidth, setSidebarWidth, sidebarMax] = useSidebarWidth();
+  // On a narrow screen, swiping a room right brings back the room list.
+  const narrow = useMedia(NARROW);
+  const swipe = useSwipeBack(
+    useCallback(() => setRoomId(null), [setRoomId]),
+    narrow && !!room,
+  );
   // A message to jump to in a room being opened (from a link, say); each
   // request is new, even for the same message.
   const [target, setTarget] = useState<{ roomId: string; eventId: string; n: number } | null>(null);
@@ -61,7 +68,7 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
       <SecurityBanner client={client} />
       <Tooltips />
     <div
-      className={`shell ${room ? "has-room" : ""} ${appearanceOpen ? "drawer-open" : ""}`}
+      className={`shell ${room ? "has-room" : ""} ${appearanceOpen ? "drawer-open" : ""} ${swipe.offset !== null ? "swiping" : ""}`}
       style={{ ["--sidebar-width" as string]: `${sidebarWidth}px` }}
     >
       <Sidebar
@@ -75,7 +82,7 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
         accountUrl={accountUrl}
       />
       <SidebarResizer width={sidebarWidth} max={sidebarMax} onResize={setSidebarWidth} />
-      <main className="stage">
+      <main className="stage" {...swipe.handlers} style={swipe.style}>
         {sync === SyncState.Reconnecting && <div className="banner">Connection lost. Reconnecting…</div>}
         {room ? (
           <NavigateContext.Provider value={navigate}>
