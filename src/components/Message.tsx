@@ -299,6 +299,7 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
           items={touchItems}
           onClose={() => setTouchMenu(null)}
           returnFocus={article.current}
+          touch
         />
       )}
       {pickerAnchor && (

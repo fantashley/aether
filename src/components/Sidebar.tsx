@@ -406,13 +406,13 @@ function RoomRow({
   const invite = room.getMyMembership() === KnownMembership.Invite;
   const { last, inThread } = latestMessage(room);
   const row = useRef<HTMLButtonElement>(null);
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; touch?: boolean } | null>(null);
   const [leaving, setLeaving] = useState(false);
   // On a touch screen, press and hold opens the same menu as a right-click.
   const longPress = useLongPress(
     useCallback((at: { x: number; y: number }) => {
       hapticTap();
-      setMenu(at);
+      setMenu({ ...at, touch: true });
     }, []),
   );
   const note = useRoomNote(room.roomId);
@@ -492,7 +492,7 @@ function RoomRow({
         </span>
         {unread > 0 && <span className={`badge ${highlight ? "badge-hl" : ""}`}>{unread > 99 ? "99+" : unread}</span>}
       </button>
-      {menu && <ContextMenu x={menu.x} y={menu.y} label={`${name} options`} items={items()} onClose={closeMenu} returnFocus={row.current} />}
+      {menu && <ContextMenu x={menu.x} y={menu.y} label={`${name} options`} items={items()} onClose={closeMenu} returnFocus={row.current} touch={menu.touch} />}
       {note && (
         <p className={`room-row-note ${note.error ? "error" : ""}`} role={note.error ? "alert" : "status"}>
           {note.text}

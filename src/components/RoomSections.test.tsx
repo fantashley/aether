@@ -268,6 +268,8 @@ describe("a room's menu on a touch screen", () => {
       act(() => vi.advanceTimersByTime(600));
       expect(screen.getByRole("menu", { name: "Lounge options" })).toBeTruthy();
       expect(screen.getByRole("menuitem", { name: "Leave…" })).toBeTruthy();
+      // A touch menu: no item starts out highlighted.
+      expect(document.activeElement).toBe(screen.getByRole("menu", { name: "Lounge options" }));
       // The tap that ends the hold doesn't also open the room.
       fireEvent.pointerUp(row, { pointerType: "touch" });
       fireEvent.click(row, { detail: 1 });

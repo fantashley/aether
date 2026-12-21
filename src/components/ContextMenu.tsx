@@ -21,12 +21,23 @@ interface Props {
   onClose(): void;
   /** Focus goes back here on Escape. */
   returnFocus?: HTMLElement | null;
+  /**
+   * Opened by pressing and holding: it opens clear of the finger (scrolling
+   * if it must), no item starts out highlighted, and only a tap that starts
+   * on it chooses an item, never the opening finger lifting.
+   */
+  touch?: boolean;
 }
 
+/** How far a touch menu keeps from the finger that opened it. */
+export const TOUCH_GAP = 24;
+
 /** A menu at a point, inside the window: arrow keys, Home/End, Enter, Escape, or a click outside. */
-export function ContextMenu({ x, y, label, items, onClose, returnFocus }: Props) {
+export function ContextMenu({ x, y, label, items, onClose, returnFocus, touch }: Props) {
   const box = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState({ left: x, top: y });
+  const [pos, setPos] = useState<{ left: number; top: number; maxHeight?: number }>({ left: x, top: y });
+  // A tap on the menu began on it (not the hold that opened it, lifting).
+  const pressed = useRef(false);
 
   useLayoutEffect(() => {
     const el = box.current;
@@ -37,12 +48,24 @@ export function ContextMenu({ x, y, label, items, onClose, returnFocus }: Props)
     const s = safeInsets();
     const minLeft = s.left + 4, maxRight = window.innerWidth - s.right - 4;
     const minTop = s.top + 4, maxBottom = window.innerHeight - s.bottom - 4;
-    setPos({
-      left: Math.max(minLeft, Math.min(x, maxRight - w)),
-      top: Math.max(minTop, y + h > maxBottom ? y - h : y),
-    });
-    el.querySelector<HTMLButtonElement>("[role^=menuitem]")?.focus();
-  }, [x, y]);
+    const left = Math.max(minLeft, Math.min(x, maxRight - w));
+    if (!touch) {
+      setPos({ left, top: Math.max(minTop, y + h > maxBottom ? y - h : y) });
+    } else {
+      // Nothing of the menu under the finger: below it if it fits, else
+      // above it, else on the roomier side, scrolling.
+      const below = maxBottom - (y + TOUCH_GAP);
+      const above = y - TOUCH_GAP - minTop;
+      if (h <= below) setPos({ left, top: y + TOUCH_GAP });
+      else if (h <= above) setPos({ left, top: y - TOUCH_GAP - h });
+      else if (below >= above) setPos({ left, top: y + TOUCH_GAP, maxHeight: Math.max(0, below) });
+      else setPos({ left, top: minTop, maxHeight: Math.max(0, above) });
+    }
+    // From the keyboard or a mouse, the first item; from a touch, the menu
+    // itself (keys still work), so no item looks chosen.
+    if (touch) el.focus();
+    else el.querySelector<HTMLButtonElement>("[role^=menuitem]")?.focus();
+  }, [x, y, touch]);
 
   useEffect(() => {
     const close = (e: Event) => {
@@ -66,7 +89,7 @@ export function ContextMenu({ x, y, label, items, onClose, returnFocus }: Props)
     const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
     const go = (n: number) => buttons[(n + buttons.length) % buttons.length]?.focus();
     if (e.key === "ArrowDown") go(i + 1);
-    else if (e.key === "ArrowUp") go(i - 1);
+    else if (e.key === "ArrowUp") go(i < 0 ? buttons.length - 1 : i - 1);
     else if (e.key === "Home") go(0);
     else if (e.key === "End") go(buttons.length - 1);
     else if (e.key === "Escape" || e.key === "Tab") {
@@ -78,7 +101,14 @@ export function ContextMenu({ x, y, label, items, onClose, returnFocus }: Props)
   }
 
   return createPortal(
-    <div ref={box} className="context-menu" role="menu" aria-label={label} style={pos} onKeyDown={onKeyDown} onContextMenu={(e) => e.preventDefault()}>
+    <div
+      ref={box}
+      className={`context-menu ${touch ? "touch" : ""}`}
+      role="menu"
+      tabIndex={-1}
+      onPointerDown={() => {
+        pressed.current = true;
+      }} aria-label={label} style={pos} onKeyDown={onKeyDown} onContextMenu={(e) => e.preventDefault()}>
       {items.map((item) => (
         <button
           key={item.label}
@@ -87,7 +117,10 @@ export function ContextMenu({ x, y, label, items, onClose, returnFocus }: Props)
           aria-checked={item.checked}
           tabIndex={-1}
           className={`${item.danger ? "danger" : ""} ${item.separator ? "separated" : ""}`}
-          onClick={() => {
+          onClick={(e) => {
+            // A pointer's click (detail > 0) that didn't start on the menu is
+            // the opening finger lifting. Keys (detail 0) always choose.
+            if (touch && e.detail > 0 && !pressed.current) return;
             onClose();
             item.onSelect();
           }}
