@@ -11,6 +11,7 @@ import { NavigateContext, type Target } from "./navigate";
 import { AppearancePanel } from "./AppearancePanel";
 import { NotificationsPanel } from "./NotificationsPanel";
 import { SecurityBanner } from "./Security";
+import { ConnectionNotice } from "./ConnectionNotice";
 import { SidebarResizer, useSidebarWidth } from "./SidebarResizer";
 import { watchNotifications } from "../matrix/notify";
 import { NARROW, useMedia, useSwipeBack } from "./useSwipeBack";
@@ -86,7 +87,7 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
       />
       <SidebarResizer width={sidebarWidth} max={sidebarMax} onResize={setSidebarWidth} />
       <main className="stage" {...swipe.handlers} style={swipe.style}>
-        {sync === SyncState.Reconnecting && <div className="banner">Connection lost. Reconnecting…</div>}
+        <ConnectionNotice sync={sync} />
         {room ? (
           <NavigateContext.Provider value={navigate}>
             <RoomView
