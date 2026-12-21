@@ -8,6 +8,7 @@ const leaveSpace = vi.hoisted(() => vi.fn(async (..._: unknown[]) => ({ left: []
 const may = vi.hoisted(() => ({ add: false, invite: false }));
 const inviteToRoom = vi.hoisted(() => vi.fn(async (..._: unknown[]) => "@friend:hs"));
 vi.mock("../matrix/members", async (actual) => ({ ...(await actual<object>()), inviteToRoom }));
+const moveSpace = vi.hoisted(() => vi.fn(async (..._: unknown[]) => {}));
 const addToSpace = vi.hoisted(() => vi.fn(async (..._: unknown[]) => {}));
 const addable = vi.hoisted(() => ({ rooms: [] as { roomId: string; name: string }[] }));
 vi.mock("../matrix/spaces", () => ({
@@ -16,6 +17,7 @@ vi.mock("../matrix/spaces", () => ({
   canAddToSpace: () => may.add,
   addableRooms: () => addable.rooms,
   addToSpace,
+  moveSpace,
 }));
 vi.mock("./Avatar", () => ({ RoomAvatar: () => null }));
 vi.mock("./RoomSettingsPanel", () => ({
@@ -219,6 +221,30 @@ describe("a space's settings from the rail", () => {
     fireEvent.contextMenu(screen.getByRole("button", { name: "Work" }), { clientX: 30, clientY: 40 });
     fireEvent.click(screen.getByRole("menuitem", { name: "Space settings" }));
     expect(screen.getByRole("dialog", { name: "Space settings" }).dataset.room).toBe("!work");
+  });
+});
+
+describe("moving a space on the rail", () => {
+  it("offers only the ways it can go, and moves it among the spaces as shown", async () => {
+    show();
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Work" }), { clientX: 30, clientY: 40 });
+    // The only space: nowhere to go.
+    expect(screen.queryByRole("menuitem", { name: "Move up" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Move down" })).toBeNull();
+    cleanup();
+    const client = { getUserId: () => "@me:hs" } as unknown as MatrixClient;
+    const make = (id: string, name: string) => ({ space: { roomId: id, name, canInvite: () => false } as unknown as Room, name, unread: 0, highlight: 0 });
+    const spaces = [make("!a", "A"), make("!b", "B"), make("!c", "C")];
+    render(
+      <ClientContext.Provider value={client}>
+        <SpaceRail spaces={spaces} current={null} homeUnread={0} homeHighlight={0} onChoose={() => {}} onCreateSpace={() => {}} />
+      </ClientContext.Provider>,
+    );
+    fireEvent.contextMenu(screen.getByRole("button", { name: "B" }), { clientX: 30, clientY: 40 });
+    await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Move up" })));
+    expect(moveSpace.mock.calls[0].slice(1)).toEqual([spaces.map((s) => s.space), 1, 0]);
+    fireEvent.contextMenu(screen.getByRole("button", { name: "C" }), { clientX: 30, clientY: 40 });
+    expect(screen.queryByRole("menuitem", { name: "Move down" })).toBeNull();
   });
 });
 

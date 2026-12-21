@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { MatrixClient, Room } from "matrix-js-sdk";
-import { addableRooms, addToSpace, leaveSpace, roomsInSpace, spaceLeavePlan, topLevelSpaces } from "./spaces";
+import { addableRooms, addToSpace, leaveSpace, moveSpace, orderBetween, spreadOrders, roomsInSpace, spaceLeavePlan, topLevelSpaces } from "./spaces";
 
 interface Spec {
   space?: boolean;
@@ -69,13 +69,15 @@ describe("spaces", () => {
       "!z": { space: true, name: "Z" },
     });
     expect(topLevelSpaces(c).map((s) => s.roomId)).toEqual(["!b", "!z"]);
-    // A cycle with a saved order comes before a root without one.
+    // A cycle is shown by its first member by name, whatever their orders,
+    // and placed by that member's order: one with a saved order comes before
+    // a root without one.
     const d = fakeClient({
-      "!b": { space: true, name: "B", children: { "!c": ["hs"] } },
-      "!c": { space: true, name: "C", children: { "!b": ["hs"] }, order: "0" },
+      "!b": { space: true, name: "B", children: { "!c": ["hs"] }, order: "0" },
+      "!c": { space: true, name: "C", children: { "!b": ["hs"] }, order: " " },
       "!a": { space: true, name: "A" },
     });
-    expect(topLevelSpaces(d).map((s) => s.roomId)).toEqual(["!c", "!a"]);
+    expect(topLevelSpaces(d).map((s) => s.roomId)).toEqual(["!b", "!a"]);
   });
 
   it("doesn't follow subspaces you haven't joined", () => {
@@ -194,6 +196,105 @@ describe("adding a room to a space", () => {
     const client = withSend({ "!work": { space: true, children: { "!a": ["elsewhere.org", "hs"] } }, "!a": {} });
     await addToSpace(client, "!work", "!a");
     expect(client.sendStateEvent).not.toHaveBeenCalled();
+  });
+});
+
+describe("ordering spaces on the rail", () => {
+  const valid = (o: string | null) => o !== null && o.length <= 50 && /^[\x20-\x7E]*$/.test(o);
+
+  it("finds an order strictly between two, or either side of one", () => {
+    const cases: [string | undefined, string | undefined][] = [
+      [undefined, undefined],
+      ["a", "b"],
+      ["a", "c"],
+      [undefined, "!"],
+      ["~", undefined],
+      ["~~~", undefined],
+      ["a", "a!"],
+      ["a ", "a!"],
+      ["ab", "b"],
+      [undefined, " !"],
+    ];
+    for (const [lo, hi] of cases) {
+      const o = orderBetween(lo, hi);
+      expect(valid(o), `${lo}..${hi}: ${o}`).toBe(true);
+      if (lo !== undefined) expect(o! > lo, `${o} > ${lo}`).toBe(true);
+      if (hi !== undefined) expect(o! < hi, `${o} < ${hi}`).toBe(true);
+    }
+  });
+
+  it("finds the short ones too: a proper prefix of the upper bound, or a single character", () => {
+    expect(orderBetween("a", "a  ")).toBe("a ");
+    expect(orderBetween("a" + "~".repeat(49), "b!")).toBe("b");
+  });
+
+  it("says when nothing fits", () => {
+    expect(orderBetween("a", "a")).toBeNull();
+    expect(orderBetween(undefined, " ")).toBeNull();
+    expect(orderBetween("a", "a ")).toBeNull();
+  });
+
+  it("spreads orders evenly, in order, for few spaces and many", () => {
+    for (const n of [1, 2, 5, 94, 200]) {
+      const orders = spreadOrders(n);
+      expect(orders).toHaveLength(n);
+      expect(orders.every(valid)).toBe(true);
+      expect([...orders].sort()).toEqual(orders);
+      expect(new Set(orders).size).toBe(n);
+    }
+  });
+
+  function rail(orders: (string | undefined)[]) {
+    const saved = vi.fn(async () => ({}));
+    const spaces = orders.map(
+      (order, i) =>
+        ({
+          roomId: `!s${i}`,
+          getAccountData: () => (order === undefined ? undefined : { getContent: () => ({ order }) }),
+        }) as unknown as Room,
+    );
+    return { client: { setRoomAccountData: saved } as unknown as MatrixClient, spaces, saved };
+  }
+
+  it("moves a space between its new neighbours with one write", async () => {
+    const { client, spaces, saved } = rail(["a", "c", "e"]);
+    await moveSpace(client, spaces, 2, 0);
+    expect(saved).toHaveBeenCalledTimes(1);
+    const [id, type, { order }] = saved.mock.calls[0] as unknown as [string, string, { order: string }];
+    expect([id, type]).toEqual(["!s2", "org.matrix.msc3230.space_order"]);
+    expect(order < "a").toBe(true);
+  });
+
+  it("orders every space afresh when a neighbour has none, or nothing fits", async () => {
+    const first = rail(["a", undefined, undefined]);
+    await moveSpace(first.client, first.spaces, 2, 1);
+    const orders = new Map((first.saved.mock.calls as unknown as [string, string, { order: string }][]).map(([id, , c]) => [id, c.order]));
+    expect([...orders.keys()].sort()).toEqual(["!s0", "!s1", "!s2"]);
+    expect(orders.get("!s0")! < orders.get("!s2")! && orders.get("!s2")! < orders.get("!s1")!).toBe(true);
+
+    const tight = rail(["a", "a ", "b"]);
+    await moveSpace(tight.client, tight.spaces, 2, 1);
+    expect(tight.saved.mock.calls.length).toBeGreaterThan(1);
+  });
+});
+
+describe("moving a space shown for a cycle", () => {
+  it("keeps the same space on the rail, in its new place", async () => {
+    const specs: Record<string, Spec> = {
+      "!a": { space: true, name: "A", children: { "!b": ["hs"] }, order: "a" },
+      "!b": { space: true, name: "B", children: { "!a": ["hs"] }, order: "b" },
+      "!c": { space: true, name: "C", order: "c" },
+    };
+    const client = fakeClient(specs) as unknown as Record<string, unknown>;
+    client.setRoomAccountData = vi.fn(async (id: string, _type: string, content: { order: string }) => {
+      specs[id].order = content.order;
+      return {};
+    });
+    const c = client as unknown as MatrixClient;
+    const rail = topLevelSpaces(c);
+    expect(rail.map((s) => s.roomId)).toEqual(["!a", "!c"]);
+    await moveSpace(c, rail, 0, 1);
+    expect(topLevelSpaces(c).map((s) => s.roomId)).toEqual(["!c", "!a"]);
   });
 });
 
