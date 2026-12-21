@@ -5,6 +5,7 @@ import { canEdit, describeState, formatDay, sameDay, timelineKind } from "../mat
 import { RoomAvatar } from "./Avatar";
 import { Message } from "./Message";
 import { Composer } from "./Composer";
+import { MembersPanel } from "./MembersPanel";
 import { encryptionUnavailable } from "../matrix/crypto";
 import { ErrorBoundary } from "./ErrorBoundary";
 
@@ -39,6 +40,8 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
   // After a failed scrollback, stop paginating by itself until the person asks.
   const [olderFailed, setOlderFailed] = useState(false);
   const [inviteError, setInviteError] = useState<string | null>(null);
+  const [showPeople, setShowPeople] = useState(false);
+  const closePeople = useCallback(() => setShowPeople(false), []);
   const scroller = useRef<HTMLDivElement>(null);
 
   const canLoadOlder = room.getLiveTimeline().getPaginationToken(Direction.Backward) !== null;
@@ -167,7 +170,11 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
             Encrypted
           </span>
         )}
+        <button className="icon-btn" onClick={() => setShowPeople(true)} title="People" aria-label="People">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden><circle cx="9" cy="8" r="3.2" fill="none" stroke="currentColor" strokeWidth="1.8"/><path d="M3.5 19c.6-3.2 2.9-5 5.5-5s4.9 1.8 5.5 5M15.5 5.2a3.1 3.1 0 010 5.6M17.5 14.4c1.6.6 2.7 2.1 3 4.6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
+        </button>
       </header>
+      {showPeople && <MembersPanel room={room} onClose={closePeople} />}
 
       <div className="timeline-scroller" ref={scroller} onScroll={onScroll}>
         <div className="timeline">
