@@ -35,6 +35,14 @@ export function Tooltips() {
       current.current = el;
       timer.current = setTimeout(() => show(el), HOVER_DELAY);
     };
+    // Leaving the element for anything outside it, or for nothing (the
+    // pointer left the window), hides it.
+    const onOut = (e: PointerEvent) => {
+      const el = current.current;
+      if (!el || !(e.target instanceof Node) || !el.contains(e.target)) return;
+      const to = e.relatedTarget;
+      if (!(to instanceof Node) || !el.contains(to)) hide();
+    };
     const onFocus = (e: FocusEvent) => {
       const el = target(e);
       if (!el) return;
@@ -44,7 +52,11 @@ export function Tooltips() {
       if ((el as HTMLElement).matches(":focus-visible")) show(el);
     };
     document.addEventListener("pointerover", onOver);
+    document.addEventListener("pointerout", onOut);
     document.addEventListener("pointerdown", hide, true);
+    // Activating it, by pointer or keyboard, hides it too.
+    document.addEventListener("click", hide, true);
+    document.addEventListener("keydown", hide, true);
     document.addEventListener("focusin", onFocus);
     document.addEventListener("focusout", hide);
     document.addEventListener("scroll", hide, true);
@@ -52,7 +64,10 @@ export function Tooltips() {
     return () => {
       clearTimeout(timer.current);
       document.removeEventListener("pointerover", onOver);
+      document.removeEventListener("pointerout", onOut);
       document.removeEventListener("pointerdown", hide, true);
+      document.removeEventListener("click", hide, true);
+      document.removeEventListener("keydown", hide, true);
       document.removeEventListener("focusin", onFocus);
       document.removeEventListener("focusout", hide);
       document.removeEventListener("scroll", hide, true);
