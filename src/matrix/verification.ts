@@ -201,7 +201,7 @@ export async function restoreBackup(
   client: MatrixClient,
   onProgress: (p: RestoreProgress) => void,
   /** Around re-filing the key, which makes the SDK announce it as newly cached: not a new key. */
-  ownWrite: { during<T>(fn: () => Promise<T>): Promise<T> } = { during: (fn) => fn() },
+  ownWrite: { during<T>(version: string, fn: () => Promise<T>): Promise<T> } = { during: (_v, fn) => fn() },
 ): Promise<KeyBackupRestoreResult | null> {
   const crypto = client.getCrypto();
   if (!crypto) return null;
@@ -214,7 +214,7 @@ export async function restoreBackup(
   if (!check || !version || !check.trustInfo.matchesDecryptionKey) return null;
   const key = await crypto.getSessionBackupPrivateKey();
   if (!key) return null;
-  await ownWrite.during(() => crypto.storeSessionBackupPrivateKey(key, version));
+  await ownWrite.during(version, () => crypto.storeSessionBackupPrivateKey(key, version));
   return crypto.restoreKeyBackup({
     progressCallback: (p: ImportRoomKeyProgressData) => {
       if (p.stage === ImportRoomKeyStage.LoadKeys) onProgress({ done: p.successes + p.failures, total: p.total });

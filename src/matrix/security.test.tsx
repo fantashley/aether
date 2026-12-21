@@ -217,10 +217,24 @@ describe("restoring the backup", () => {
     expect(restoreKeyBackup).toHaveBeenCalledTimes(1);
     expect(s.get().restore).toBeNull();
 
+    // A key for another version, arriving during restore's own write, still queues a run.
+    let external = 1;
+    client.getCrypto = ((orig) => () => ({
+      ...orig(),
+      storeSessionBackupPrivateKey: async () => {
+        if (external-- > 0) client.emit(CryptoEvent.KeyBackupDecryptionKeyCached, "8");
+        client.emit(CryptoEvent.KeyBackupDecryptionKeyCached, "7");
+      },
+    }))(client.getCrypto as () => object) as never;
+    client.emit(CryptoEvent.KeyBackupDecryptionKeyCached, "8");
+    for (let i = 0; i < 10; i++) await tick();
+    expect(restoreKeyBackup).toHaveBeenCalledTimes(3);
+    expect(s.get().restore).toBeNull();
+
     // A key arriving from elsewhere still runs it again.
     client.emit(CryptoEvent.KeyBackupDecryptionKeyCached, "7");
     for (let i = 0; i < 5; i++) await tick();
-    expect(restoreKeyBackup).toHaveBeenCalledTimes(2);
+    expect(restoreKeyBackup).toHaveBeenCalledTimes(4);
   });
 
   it("runs again when a key arrives during a restore", async () => {
