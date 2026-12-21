@@ -211,7 +211,8 @@ body.resizing { cursor: col-resize; user-select: none; }
 .timeline-scroller { flex: 1; overflow-y: auto; display: flex; flex-direction: column-reverse; overscroll-behavior: contain; }
 .timeline {
   font-size: calc(15px * var(--text-scale, 1));
-  padding: 16px 20px 8px;
+  /* Room at the top for the first message's toolbar, which floats above it. */
+  padding: 40px 20px 8px;
   max-width: 980px; width: 100%; margin: 0 auto;
 }
 .timeline-start { color: var(--text-muted); font-family: var(--font-display); font-size: 1.15em; padding: 28px 0 12px; }
@@ -623,7 +624,7 @@ body.resizing { cursor: col-resize; user-select: none; }
 .thread-head h2 { font-size: 18px; }
 .thread-head p { margin: 0; font-size: 13px; }
 .thread-scroller { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.thread-timeline { padding: 12px 14px 8px; max-width: none; }
+.thread-timeline { padding: 40px 14px 8px; max-width: none; }
 .thread-divider { display: flex; align-items: center; gap: 10px; margin: 8px 0 10px; color: var(--text-muted); font-size: 13px; }
 .thread-divider::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
 .thread-panel .composer-wrap { padding: 0 14px 14px; max-width: none; }
