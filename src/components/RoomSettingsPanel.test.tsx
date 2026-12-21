@@ -7,7 +7,7 @@ import { RoomSettingsPanel } from "./RoomSettingsPanel";
 
 afterEach(cleanup);
 
-function setup(opts: { crypto?: boolean; encrypted?: boolean } = {}) {
+function setup(opts: { crypto?: boolean; encrypted?: boolean; leave?: () => Promise<unknown> } = {}) {
   const state: Record<string, Record<string, unknown>> = { "m.room.name": { name: "Old" }, "m.room.topic": { topic: "Old topic" } };
   const room = {
     roomId: "!r",
@@ -25,10 +25,13 @@ function setup(opts: { crypto?: boolean; encrypted?: boolean } = {}) {
     getCrypto: () => (opts.crypto === false ? undefined : {}),
     sendStateEvent: vi.fn(async () => ({ event_id: "$s" })),
     mxcUrlToHttp: () => null,
+    leave: vi.fn(opts.leave ?? (async () => ({}))),
+    getCanonicalAlias: () => null,
   }) as unknown as MatrixClient;
+  const onClose = vi.fn();
   render(
     <ClientContext.Provider value={client}>
-      <RoomSettingsPanel room={room} onClose={() => {}} />
+      <RoomSettingsPanel room={room} onClose={onClose} />
     </ClientContext.Provider>,
   );
   const changeState = (type: string, content: Record<string, unknown>) => {
@@ -37,7 +40,7 @@ function setup(opts: { crypto?: boolean; encrypted?: boolean } = {}) {
       client.emit(RoomStateEvent.Events, {} as never, { roomId: "!r" } as never, null);
     });
   };
-  return { client, changeState };
+  return { client, changeState, onClose };
 }
 
 describe("room settings drawer", () => {
@@ -72,5 +75,51 @@ describe("room settings drawer", () => {
     setup({ crypto: false });
     expect(screen.getByText(/won't be able to send messages here from this device/)).toBeTruthy();
     expect(screen.queryByText(/can't read what was sent before/)).toBeNull();
+  });
+
+  it("leaves the room after asking; Escape closes only the question", async () => {
+    const { client, onClose } = setup();
+    fireEvent.click(screen.getByRole("button", { name: "Leave room…" }));
+    expect(screen.getByRole("dialog", { name: "Leave Old?" })).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Leave Old?" })).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(client.leave).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Leave room…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Leave" }));
+    // While leaving, the question stays up and can't be sent twice.
+    expect((screen.getByRole("button", { name: "Leaving…" }) as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(client.leave).toHaveBeenCalledTimes(1);
+    expect(client.leave).toHaveBeenCalledWith("!r");
+  });
+
+  it("can't be dismissed while leaving, so a failure is never hidden", async () => {
+    let fail!: (e: Error) => void;
+    const { onClose } = setup({ leave: () => new Promise((_, reject) => (fail = reject)) });
+    fireEvent.click(screen.getByRole("button", { name: "Leave room…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Leave" }));
+    expect((screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.getByRole("dialog", { name: "Leave Old?" })).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
+    await act(async () => fail(new Error("offline")));
+    expect(screen.getByRole("dialog", { name: "Leave Old?" }).contains(screen.getByRole("alert"))).toBe(true);
+    // Once it's settled, it can be dismissed again.
+    expect((screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Leave Old?" })).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("says so, and stays open, when leaving fails", async () => {
+    const { onClose } = setup({ leave: async () => { throw new Error("offline"); } });
+    fireEvent.click(screen.getByRole("button", { name: "Leave room…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Leave" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Couldn't leave: offline"));
+    expect(onClose).not.toHaveBeenCalled();
+    // The question stays, with the reason in it, so you can try again.
+    expect(screen.getByRole("dialog", { name: "Leave Old?" }).contains(screen.getByRole("alert"))).toBe(true);
+    expect((screen.getByRole("button", { name: "Leave" }) as HTMLButtonElement).disabled).toBe(false);
   });
 });

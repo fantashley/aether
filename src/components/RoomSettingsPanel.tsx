@@ -14,6 +14,8 @@ import {
   SettingsError,
 } from "../matrix/roomSettings";
 import { RoomAvatar } from "./Avatar";
+import { LeaveDialog } from "./LeaveDialog";
+import { roomDisplayName } from "../matrix/roomName";
 
 function describe(err: unknown, what: string): string {
   return err instanceof SettingsError ? err.message : `Couldn't ${what}: ${(err as Error).message}`;
@@ -41,7 +43,7 @@ export function RoomSettingsPanel({ room, onClose }: { room: Room; onClose(): vo
 
   useEffect(() => {
     panel.current?.focus();
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
@@ -59,6 +61,7 @@ export function RoomSettingsPanel({ room, onClose }: { room: Room; onClose(): vo
         <AvatarSetting room={room} />
         <NameAndTopic room={room} />
         <EncryptionSetting room={room} />
+        <LeaveSetting room={room} onLeft={onClose} />
       </aside>
     </>
   );
@@ -259,5 +262,54 @@ function EncryptionSetting({ room }: { room: Room }) {
         </p>
       )}
     </fieldset>
+  );
+}
+
+/** Leave the room, after asking. */
+function LeaveSetting({ room, onLeft }: { room: Room; onLeft(): void }) {
+  const client = useClient();
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const name = roomDisplayName(client, room);
+
+  async function leave() {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await client.leave(room.roomId);
+      onLeft();
+    } catch (err) {
+      setError(`Couldn't leave: ${(err as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="setting">
+      <button
+        className="btn btn-danger"
+        onClick={() => {
+          setError(null);
+          setAsking(true);
+        }}
+      >
+        Leave room…
+      </button>
+      {asking && (
+        <LeaveDialog
+          name={name}
+          busy={busy}
+          error={error}
+          onCancel={() => {
+            setAsking(false);
+            setError(null);
+          }}
+          onLeave={() => void leave()}
+        />
+      )}
+    </section>
   );
 }
