@@ -18,6 +18,12 @@ Then open http://localhost:5173 and sign in with a homeserver, username and pass
 
 Aether only talks to homeservers over HTTPS. The one exception is a homeserver on your own machine (`localhost`, `127.0.0.1` or `[::1]`), which may use plain HTTP for development. If a domain's `.well-known/matrix/client` can't be fetched or is invalid, sign-in stops rather than guessing; enter the homeserver's full `https://` address instead.
 
+## Nix
+
+`flake.nix` builds the static site as `packages.<system>.aether` (`nix build`), typechecking and running the tests on the way. You can serve its output with any static file server; it also has an overlay (`overlays.default`) and a dev shell with Node (`nix develop`).
+
+After changing `package-lock.json`, update `npmDepsHash` in `flake.nix` with `nix run nixpkgs#prefetch-npm-deps -- package-lock.json`. CI fails until you do.
+
 ## Tests
 
 ```bash

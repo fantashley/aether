@@ -29,3 +29,26 @@ jobs:
         run: npm test
       - name: Build
         run: npm run build
+
+  nix:
+    # The package the dotfiles deploy: catches an npmDepsHash that no longer
+    # matches package-lock.json (see flake.nix), and runs the tests in the
+    # Nix sandbox.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      # It authenticates GitHub API calls with the job's token by default.
+      - uses: cachix/install-nix-action@v32
+      - name: nix flake check
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/nix-check.log"
+          if ! nix flake check -L 2>&1 | tee "$log"; then
+            # The first "got:" line only: the hash the lockfile actually needs.
+            got=$(sed -n 's/^ *got: *\(sha256-[^ ]*\).*/\1/;T;p;q' "$log")
+            if [ -n "$got" ]; then
+              echo "::error file=flake.nix::npmDepsHash is stale (package-lock.json changed): set it to $got"
+            fi
+            exit 1
+          fi
