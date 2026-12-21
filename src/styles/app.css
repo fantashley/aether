@@ -41,13 +41,13 @@
 
 .frame { height: 100%; display: flex; flex-direction: column; }
 .frame > .shell { flex: 1; min-height: 0; }
-/* The body is padded by the safe-area insets. The panes' own backgrounds
-   run on into the bottom inset (by the home indicator), and their content
-   is padded back inside it, so no strip of the page color shows there. */
-.shell > .sidebar, .shell > .stage {
-  margin-bottom: calc(-1 * var(--safe-bottom));
-  padding-bottom: var(--safe-bottom);
-}
+/* With the app shown, the body leaves out its bottom safe-area padding:
+   the panes run down to the screen's edge, so their own backgrounds fill
+   the strip by the home indicator, and each pads its content back above
+   it. Nothing reaches past the scroll area, so the page itself never
+   scrolls (it would catch swipes meant for the panes). */
+body:has(.shell) { padding-bottom: 0; }
+.shell > .sidebar, .shell > .stage { padding-bottom: var(--safe-bottom); }
 .shell {
   height: 100%;
   display: grid;
@@ -414,7 +414,7 @@ body.resizing { cursor: col-resize; user-select: none; }
   /* Sideways moves are ours (swipe back); vertical ones still scroll. */
   .shell.has-room .stage, .shell.has-room .timeline-scroller { touch-action: pan-y pinch-zoom; }
   /* While a room is swiped aside, the room list shows underneath. */
-  .shell.has-room.swiping .sidebar { display: flex; position: absolute; inset: 0 0 calc(-1 * var(--safe-bottom)); margin-bottom: 0; z-index: 0; }
+  .shell.has-room.swiping .sidebar { display: flex; position: absolute; inset: 0; z-index: 0; }
   .shell.has-room.swiping .stage { z-index: 1; box-shadow: -12px 0 32px -12px rgba(0, 0, 0, 0.5); }
 }
 
@@ -667,7 +667,8 @@ body.resizing { cursor: col-resize; user-select: none; }
 }
 .thread-panel:focus { outline: none; }
 @media (max-width: 760px) {
-  .thread-panel { width: 100%; border-left: 0; }
+  /* Its own background over the strip by the home indicator, too. */
+  .thread-panel { width: 100%; border-left: 0; box-shadow: 0 var(--safe-bottom) 0 0 var(--bg); }
 }
 .thread-head {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
