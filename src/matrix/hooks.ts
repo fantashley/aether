@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useReducer, useState } from "react";
 import {
   ClientEvent,
+  Direction,
   EventType,
   KnownMembership,
   MatrixEventEvent,
@@ -123,10 +124,11 @@ export function useRoomList(client: MatrixClient): RoomSummary[] {
 
 /**
  * A room's timeline events, re-read whenever the room changes: the live
- * timeline, or `history` (a window of history after a jump; bump
- * `historyVersion` when it moves).
+ * timeline, or what `window` holds (bump `version` when it moves). A
+ * window takes in any newer events already loaded (new messages, at the
+ * live end), so one at the present stays there.
  */
-export function useTimeline(client: MatrixClient, room: Room, history?: TimelineWindow | null, historyVersion = 0): MatrixEvent[] {
+export function useTimeline(client: MatrixClient, room: Room, window?: TimelineWindow | null, version = 0): MatrixEvent[] {
   const tick = useClientTick(
     client,
     [
@@ -147,9 +149,13 @@ export function useTimeline(client: MatrixClient, room: Room, history?: Timeline
     },
   );
   return useMemo(
-    () => (history ? history.getEvents() : [...room.getLiveTimeline().getEvents()]),
+    () => {
+      if (!window) return [...room.getLiveTimeline().getEvents()];
+      for (let i = 0; i < 50 && window.extend(Direction.Forward, 100); i++);
+      return window.getEvents();
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [room, tick, history, historyVersion],
+    [room, tick, window, version],
   );
 }
 

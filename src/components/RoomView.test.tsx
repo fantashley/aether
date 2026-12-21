@@ -17,7 +17,7 @@ vi.mock("../matrix/crypto", () => ({ encryptionUnavailable: () => null }));
 vi.mock("../matrix/roomName", () => ({ roomDisplayName: () => "Room", useRoomNames: () => 0 }));
 
 // Jumps: the date lookup and the history window are fakes driven by the tests.
-const { lookups, windows, next, FakeWindow, msg, lenient } = vi.hoisted(() => {
+const { lookups, windows, next, released, FakeWindow, msg, lenient } = vi.hoisted(() => {
   // Anything a fake doesn't define is a method that returns nothing (or 0 for counts).
   const lenient = <T extends object>(o: T): T =>
     new Proxy(o, {
@@ -42,32 +42,50 @@ const { lookups, windows, next, FakeWindow, msg, lenient } = vi.hoisted(() => {
   }
   const lookups: { ts: number; resolve(id: string | null): void }[] = [];
   const windows: InstanceType<typeof FakeWindow>[] = [];
-  // Newer pages the next window will have; null: always more (it stays in history).
-  const next: { forward: MatrixEvent[][] | null } = { forward: null };
+  // Newer pages the next jump's window will have; null: always "more", never
+  // arriving (the SDK giving up). `hold`: its load waits until released.
+  const next: { forward: MatrixEvent[][] | null; hold: boolean } = { forward: [], hold: false };
+  const released: (() => void)[] = [];
+  const liveEvents = () => [msg("$live1"), msg("$live2")];
   class FakeWindow {
     events: MatrixEvent[] = [];
-    forward = next.forward;
+    forward: MatrixEvent[][] | null = [];
     constructor() {
       windows.push(this);
     }
-    async load(id: string) {
-      this.events = [msg(`${id}`), msg(`${id}-next`)];
+    load(id?: string) {
+      if (!id) {
+        this.events = liveEvents();
+        this.forward = [];
+        return Promise.resolve();
+      }
+      const fill = () => {
+        this.events = [msg(`${id}`), msg(`${id}-next`)];
+        this.forward = next.forward === null ? null : next.forward.map((p) => [...p]);
+      };
+      if (!next.hold) {
+        fill();
+        return Promise.resolve();
+      }
+      return new Promise<void>((resolve) => released.push(() => (fill(), resolve())));
     }
     getEvents() {
-      return this.events;
+      return [...this.events];
+    }
+    extend() {
+      return false;
     }
     canPaginate(dir: string) {
       return dir === "f" && (this.forward === null || this.forward.length > 0);
     }
     async paginate(dir: string) {
-      if (dir !== "f") return false;
-      if (this.forward === null) return true;
+      if (dir !== "f" || this.forward === null) return false;
       if (!this.forward.length) return false;
       this.events = [...this.events, ...this.forward.shift()!];
       return true;
     }
   }
-  return { lookups, windows, next, FakeWindow, msg, lenient };
+  return { lookups, windows, next, released, FakeWindow, msg, lenient };
 });
 vi.mock("../matrix/jump", async (actual) => ({
   ...(await actual<typeof import("../matrix/jump")>()),
@@ -96,7 +114,9 @@ const client = Object.assign(new EventEmitter(), {
 beforeEach(() => {
   lookups.length = 0;
   windows.length = 0;
-  next.forward = null;
+  next.forward = [[msg("$more")]];
+  next.hold = false;
+  released.length = 0;
   Element.prototype.scrollIntoView = vi.fn();
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
   Element.prototype.scrollTo = vi.fn() as never;
@@ -120,8 +140,11 @@ const flush = () => act(async () => {
   await new Promise((r) => setTimeout(r, 0));
 });
 
+const latestButton = () => screen.queryByRole("button", { name: /Jump to latest/ });
+
 describe("jumping to a date", () => {
   it("lands on the message the lookup found, in history, with a way back", async () => {
+    next.forward = null; // stays in history
     show();
     await jumpVia("Last week");
     await act(async () => lookups[0].resolve("$found"));
@@ -129,11 +152,13 @@ describe("jumping to a date", () => {
     expect(screen.getByText("$found")).toBeTruthy();
     expect(screen.queryByText("$live1")).toBeNull();
     expect(document.getElementById("evt-$found")!.scrollIntoView).toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: /Jump to latest/ }));
+    fireEvent.click(latestButton()!);
     expect(screen.getByText("$live1")).toBeTruthy();
+    expect(latestButton()).toBeNull();
   });
 
-  it("ignores a slow earlier jump once a later one (or Jump to latest) has happened", async () => {
+  it("ignores a slow earlier jump, whether its lookup or its loading finishes last", async () => {
+    next.forward = null; // stays in history
     show();
     await jumpVia("Last month");
     await jumpVia("Last week");
@@ -144,29 +169,56 @@ describe("jumping to a date", () => {
     expect(screen.getByText("$week")).toBeTruthy();
     expect(screen.queryByText("$month")).toBeNull();
 
+    // Loading out of order: A's history arrives after B's is shown.
+    next.hold = true;
+    await jumpVia("Last month");
+    await act(async () => lookups[2].resolve("$a"));
+    await jumpVia("Last week");
+    await act(async () => lookups[3].resolve("$b"));
+    await act(async () => released[1]());
+    await flush();
+    await act(async () => released[0]());
+    await flush();
+    expect(screen.getByText("$b")).toBeTruthy();
+    expect(screen.queryByText("$a")).toBeNull();
+
+    // And a jump finishing after Jump to latest stays out of the way.
+    next.hold = false;
     await jumpVia("The beginning");
-    fireEvent.click(screen.getByRole("button", { name: /Jump to latest/ }));
-    await act(async () => lookups[2].resolve("$start"));
+    fireEvent.click(latestButton()!);
+    await act(async () => lookups[4].resolve("$start"));
     await flush();
     expect(screen.queryByText("$start")).toBeNull();
     expect(screen.getByText("$live1")).toBeTruthy();
   });
 
-  it("loads newer pages near the bottom, and returns to the live timeline once there are none", async () => {
+  it("loads newer pages near the bottom until the present, keeping what's loaded", async () => {
     show();
-    next.forward = [[msg("$later")]];
     await jumpVia("Last week");
     await act(async () => lookups[0].resolve("$found"));
     await flush();
     await flush();
-    expect(windows[0].events.map((e) => e.getId())).toContain("$later");
-    // jsdom's scroller sits at the bottom, so the next page loads by itself,
-    // and with none left, the view is live again.
-    expect(screen.getByText("$live1")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /Jump to latest/ })).toBeNull();
+    // jsdom's scroller sits at the bottom, so the next page loads by itself;
+    // with none left, that's the present, in the same view.
+    expect(screen.getByText("$more")).toBeTruthy();
+    expect(screen.getByText("$found")).toBeTruthy();
+    expect(latestButton()).toBeNull();
+  });
+
+  it("stops loading by itself when the server gives up, with a way to try again", async () => {
+    next.forward = null;
+    show();
+    await jumpVia("Last week");
+    await act(async () => lookups[0].resolve("$found"));
+    await flush();
+    await flush();
+    expect(screen.getByText(/Couldn't load later messages/)).toBeTruthy();
+    // Still in history: not taken to the latest.
+    expect(latestButton()).toBeTruthy();
   });
 
   it("never sends a read receipt from history", async () => {
+    next.forward = null;
     (client.sendReadReceipt as ReturnType<typeof vi.fn>).mockClear();
     show();
     // In the live timeline, at the bottom and focused, it does.
