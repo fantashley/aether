@@ -6,7 +6,25 @@ Built with React, TypeScript, Vite and [matrix-js-sdk](https://github.com/matrix
 
 ## Install it as an app
 
-Aether is an installable web app. On a Mac, open it in Safari and choose **File → Add to Dock**. In Chrome or Edge, use **Install** in the address bar. It then opens in its own window, with its own icon. (Firefox doesn't install web apps on macOS.)
+Aether is an installable web app: once installed it opens in its own window (or full screen on a phone), with its own icon, and no browser toolbar.
+
+### Mac
+
+- **Safari** (macOS Sonoma or later): open Aether, then choose **File → Add to Dock**, or click the Share button and choose **Add to Dock**. Name it and click **Add**. It appears in the Dock and in Applications.
+- **Chrome or Edge:** click **Install** in the address bar (the screen-with-arrow icon), or open the browser's menu and choose **Cast, save, and share → Install page as app** (Chrome) or **Apps → Install this site as an app** (Edge).
+- **Firefox** can't install web apps on macOS. Open Aether in Safari once to add it to the Dock; you can keep using Firefox for everything else.
+
+To remove it, drag its icon out of the Dock and delete it from Applications (Safari), or use **Uninstall** from the app's own menu (Chrome, Edge).
+
+### iPhone and iPad
+
+1. Open Aether in **Safari**. (On iOS 16.4 and later, Chrome, Edge and Firefox can do this too, through their own Share button.)
+2. Tap the **Share** button (the square with an arrow), then **Add to Home Screen**. You may need to scroll down the list, or tap **More** first.
+3. Keep **Open as Web App** on, and tap **Add**.
+
+It opens full screen, edge to edge, from its Home Screen icon. You'll need to sign in once in the installed app: it doesn't share Safari's session.
+
+If an update changes how the app looks on the Home Screen (its icon, or how it draws under the status bar) and you don't see the change, press and hold the icon, choose **Remove App → Delete from Home Screen**, then add it again.
 
 ## Run it
 
