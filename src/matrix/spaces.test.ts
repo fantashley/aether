@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { MatrixClient, Room } from "matrix-js-sdk";
-import { roomsInSpace, topLevelSpaces } from "./spaces";
+import { leaveSpace, roomsInSpace, spaceLeavePlan, topLevelSpaces } from "./spaces";
 
 interface Spec {
   space?: boolean;
@@ -84,5 +84,79 @@ describe("spaces", () => {
       "!b": { space: true, membership: "invite", children: { "!secret": ["hs"] } },
     });
     expect([...roomsInSpace(c, "!a")]).toEqual([]);
+  });
+});
+
+describe("leaving a space", () => {
+  const v = ["hs"];
+  const specs = (): Record<string, Spec & { children?: Record<string, string[]> }> => ({
+    "!work": { space: true, children: { "!eng": v, "!lunch": v, "!shared": v, "!left": v, "!invited": v } },
+    "!eng": { space: true, children: { "!build": v } },
+    "!lunch": {},
+    "!shared": {},
+    "!left": { membership: "leave" },
+    "!invited": { membership: "invite" },
+    "!build": {},
+    "!home": { space: true, children: { "!shared": v } },
+  });
+  const withLeave = (specsNow: Record<string, Spec>, fail: string[] = []) => {
+    const c = fakeClient(specsNow);
+    const leave = vi.fn(async (id: string) => {
+      if (fail.includes(id)) throw new Error("nope");
+      return {};
+    });
+    Object.assign(c, { leave });
+    return { c, leave, left: () => leave.mock.calls.map((x) => x[0]) };
+  };
+
+  it("could also leave the rooms you're in and subspaces, but not ones another of your spaces holds, invitations, or rooms you've left", () => {
+    const plan = spaceLeavePlan(fakeClient(specs()), "!work");
+    expect(plan.rooms.map((r) => r.roomId).sort()).toEqual(["!build", "!lunch"]);
+    expect(plan.subspaces.map((r) => r.roomId)).toEqual(["!eng"]);
+  });
+
+  it("leaves just the space, or the rooms agreed to first, and says how each went", async () => {
+    const { c, left, leave } = withLeave(specs(), ["!lunch"]);
+    expect(await leaveSpace(c, "!work", [])).toEqual({ left: [], failed: [], spaceLeft: true });
+    expect(left()).toEqual(["!work"]);
+    leave.mockClear();
+    expect(await leaveSpace(c, "!work", ["!build", "!eng", "!lunch"])).toEqual({ left: ["!build", "!eng"], failed: ["!lunch"], spaceLeft: true });
+    expect(left().at(-1)).toBe("!work");
+  });
+
+  it("never leaves what wasn't agreed to, or what another space now holds", async () => {
+    const now = specs();
+    // Since the dialog opened: a new room in the space, and !home now holds !lunch too.
+    now["!work"].children!["!new"] = v;
+    now["!new"] = {};
+    now["!home"].children!["!lunch"] = v;
+    const { c, left } = withLeave(now);
+    await leaveSpace(c, "!work", ["!build", "!eng", "!lunch"]);
+    expect(left().sort()).toEqual(["!build", "!eng", "!work"]);
+  });
+
+  it("when the space itself can't be left, still says what was", async () => {
+    const { c } = withLeave(specs(), ["!work"]);
+    expect(await leaveSpace(c, "!work", ["!eng", "!build"])).toEqual({ left: ["!eng", "!build"], failed: [], spaceLeft: false });
+  });
+
+  it("keeps a room held by a subspace that wasn't agreed to, as that subspace stays", async () => {
+    const now = specs();
+    // Since the dialog offered !lunch: a new subspace in !work that also holds it.
+    now["!work"].children!["!new-sub"] = v;
+    now["!new-sub"] = { space: true, children: { "!lunch": v } };
+    const { c, left } = withLeave(now);
+    await leaveSpace(c, "!work", ["!build", "!eng", "!lunch"]);
+    expect(left().sort()).toEqual(["!build", "!eng", "!work"]);
+    // Planned with only some subspaces going, the others keep their rooms.
+    expect(spaceLeavePlan(c, "!work", new Set()).rooms.map((r) => r.roomId)).toEqual([]);
+  });
+
+  it("keeps a subspace another space you stay in also holds, and its rooms", () => {
+    const now = specs();
+    now["!home"].children!["!eng"] = v;
+    const plan = spaceLeavePlan(fakeClient(now), "!work");
+    expect(plan.subspaces).toEqual([]);
+    expect(plan.rooms.map((r) => r.roomId)).toEqual(["!lunch"]);
   });
 });

@@ -1,5 +1,12 @@
+import { useCallback, useRef, useState } from "react";
 import type { Room } from "matrix-js-sdk";
 import { RoomAvatar } from "./Avatar";
+import { ContextMenu } from "./ContextMenu";
+import { LeaveDialog } from "./LeaveDialog";
+import { hapticTap } from "./haptics";
+import { useLongPress } from "./useLongPress";
+import { useClient } from "../matrix/hooks";
+import { leaveSpace, spaceLeavePlan } from "../matrix/spaces";
 
 export interface SpaceItem {
   space: Room;
@@ -38,18 +45,117 @@ export function SpaceRail({ spaces, current, homeUnread, homeHighlight, onChoose
       </button>
       <span className="space-rail-rule" aria-hidden />
       {spaces.map((s) => (
-        <button
-          key={s.space.roomId}
-          className={`space-btn ${current === s.space.roomId ? "active" : ""}`}
-          onClick={() => onChoose(s.space.roomId)}
-          aria-pressed={current === s.space.roomId}
-          aria-label={s.unread ? `${s.name}, ${s.unread} unread` : s.name}
-          data-tip={s.name}
-        >
-          <RoomAvatar room={s.space} size={36} />
-          <Badge unread={s.unread} highlight={s.highlight} />
-        </button>
+        <SpaceButton key={s.space.roomId} item={s} active={current === s.space.roomId} onChoose={onChoose} />
       ))}
     </div>
+  );
+}
+
+/** A space on the rail: choose it, or right-click (press and hold) for its menu. */
+function SpaceButton({ item, active, onChoose }: { item: SpaceItem; active: boolean; onChoose(id: string | null): void }) {
+  const client = useClient();
+  const { space, name } = item;
+  const button = useRef<HTMLButtonElement>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; touch?: boolean } | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const longPress = useLongPress(
+    useCallback((at: { x: number; y: number }) => {
+      hapticTap();
+      setMenu({ ...at, touch: true });
+    }, []),
+  );
+  // Leaving: the dialog, what it could also leave, and how it's going.
+  // `rooms`: the rooms and subspaces the dialog offers to leave too, as shown.
+  const [leaving, setLeaving] = useState<{ rooms: string[]; alsoRooms: boolean; busy: boolean; error: string | null } | null>(null);
+  const offer = () => {
+    const { rooms, subspaces } = spaceLeavePlan(client, space.roomId);
+    return [...rooms, ...subspaces].map((r) => r.roomId);
+  };
+  const count = (n: number) => (n === 1 ? "1 of its rooms" : `${n} of its rooms`);
+
+  async function leave() {
+    if (!leaving) return;
+    setLeaving({ ...leaving, busy: true, error: null });
+    // Only what was shown and agreed to.
+    const { left, failed, spaceLeft } = await leaveSpace(client, space.roomId, leaving.alsoRooms ? leaving.rooms : []);
+    if (spaceLeft) {
+      setLeaving(null);
+      if (active) onChoose(null);
+      if (failed.length) window.alert(`Left ${name}, but couldn't leave ${count(failed.length)}. You can leave ${failed.length === 1 ? "it" : "them"} from the room list.`);
+      return;
+    }
+    // Still in the space: say what did happen, and offer only what's left of
+    // what was agreed (never those just left, whether or not sync has caught up).
+    const remaining = offer().filter((id) => leaving.rooms.includes(id) && !left.includes(id));
+    const done = left.length ? ` You've left ${count(left.length)}.` : "";
+    const notDone = failed.length ? ` Couldn't leave ${count(failed.length)}.` : "";
+    setLeaving({ rooms: remaining, alsoRooms: leaving.alsoRooms && remaining.length > 0, busy: false, error: `Couldn't leave the space.${done}${notDone} Try again.` });
+  }
+
+  return (
+    <>
+      <button
+        ref={button}
+        className={`space-btn ${active ? "active" : ""}`}
+        onClick={() => onChoose(space.roomId)}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          if (e.clientX === 0 && e.clientY === 0) {
+            // From the keyboard (the menu key, Shift+F10): beside the button.
+            const r = e.currentTarget.getBoundingClientRect();
+            setMenu({ x: r.right + 4, y: r.top });
+          } else setMenu({ x: e.clientX, y: e.clientY });
+        }}
+        {...longPress}
+        aria-pressed={active}
+        aria-haspopup="menu"
+        aria-label={item.unread ? `${name}, ${item.unread} unread` : name}
+        data-tip={name}
+      >
+        <RoomAvatar room={space} size={36} />
+        <Badge unread={item.unread} highlight={item.highlight} />
+      </button>
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          touch={menu.touch}
+          label={`${name} options`}
+          onClose={closeMenu}
+          returnFocus={button.current}
+          items={[
+            {
+              label: "Leave space…",
+              danger: true,
+              onSelect: () => {
+                setLeaving({ rooms: offer(), alsoRooms: false, busy: false, error: null });
+              },
+            },
+          ]}
+        />
+      )}
+      {leaving && (
+        <LeaveDialog
+          name={name}
+          text="You'll leave the space. Unless you leave them too, you stay in its rooms, and they show under Home."
+          busy={leaving.busy}
+          error={leaving.error}
+          onCancel={() => setLeaving(null)}
+          onLeave={() => void leave()}
+        >
+          {leaving.rooms.length > 0 && (
+            <label className="dialog-check">
+              <input
+                type="checkbox"
+                checked={leaving.alsoRooms}
+                disabled={leaving.busy}
+                onChange={(e) => setLeaving({ ...leaving, alsoRooms: e.target.checked })}
+              />
+              Also leave its {leaving.rooms.length === 1 ? "room" : `${leaving.rooms.length} rooms`} you're in (rooms another of your spaces holds stay)
+            </label>
+          )}
+        </LeaveDialog>
+      )}
+    </>
   );
 }
