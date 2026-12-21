@@ -3,7 +3,8 @@ import { eventAt, landingIndex } from "../matrix/jump";
 import { JumpDateDialog, JumpMenu } from "./JumpToDate";
 import { quoteText } from "../matrix/quote";
 import { roomDisplayName, useRoomNames } from "../matrix/roomName";
-import { Direction, EventType, KnownMembership, RoomEvent, TimelineWindow, type MatrixEvent, type Room } from "matrix-js-sdk";
+import { Direction, EventType, KnownMembership, RoomEvent, type MatrixEvent, type Room } from "matrix-js-sdk";
+import { liveView, newView, pageView } from "../matrix/timelineView";
 import { useClient, useTimeline, useTypingMembers } from "../matrix/hooks";
 import { canEdit, editableBody, describeState, formatDay, sameDay, timelineKind } from "../matrix/events";
 import { RoomAvatar } from "./Avatar";
@@ -17,31 +18,24 @@ import { ErrorBoundary } from "./ErrorBoundary";
 
 const GROUP_WINDOW_MS = 5 * 60_000;
 
-/** Events a window holds at most; the SDK drops the far end beyond it. */
-const WINDOW_LIMIT = 2000;
-
 export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
   const client = useClient();
   useRoomNames();
   const name = roomDisplayName(client, room);
-  // The timeline is read through a window (the SDK's TimelineWindow, as
-  // Element does): at the live end normally, or around the message a jump
-  // found. Scrolling moves it along linked stretches of history either
-  // way; reaching the live end is simply the present again. Each jump
-  // loads a window of its own, shown once ready. (The SDK's window adds a
-  // listener to the room it never removes: one per jump and per return to
-  // the latest, which is fine.)
-  const liveWindow = useCallback(() => {
-    const w = new TimelineWindow(client, room.getUnfilteredTimelineSet(), { windowLimit: WINDOW_LIMIT });
-    // Without an event, load() reads the live timeline at once.
-    void w.load(undefined, 60);
-    return w;
-  }, [client, room]);
-  const [win, setWin] = useState(liveWindow);
+  // The timeline is read through a view (see timelineView.ts): at the live
+  // end normally, or around the message a jump found. Scrolling moves it
+  // along linked stretches of history either way; paging up to the live end
+  // is simply the present again. Each jump loads a view of its own, shown
+  // once ready; a view is disposed once replaced.
+  const [view, setView] = useState(() => liveView(client, room));
+  useEffect(() => () => view.dispose(), [view]);
   const [version, bump] = useReducer((n: number) => n + 1, 0);
-  const events = useTimeline(client, room, win, version);
-  // At the present: nothing newer to read (the window ends at the live end).
-  const atPresent = !win.canPaginate(Direction.Forward);
+  const events = useTimeline(client, room, view, version);
+  // At the present: following the live end.
+  const atPresent = view.following;
+  // The view on screen, for loads that finish after it's been replaced.
+  const shownView = useRef(view);
+  shownView.current = view;
   // The event a jump found; it lands on the first message from there.
   const [landing, setLanding] = useState<string | null>(null);
   // Each jump (and each return to the latest) supersedes any still loading.
@@ -86,46 +80,27 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
   const closeSearch = useCallback(() => setShowSearch(false), []);
   const scroller = useRef<HTMLDivElement>(null);
 
-  const canLoadOlder = win.canPaginate(Direction.Backward);
-
-  /**
-   * Moves the window a page: true if it moved; false if there's nothing
-   * more that way; "stalled" if the SDK gave up asking (it stops after a
-   * few requests that bring nothing new) though more may be there.
-   */
-  const page = useCallback(async (w: TimelineWindow, dir: Direction): Promise<boolean | "stalled"> => {
-    const edge = () => {
-      const evs = w.getEvents();
-      return `${evs[0]?.getId()}|${evs[evs.length - 1]?.getId()}|${evs.length}`;
-    };
-    const before = edge();
-    const moved = w.canPaginate(dir) && (await w.paginate(dir, 40));
-    if (moved && edge() !== before) return true;
-    return w.canPaginate(dir) ? "stalled" : false;
-  }, []);
+  const canLoadOlder = view.window.canPaginate(Direction.Backward);
 
   const loadOlder = useCallback(
     async (retry = false) => {
       if (loadingOlder || !canLoadOlder || (olderFailed && !retry)) return;
-      const w = win;
+      const v = view;
       setOlderFailed(false);
       setLoadingOlder(true);
       try {
-        const r = await page(w, Direction.Backward);
-        if (w !== shownWin.current) return;
+        const r = await pageView(room, v, Direction.Backward);
+        if (v !== shownView.current) return;
         if (r === "stalled") setOlderFailed(true);
         bump();
       } catch {
-        if (w === shownWin.current) setOlderFailed(true);
+        if (v === shownView.current) setOlderFailed(true);
       } finally {
         setLoadingOlder(false);
       }
     },
-    [win, page, loadingOlder, canLoadOlder, olderFailed],
+    [room, view, loadingOlder, canLoadOlder, olderFailed],
   );
-  // The window on screen, for loads that finish after it's been replaced.
-  const shownWin = useRef(win);
-  shownWin.current = win;
 
   // Away from the present, newer messages load as you near the bottom.
   const [loadingNewer, setLoadingNewer] = useState(false);
@@ -133,33 +108,41 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
   const loadNewer = useCallback(
     async (retry = false) => {
       if (atPresent || loadingNewer || (newerFailed && !retry)) return;
-      const w = win;
+      const v = view;
       setNewerFailed(false);
       setLoadingNewer(true);
       try {
-        const r = await page(w, Direction.Forward);
-        if (w !== shownWin.current) return;
+        const r = await pageView(room, v, Direction.Forward);
+        if (v !== shownView.current) return;
+        if (r === "caught-up") {
+          // Read up to date, with the live end past a gap: carry on from
+          // the live timeline (what's on screen stays put if it's there).
+          setView(liveView(client, room));
+          return;
+        }
         // Stalled: stop loading by itself until the person asks again.
         if (r === "stalled") setNewerFailed(true);
         bump();
       } catch {
-        if (w === shownWin.current) setNewerFailed(true);
+        if (v === shownView.current) setNewerFailed(true);
       } finally {
         setLoadingNewer(false);
       }
     },
-    [win, page, atPresent, loadingNewer, newerFailed],
+    [client, room, view, atPresent, loadingNewer, newerFailed],
   );
 
-  // Away from the bottom, what's on screen stays put as rows come and go
-  // (pages loading below, new messages, decryption, edits): the lowest row
-  // in view is noted after each change and each scroll, and put back where
-  // it was after the next render. At the bottom, the scroller stays there.
+  // What's on screen stays put as rows come and go (pages loading below,
+  // new messages, decryption, edits): the lowest row in view is noted after
+  // each change and each scroll, and put back where it was after the next
+  // render. Only at the bottom of the present does the view follow the
+  // bottom instead, as new messages arrive; in history it stays on what's
+  // shown even at the bottom, so a page loading below doesn't skip past.
   const anchor = useRef<{ id: string; top: number } | null>(null);
   const noteAnchor = useCallback(() => {
     const el = scroller.current;
     anchor.current = null;
-    if (!el || Math.abs(el.scrollTop) <= 80) return;
+    if (!el || (shownView.current.following && Math.abs(el.scrollTop) <= 80)) return;
     const bottom = el.getBoundingClientRect().bottom;
     const rows = el.querySelectorAll<HTMLElement>(".timeline > [id]");
     for (let i = rows.length - 1; i >= 0; i--) {
@@ -188,14 +171,23 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
       try {
         const id = await eventAt(client, room, ts);
         if (gen !== jumpGen.current) return;
-        // A window of its own, so a slower earlier jump never touches the one shown.
-        const w = new TimelineWindow(client, room.getUnfilteredTimelineSet(), { windowLimit: WINDOW_LIMIT });
-        await w.load(id ?? undefined, 60);
-        if (gen !== jumpGen.current) return;
+        // A view of its own, so a slower earlier jump never touches the one shown.
+        const v = id ? newView(client, room) : liveView(client, room);
+        try {
+          if (id) await v.window.load(id, 60);
+        } catch (err) {
+          v.dispose();
+          throw err;
+        }
+        if (gen !== jumpGen.current) {
+          v.dispose();
+          return;
+        }
+        v.following = v.following || !v.window.canPaginate(Direction.Forward);
         anchor.current = null;
         setOlderFailed(false);
         setNewerFailed(false);
-        setWin(w);
+        setView(v);
         if (id) setLanding(id);
         // Nothing since then: the latest messages are the closest.
         else requestAnimationFrame(() => scroller.current?.scrollTo({ top: 0 }));
@@ -215,21 +207,22 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
     setOlderFailed(false);
     setNewerFailed(false);
     anchor.current = null;
-    setWin(liveWindow());
+    setView(liveView(client, room));
     requestAnimationFrame(() => scroller.current?.scrollTo({ top: 0, behavior: "smooth" }));
-  }, [liveWindow]);
+  }, [client, room]);
 
-  // A gap in the live timeline (the SDK starts a new one): at the present,
-  // read the new live timeline.
+  // A gap in the live timeline (the SDK starts a new one): a view that was
+  // following the live end moves to the new one. (The old timeline now has
+  // a forward token, so whether it was following is what's remembered.)
   useEffect(() => {
     const onReset = (r: Room | undefined) => {
-      if (r?.roomId === room.roomId && !shownWin.current.canPaginate(Direction.Forward)) setWin(liveWindow());
+      if (r?.roomId === room.roomId && shownView.current.following) setView(liveView(client, room));
     };
     client.on(RoomEvent.TimelineReset, onReset);
     return () => {
       client.off(RoomEvent.TimelineReset, onReset);
     };
-  }, [client, room, liveWindow]);
+  }, [client, room]);
 
   // Sending from history goes back to the latest, where the message shows.
   useEffect(() => {

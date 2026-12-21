@@ -43,13 +43,16 @@ const { lookups, windows, next, released, FakeWindow, msg, lenient } = vi.hoiste
   const lookups: { ts: number; resolve(id: string | null): void }[] = [];
   const windows: InstanceType<typeof FakeWindow>[] = [];
   // Newer pages the next jump's window will have; null: always "more", never
-  // arriving (the SDK giving up). `hold`: its load waits until released.
-  const next: { forward: MatrixEvent[][] | null; hold: boolean } = { forward: [], hold: false };
+  // arriving (the SDK giving up, its token moving on); "caught-up": the
+  // server says nothing follows (its token stays). `hold`: its load waits
+  // until released.
+  const next: { forward: MatrixEvent[][] | null | "caught-up"; hold: boolean } = { forward: [], hold: false };
   const released: (() => void)[] = [];
   const liveEvents = () => [msg("$live1"), msg("$live2")];
   class FakeWindow {
     events: MatrixEvent[] = [];
-    forward: MatrixEvent[][] | null = [];
+    forward: MatrixEvent[][] | null | "caught-up" = [];
+    token = 1;
     constructor() {
       windows.push(this);
     }
@@ -61,7 +64,7 @@ const { lookups, windows, next, released, FakeWindow, msg, lenient } = vi.hoiste
       }
       const fill = () => {
         this.events = [msg(`${id}`), msg(`${id}-next`)];
-        this.forward = next.forward === null ? null : next.forward.map((p) => [...p]);
+        this.forward = Array.isArray(next.forward) ? next.forward.map((p) => [...p]) : next.forward;
       };
       if (!next.hold) {
         fill();
@@ -76,11 +79,15 @@ const { lookups, windows, next, released, FakeWindow, msg, lenient } = vi.hoiste
       return false;
     }
     canPaginate(dir: string) {
-      return dir === "f" && (this.forward === null || this.forward.length > 0);
+      return dir === "f" && (!Array.isArray(this.forward) || this.forward.length > 0);
     }
     async paginate(dir: string) {
-      if (dir !== "f" || this.forward === null) return false;
-      if (!this.forward.length) return false;
+      if (dir !== "f") return false;
+      if (this.forward === null) {
+        this.token += 1;
+        return false;
+      }
+      if (this.forward === "caught-up" || !this.forward.length) return false;
       this.events = [...this.events, ...this.forward.shift()!];
       return true;
     }
@@ -99,7 +106,14 @@ const live = [msg("$live1"), msg("$live2")];
 const room = lenient({
   roomId: "!r",
   getLiveTimeline: () => ({ getEvents: () => live, getPaginationToken: () => null }),
-  getUnfilteredTimelineSet: () => ({}),
+  getUnfilteredTimelineSet: () => ({
+    getTimelineForEvent: (id: string) => {
+      const w = windows.find((x) => x.events.some((e) => e.getId() === id));
+      return w ? { getPaginationToken: () => `t${w.token}` } : null;
+    },
+  }),
+  listeners: () => [],
+  off: () => undefined,
   hasEncryptionStateEvent: () => false,
   getMyMembership: () => "join",
   getMembers: () => [],
@@ -215,6 +229,39 @@ describe("jumping to a date", () => {
     expect(screen.getByText(/Couldn't load later messages/)).toBeTruthy();
     // Still in history: not taken to the latest.
     expect(latestButton()).toBeTruthy();
+  });
+
+  it("carries on from the live timeline once history has caught up to a gap", async () => {
+    next.forward = "caught-up";
+    show();
+    await jumpVia("Last week");
+    await act(async () => lookups[0].resolve("$found"));
+    await flush();
+    await flush();
+    expect(screen.queryByText(/Couldn't load later messages/)).toBeNull();
+    expect(screen.getByText("$live2")).toBeTruthy();
+    expect(latestButton()).toBeNull();
+  });
+
+  it("after a gap in the live timeline, a view following it moves to the new one; history stays", async () => {
+    next.forward = null; // stays in history
+    show();
+    expect(windows).toHaveLength(1);
+    // The SDK starts a new live timeline (and gives the old one a forward token).
+    windows[0].forward = null;
+    await act(async () => {
+      (client as unknown as EventEmitter).emit("Room.timelineReset", room);
+    });
+    expect(windows).toHaveLength(2);
+    await jumpVia("Last week");
+    await act(async () => lookups[0].resolve("$found"));
+    await flush();
+    const count = windows.length;
+    await act(async () => {
+      (client as unknown as EventEmitter).emit("Room.timelineReset", room);
+    });
+    expect(windows).toHaveLength(count);
+    expect(screen.getByText("$found")).toBeTruthy();
   });
 
   it("never sends a read receipt from history", async () => {

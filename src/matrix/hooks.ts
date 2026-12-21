@@ -1,7 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useReducer, useState } from "react";
 import {
   ClientEvent,
-  Direction,
   EventType,
   KnownMembership,
   MatrixEventEvent,
@@ -12,8 +11,8 @@ import {
   type MatrixClient,
   type MatrixEvent,
   type Room,
-  type TimelineWindow,
 } from "matrix-js-sdk";
+import { catchUp, type TimelineView } from "./timelineView";
 
 export const ClientContext = createContext<MatrixClient | null>(null);
 
@@ -124,11 +123,10 @@ export function useRoomList(client: MatrixClient): RoomSummary[] {
 
 /**
  * A room's timeline events, re-read whenever the room changes: the live
- * timeline, or what `window` holds (bump `version` when it moves). A
- * window takes in any newer events already loaded (new messages, at the
- * live end), so one at the present stays there.
+ * timeline, or what `view` holds (bump `version` when it moves). A view
+ * following the live end takes in new messages as they arrive.
  */
-export function useTimeline(client: MatrixClient, room: Room, window?: TimelineWindow | null, version = 0): MatrixEvent[] {
+export function useTimeline(client: MatrixClient, room: Room, view?: TimelineView | null, version = 0): MatrixEvent[] {
   const tick = useClientTick(
     client,
     [
@@ -150,12 +148,12 @@ export function useTimeline(client: MatrixClient, room: Room, window?: TimelineW
   );
   return useMemo(
     () => {
-      if (!window) return [...room.getLiveTimeline().getEvents()];
-      for (let i = 0; i < 50 && window.extend(Direction.Forward, 100); i++);
-      return window.getEvents();
+      if (!view) return [...room.getLiveTimeline().getEvents()];
+      catchUp(view);
+      return view.window.getEvents();
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [room, tick, window, version],
+    [room, tick, view, version],
   );
 }
 
