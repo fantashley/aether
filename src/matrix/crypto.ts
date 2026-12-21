@@ -1,6 +1,15 @@
 import { EventType, Method, type MatrixClient, type MatrixEvent } from "matrix-js-sdk";
 import { DecryptionFailureCode } from "matrix-js-sdk/lib/crypto-api";
-import { newCryptoKey, readSession, saveSession, withSessionLock, type Session } from "./storage";
+import {
+  markRetired,
+  newCryptoKey,
+  readSession,
+  retiredSessionIds,
+  saveSession,
+  unmarkRetired,
+  withSessionLock,
+  type Session,
+} from "./storage";
 
 // End-to-end encryption: one device's crypto store, who may use it, and when
 // it goes. The plan is in issue #9.
@@ -32,7 +41,9 @@ function fromBase64(b64: string): Uint8Array {
  * together agree on it. Null if the session is no longer the saved one.
  */
 export async function cryptoKeyFor(session: Session): Promise<Uint8Array | null> {
-  if (session.cryptoKey) return fromBase64(session.cryptoKey);
+  const saved = readSession();
+  if (!saved || saved.id !== session.id) return null;
+  if (saved.cryptoKey) return fromBase64(saved.cryptoKey);
   return withSessionLock(() => {
     const stored = readSession();
     if (!stored || stored.id !== session.id) return null;
@@ -125,17 +136,35 @@ export async function claimDevice(
   });
 }
 
+// Whether this browser has the session's store: told by listing IndexedDB
+// where the browser can, else by a marker set once the store first opened.
+const STORE_MARK = "aether.crypto.store.";
+
+export function markStoreOpened(sessionId: string) {
+  localStorage.setItem(STORE_MARK + sessionId, "1");
+}
+
+async function hasLocalStore(sessionId: string): Promise<boolean> {
+  if (typeof indexedDB !== "undefined" && typeof indexedDB.databases === "function") {
+    try {
+      const names = new Set((await indexedDB.databases()).map((d) => d.name));
+      return cryptoDatabases(sessionId).every((n) => names.has(n));
+    } catch {
+      // Fall back to the marker.
+    }
+  }
+  return localStorage.getItem(STORE_MARK + sessionId) === "1";
+}
+
 /**
- * Whether the session's crypto store is new here while the server already
- * has keys for its device: a token sign-in can reuse another app's device,
- * whose keys this browser doesn't have. Starting crypto would then present
- * new keys for a device others know by its old ones, so Aether doesn't.
- * Unknown (no IndexedDB listing) counts as no.
+ * Why crypto mustn't start for this device, or null if it may. With no
+ * store for it here, the server must have no keys for the device either:
+ * if it has, they belong to another app (a token sign-in reusing its
+ * device) or to a store this browser lost, and starting would present new
+ * keys for a device others know by its old ones.
  */
-export async function deviceKeysElsewhere(client: MatrixClient, session: Session): Promise<boolean> {
-  if (typeof indexedDB === "undefined" || typeof indexedDB.databases !== "function") return false;
-  const names = new Set((await indexedDB.databases()).map((d) => d.name));
-  if (cryptoDatabases(session.id).some((n) => names.has(n))) return false;
+export async function deviceCryptoBlocked(client: MatrixClient, session: Session): Promise<string | null> {
+  if (await hasLocalStore(session.id)) return null;
   const userId = session.userId;
   const deviceId = session.deviceId!;
   const res = await client.http.authedRequest<{ device_keys?: Record<string, Record<string, unknown>> }>(
@@ -144,27 +173,12 @@ export async function deviceKeysElsewhere(client: MatrixClient, session: Session
     undefined,
     { device_keys: { [userId]: [deviceId] } },
   );
-  return !!res.device_keys?.[userId]?.[deviceId];
+  if (!res.device_keys?.[userId]?.[deviceId]) return null;
+  return "This device's encryption keys aren't in this browser (it was signed in by another app, or its data was cleared). Sign out and in again to use encryption here.";
 }
 
 // ---------------------------------------------------------------------------
 // Deleting a retired device's store.
-
-const RETIRED_KEY = "aether.crypto.retired";
-
-function retiredIds(): string[] {
-  try {
-    const v = JSON.parse(localStorage.getItem(RETIRED_KEY) ?? "[]");
-    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
-function setRetired(ids: string[]) {
-  if (ids.length) localStorage.setItem(RETIRED_KEY, JSON.stringify(ids));
-  else localStorage.removeItem(RETIRED_KEY);
-}
 
 function deleteDatabase(name: string): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -185,14 +199,10 @@ function deleteDatabase(name: string): Promise<void> {
  * so a deletion that fails (or a closed tab) is retried at the next start.
  */
 export async function deleteCryptoStore(sessionId: string): Promise<void> {
-  setRetired([...new Set([...retiredIds(), sessionId])]);
+  markRetired(sessionId);
   await Promise.all(cryptoDatabases(sessionId).map(deleteDatabase));
-  setRetired(retiredIds().filter((id) => id !== sessionId));
-}
-
-/** Note a session as retired, for a tab that can't delete its store now (it doesn't own it). */
-export function retireCryptoStore(sessionId: string) {
-  setRetired([...new Set([...retiredIds(), sessionId])]);
+  localStorage.removeItem(STORE_MARK + sessionId);
+  unmarkRetired(sessionId);
 }
 
 /**
@@ -202,7 +212,7 @@ export function retireCryptoStore(sessionId: string) {
 export async function purgeRetiredCryptoStores(): Promise<void> {
   if (!canOwnDevices() || typeof indexedDB === "undefined") return;
   const current = readSession()?.id;
-  for (const id of retiredIds()) {
+  for (const id of retiredSessionIds()) {
     if (id === current) continue;
     await navigator.locks
       .request(lockName(id), { mode: "exclusive", ifAvailable: true }, async (lock) => {
@@ -238,9 +248,11 @@ export function undecryptedText(event: MatrixEvent, cryptoReady: boolean): strin
       case DecryptionFailureCode.OLM_UNKNOWN_MESSAGE_INDEX:
         return "Waiting for the key to this message. It may arrive from another of your devices.";
       case DecryptionFailureCode.HISTORICAL_MESSAGE_NO_KEY_BACKUP:
+        return "Sent before this device signed in. You have no key backup to get its key from.";
       case DecryptionFailureCode.HISTORICAL_MESSAGE_BACKUP_UNCONFIGURED:
+        return "Sent before this device signed in. Its key may be in your key backup, which this device can't open yet.";
       case DecryptionFailureCode.HISTORICAL_MESSAGE_WORKING_BACKUP:
-        return "Sent before this device signed in, and its key isn't in your key backup.";
+        return "Sent before this device signed in. This device doesn't have its key yet.";
       case DecryptionFailureCode.HISTORICAL_MESSAGE_USER_NOT_JOINED:
         return "Sent before you joined, so you don't have its key.";
       case DecryptionFailureCode.MEGOLM_KEY_WITHHELD:

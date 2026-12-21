@@ -6,12 +6,20 @@ import {
   cryptoDatabases,
   cryptoKeyFor,
   deleteCryptoStore,
-  deviceKeysElsewhere,
+  deviceCryptoBlocked,
+  markStoreOpened,
   purgeRetiredCryptoStores,
-  retireCryptoStore,
   undecryptedText,
 } from "./crypto";
-import { STORAGE_KEY, readSession, saveSession, type Session } from "./storage";
+import {
+  STORAGE_KEY,
+  clearSession,
+  markRetired as retireCryptoStore,
+  readSession,
+  retiredSessionIds,
+  saveSession,
+  type Session,
+} from "./storage";
 
 // Web Locks with names, `ifAvailable` and `signal`, granted in a later task like the real thing.
 function installNamedLocks() {
@@ -122,9 +130,10 @@ describe("session crypto key", () => {
     expect(await cryptoKeyFor(saved)).toEqual(a);
   });
 
-  it("gives no key for a session that is no longer the saved one", async () => {
+  it("gives no key for a session that is no longer the saved one, even one that had a key", async () => {
     saveSession({ ...base, id: "other" });
     expect(await cryptoKeyFor(base)).toBeNull();
+    expect(await cryptoKeyFor({ ...base, cryptoKey: btoa("k".repeat(32)) })).toBeNull();
     expect(readSession()?.cryptoKey).toBeUndefined();
   });
 });
@@ -188,22 +197,24 @@ describe("deleting a retired device's store", () => {
     await deleteCryptoStore("s1");
     expect(idb.deleted.sort()).toEqual(cryptoDatabases("s1").sort());
     expect([...idb.dbs].sort()).toEqual(cryptoDatabases("s2").sort());
-    expect(localStorage.getItem("aether.crypto.retired")).toBeNull();
+    expect(retiredSessionIds()).toEqual([]);
   });
 
   it("keeps a session whose deletion failed on the list, and a later start finishes it", async () => {
     installIndexedDB(cryptoDatabases("s1"), { failDelete: true });
     await expect(deleteCryptoStore("s1")).rejects.toThrow();
-    expect(JSON.parse(localStorage.getItem("aether.crypto.retired")!)).toEqual(["s1"]);
+    expect(retiredSessionIds()).toEqual(["s1"]);
 
     const idb = installIndexedDB(cryptoDatabases("s1"));
     await purgeRetiredCryptoStores();
     expect(idb.dbs.size).toBe(0);
-    expect(localStorage.getItem("aether.crypto.retired")).toBeNull();
+    expect(retiredSessionIds()).toEqual([]);
   });
 
   it("at start, leaves the saved session's store and any store a tab still owns", async () => {
     const idb = installIndexedDB([...cryptoDatabases("s1"), ...cryptoDatabases("s2"), ...cryptoDatabases("s3")]);
+    saveSession({ ...base, id: "s1" });
+    localStorage.clear(); // only the markers below
     saveSession({ ...base, id: "s1" });
     retireCryptoStore("s1");
     retireCryptoStore("s2");
@@ -211,33 +222,66 @@ describe("deleting a retired device's store", () => {
     const owner = await claimDevice("s2", { wait: false, onHandOver: () => {} });
     await purgeRetiredCryptoStores();
     expect([...idb.dbs].sort()).toEqual([...cryptoDatabases("s1"), ...cryptoDatabases("s2")].sort());
-    expect(JSON.parse(localStorage.getItem("aether.crypto.retired")!).sort()).toEqual(["s1", "s2"]);
+    expect(retiredSessionIds().sort()).toEqual(["s1", "s2"]);
     owner!.release();
   });
 });
 
-describe("a device whose keys belong to another app", () => {
+describe("retiring a device as its session goes", () => {
+  it("marks a session retired before it is cleared, or replaced by another", () => {
+    saveSession(base);
+    saveSession({ ...base, id: "s2" });
+    expect(retiredSessionIds()).toEqual(["s1"]);
+    clearSession("s2");
+    expect(retiredSessionIds().sort()).toEqual(["s1", "s2"]);
+  });
+
+  it("doesn't retire the saved session when another one's id is cleared, or when re-saved", () => {
+    saveSession(base);
+    saveSession({ ...base, accessToken: "refreshed" });
+    clearSession("someone-else");
+    expect(retiredSessionIds()).toEqual([]);
+    expect(readSession()?.accessToken).toBe("refreshed");
+  });
+});
+
+describe("a device whose keys aren't in this browser", () => {
   function clientWith(answer: unknown) {
     const authedRequest = vi.fn(async () => answer);
     return { client: { http: { authedRequest } } as unknown as MatrixClient, authedRequest };
   }
+  const withKeys = { device_keys: { [base.userId]: { DEV: { keys: {} } } } };
 
   it("is refused when this browser has no store and the server has keys for the device", async () => {
     installIndexedDB([]);
-    const { client, authedRequest } = clientWith({ device_keys: { [base.userId]: { DEV: { keys: {} } } } });
-    expect(await deviceKeysElsewhere(client, base)).toBe(true);
+    const { client, authedRequest } = clientWith(withKeys);
+    expect(await deviceCryptoBlocked(client, base)).toMatch(/aren't in this browser/);
     expect(authedRequest).toHaveBeenCalledWith("POST", "/keys/query", undefined, {
       device_keys: { [base.userId]: ["DEV"] },
     });
   });
 
-  it("is fine for a new device, and for a store this browser already has", async () => {
+  it("is fine for a new device, and for a store this browser has", async () => {
     installIndexedDB([]);
-    expect(await deviceKeysElsewhere(clientWith({ device_keys: { [base.userId]: {} } }).client, base)).toBe(false);
+    expect(await deviceCryptoBlocked(clientWith({ device_keys: { [base.userId]: {} } }).client, base)).toBeNull();
 
     installIndexedDB(cryptoDatabases(base.id));
-    const { client, authedRequest } = clientWith({ device_keys: { [base.userId]: { DEV: {} } } });
-    expect(await deviceKeysElsewhere(client, base)).toBe(false);
+    const { client, authedRequest } = clientWith(withKeys);
+    expect(await deviceCryptoBlocked(client, base)).toBeNull();
+    expect(authedRequest).not.toHaveBeenCalled();
+  });
+
+  it("counts half a store as none", async () => {
+    installIndexedDB([cryptoDatabases(base.id)[1]]);
+    expect(await deviceCryptoBlocked(clientWith(withKeys).client, base)).not.toBeNull();
+  });
+
+  it("asks the server when the browser can't list databases, unless the store was opened here before", async () => {
+    Object.defineProperty(globalThis, "indexedDB", { value: {}, configurable: true });
+    expect(await deviceCryptoBlocked(clientWith(withKeys).client, base)).not.toBeNull();
+    markStoreOpened(base.id);
+    const { client, authedRequest } = clientWith(withKeys);
+    expect(await deviceCryptoBlocked(client, base)).toBeNull();
     expect(authedRequest).not.toHaveBeenCalled();
   });
 });
@@ -255,7 +299,14 @@ describe("undecrypted messages", () => {
   it("says why a message can't be read", () => {
     expect(undecryptedText(failed(DecryptionFailureCode.MEGOLM_UNKNOWN_INBOUND_SESSION_ID), true)).toMatch(/Waiting/);
     expect(undecryptedText(failed(DecryptionFailureCode.HISTORICAL_MESSAGE_NO_KEY_BACKUP), true)).toMatch(
-      /before this device/,
+      /no key backup/,
+    );
+    // A backup this device can't open yet, or hasn't checked, may still have the key.
+    expect(undecryptedText(failed(DecryptionFailureCode.HISTORICAL_MESSAGE_BACKUP_UNCONFIGURED), true)).toMatch(
+      /may be in your key backup/,
+    );
+    expect(undecryptedText(failed(DecryptionFailureCode.HISTORICAL_MESSAGE_WORKING_BACKUP), true)).not.toMatch(
+      /isn't in|no key backup/,
     );
     expect(undecryptedText(failed(DecryptionFailureCode.MEGOLM_KEY_WITHHELD), true)).toMatch(/didn't share/);
     expect(undecryptedText(failed(DecryptionFailureCode.UNKNOWN_ERROR), true)).toMatch(/couldn't be decrypted/);

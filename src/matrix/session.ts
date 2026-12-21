@@ -2,14 +2,7 @@ import { AutoDiscovery, ClientEvent, HttpApiEvent, SyncState, createClient, type
 import type { ValidatedAuthMetadata } from "matrix-js-sdk";
 import { disposeMedia } from "./media";
 import { OAuthSetupError, OAuthTokens, discoverOAuth, haltClient, revokeOAuthSession } from "./oauth";
-import {
-  cryptoKeyFor,
-  cryptoPrefix,
-  deleteCryptoStore,
-  deviceKeysElsewhere,
-  retireCryptoStore,
-  setEncryptionUnavailable,
-} from "./crypto";
+import { cryptoKeyFor, cryptoPrefix, deviceCryptoBlocked, markStoreOpened, setEncryptionUnavailable } from "./crypto";
 import {
   STORAGE_KEY,
   clearSession,
@@ -132,10 +125,18 @@ const teardowns = new WeakMap<MatrixClient, () => void>();
  */
 export type CryptoMode = "owned" | { without: string };
 
+/** Thrown by startClient when it was stopped (its session ended, or `signal` aborted) before it finished. */
+export class StartStopped extends Error {
+  constructor() {
+    super("The client was stopped while starting.");
+  }
+}
+
 export async function startClient(
   session: Session,
   onLoggedOut: () => void,
   cryptoMode: CryptoMode = { without: "Encryption isn't running on this device." },
+  signal?: AbortSignal,
 ): Promise<MatrixClient> {
   let ended = false;
   const end = () => {
@@ -190,9 +191,17 @@ export async function startClient(
   window.addEventListener("storage", onStorage);
   teardowns.set(client, () => window.removeEventListener("storage", onStorage));
 
+  // Once the session has ended (or the caller gave up), nothing more starts:
+  // checked after every step, and a store opened meanwhile is closed again.
+  const fence = () => {
+    if (ended || signal?.aborted) throw new StartStopped();
+  };
   try {
-    await startCrypto(client, session, cryptoMode);
+    fence();
+    await startCrypto(client, session, cryptoMode, fence);
+    fence();
     await client.startClient({ initialSyncLimit: 30, lazyLoadMembers: true });
+    fence();
   } catch (err) {
     stopClient(client);
     throw err;
@@ -206,22 +215,22 @@ export async function startClient(
  * the reason recorded: encrypted rooms then can't be read or written, and
  * nothing is ever sent unencrypted into them (RoomView checks).
  */
-async function startCrypto(client: MatrixClient, session: Session, mode: CryptoMode) {
+async function startCrypto(client: MatrixClient, session: Session, mode: CryptoMode, fence: () => void) {
   if (mode !== "owned") return setEncryptionUnavailable(client, mode.without);
   if (!session.deviceId) {
     return setEncryptionUnavailable(client, "This sign-in has no device ID. Sign out and in again to use encryption.");
   }
   const storageKey = await cryptoKeyFor(session);
+  fence();
   if (!storageKey) return setEncryptionUnavailable(client, "This session has been replaced.");
   try {
-    if (await deviceKeysElsewhere(client, session)) {
-      return setEncryptionUnavailable(
-        client,
-        "This sign-in uses a device whose encryption keys belong to another app. Sign in with your password or your homeserver's sign-in page to use encryption here.",
-      );
-    }
+    const blocked = await deviceCryptoBlocked(client, session);
+    fence();
+    if (blocked) return setEncryptionUnavailable(client, blocked);
     await client.initRustCrypto({ cryptoDatabasePrefix: cryptoPrefix(session.id), storageKey });
+    markStoreOpened(session.id);
   } catch (err) {
+    if (err instanceof StartStopped) throw err;
     setEncryptionUnavailable(client, `Encryption couldn't start: ${(err as Error).message ?? err}`);
   }
 }
@@ -237,22 +246,14 @@ export function stopClient(client: MatrixClient) {
  * Forget a session locally: stop syncing, drop cached media, and clear the
  * saved session if it is still this one (another tab may have signed in since).
  */
-export async function endSessionLocally(
-  client: MatrixClient | null,
-  sessionId: string,
-  ownsDevice = false,
-): Promise<void> {
+export async function endSessionLocally(client: MatrixClient | null, sessionId: string): Promise<void> {
   if (client) {
     stopClient(client);
     disposeMedia(client);
   }
+  // Clearing marks the device retired; its store is deleted by the tab that
+  // owns it (App), or at a later start.
   await withSessionLock(() => clearSession(sessionId));
-  // The device is gone with the session, and so is its crypto store: deleted
-  // here by the tab that owns it (before it lets go), or noted for the tab
-  // that does, or for the next start. Key backup and secret storage stay on
-  // the server.
-  if (ownsDevice) await deleteCryptoStore(sessionId).catch(() => {});
-  else retireCryptoStore(sessionId);
 }
 
 /**
@@ -260,7 +261,7 @@ export async function endSessionLocally(
  * Resolves only once the saved session is gone, whether or not the server
  * could be reached.
  */
-export async function signOut(client: MatrixClient | null, session: Session, ownsDevice = false): Promise<void> {
+export async function signOut(client: MatrixClient | null, session: Session): Promise<void> {
   try {
     if (session.oauth) {
       if (client) stopClient(client);
@@ -269,6 +270,6 @@ export async function signOut(client: MatrixClient | null, session: Session, own
       await client.logout(true);
     }
   } finally {
-    await endSessionLocally(client, session.id, ownsDevice);
+    await endSessionLocally(client, session.id);
   }
 }

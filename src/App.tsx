@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { MatrixClient } from "matrix-js-sdk";
 import { ClientContext } from "./matrix/hooks";
 import {
+  StartStopped,
   endSessionLocally,
   loadSession,
   signOut,
@@ -10,7 +11,8 @@ import {
   type CryptoMode,
   type Session,
 } from "./matrix/session";
-import { canOwnDevices, claimDevice, type DeviceLock } from "./matrix/crypto";
+import { canOwnDevices, claimDevice, deleteCryptoStore, type DeviceLock } from "./matrix/crypto";
+import { STORAGE_KEY, readSession } from "./matrix/storage";
 import { Login } from "./components/Login";
 import { Shell } from "./components/Shell";
 
@@ -24,7 +26,6 @@ export function App({ finishingSignIn }: { finishingSignIn: Promise<Session> | n
   // Another tab owns this session's device (see crypto.ts), and "take" asks it to hand over.
   const [elsewhere, setElsewhere] = useState(false);
   const [claim, setClaim] = useState<"try" | "take">("try");
-  const ownsDevice = useRef(false);
 
   // Back from browser sign-in: main.tsx already started finishing it.
   useEffect(() => {
@@ -48,50 +49,96 @@ export function App({ finishingSignIn }: { finishingSignIn: Promise<Session> | n
     };
   }, [finishingSignIn]);
 
+  // The running session's shutdown steps, for sign-out from the UI.
+  const signOutRef = useRef<(() => Promise<void>) | null>(null);
+
   useEffect(() => {
     if (!session) return;
-    let active: MatrixClient | null = null;
-    let starting: Promise<unknown> | null = null;
+    const id = session.id;
     let lock: DeviceLock | null = null;
-    let cancelled = false;
+    let starting: Promise<MatrixClient> | null = null;
+    let active: MatrixClient | null = null;
+    let gone = false; // This effect's session is over here: no more UI updates from it.
     const abort = new AbortController();
     setStartError(null);
     setElsewhere(false);
 
-    const loggedOut = () => {
-      if (cancelled) return;
-      cancelled = true;
-      // Let go of the device only once its store is deleted.
-      const owned = lock;
-      lock = null;
-      ownsDevice.current = false;
-      void endSessionLocally(active, session.id, !!owned).finally(() => owned?.release());
-      setClient(null);
-      setNotice("Your session has ended (signed out elsewhere, or the token expired). Sign in again.");
-      setSession(null);
+    // Everything that stops this tab's use of the session runs in this one
+    // chain, in order: hand-over, sign-out, the session ending, unmounting.
+    // So the device can't change hands while its store is being deleted.
+    let chain: Promise<void> = Promise.resolve();
+    const step = (fn: () => Promise<void>): Promise<void> => (chain = chain.then(fn).catch(() => {}));
+
+    // Stop the client, waiting for a start under way to settle first, so the
+    // crypto store is closed when this resolves. (Awaits startClient's own
+    // promise, never a handler of it, so a handler may call this.)
+    const stop = async (): Promise<MatrixClient | null> => {
+      abort.abort();
+      const c = active ?? (await starting?.catch(() => null)) ?? null;
+      starting = null;
+      active = null;
+      if (c) stopClient(c);
+      if (!gone) setClient(null);
+      return c;
     };
 
-    // Another tab asked for the device: stop here, store closed, before it's handed over.
-    const handOver = async () => {
-      cancelled = true;
-      await starting?.catch(() => {});
-      if (active) stopClient(active);
-      active = null;
+    const letGo = () => {
+      lock?.release();
       lock = null;
-      ownsDevice.current = false;
-      setClient(null);
-      setElsewhere(true);
     };
+
+    // The session is over here: stopped, cleared locally (`remote` also signs
+    // out at the server first), and this device's store deleted if this tab
+    // owns it, before the lock goes.
+    let ending = false;
+    const end = (remote: boolean, notice: string | null) => {
+      if (ending) return chain;
+      ending = true;
+      return step(async () => {
+        const c = await stop();
+        if (remote) await signOut(c, session).catch(() => {});
+        else await endSessionLocally(c, id);
+        if (lock) await deleteCryptoStore(id).catch(() => {});
+        letGo();
+        if (gone) return;
+        gone = true;
+        setNotice(notice);
+        setSession(null);
+      });
+    };
+    const loggedOut = () => {
+      void end(false, "Your session has ended (signed out elsewhere, or the token expired). Sign in again.");
+    };
+    signOutRef.current = () => end(true, null);
+
+    // Another tab asked for the device: stop here, store closed, then let go.
+    const handOver = () =>
+      step(async () => {
+        if (!lock) return;
+        await stop();
+        letGo();
+        if (!gone) setElsewhere(true);
+      });
+
+    // Without a client running here (waiting, or showing "open in another
+    // tab"), notice the session being signed out or replaced in another tab.
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== STORAGE_KEY && e.key !== null) return;
+      const stored = readSession();
+      if (!stored || stored.id !== id) loggedOut();
+    };
+    window.addEventListener("storage", onStorage);
 
     const start = (mode: CryptoMode) => {
-      starting = startClient(session, loggedOut, mode).then(
+      starting = startClient(session, loggedOut, mode, abort.signal);
+      starting.then(
         (c) => {
-          if (cancelled) return stopClient(c);
+          if (abort.signal.aborted) return; // stop() has it.
           active = c;
           setClient(c);
         },
         (err: { errcode?: string; message?: string }) => {
-          if (cancelled) return;
+          if (abort.signal.aborted || err instanceof StartStopped) return;
           if (err?.errcode === "M_UNKNOWN_TOKEN") return loggedOut();
           setStartError(err?.message ?? "Couldn't start the client.");
         },
@@ -101,40 +148,40 @@ export function App({ finishingSignIn }: { finishingSignIn: Promise<Session> | n
     if (!canOwnDevices()) {
       start({ without: "This browser can't coordinate Aether's tabs (no Web Locks), so encryption is off." });
     } else {
-      claimDevice(session.id, { wait: claim === "take", onHandOver: handOver, signal: abort.signal }).then(
+      claimDevice(id, { wait: claim === "take", onHandOver: handOver, signal: abort.signal }).then(
         (l) => {
-          if (cancelled) return l?.release();
+          if (abort.signal.aborted || ending) return l?.release();
           if (!l) return setElsewhere(true);
           lock = l;
-          ownsDevice.current = true;
+          // Signed out or replaced while this tab waited: don't start with it.
+          const stored = readSession();
+          if (!stored || stored.id !== id) return loggedOut();
           start("owned");
         },
         (err: Error) => {
-          if (cancelled || err?.name === "AbortError") return;
+          if (abort.signal.aborted || err?.name === "AbortError") return;
           setStartError(err?.message ?? "Couldn't claim this device.");
         },
       );
     }
 
     return () => {
-      cancelled = true;
-      abort.abort();
-      if (active) stopClient(active);
+      gone = true;
+      window.removeEventListener("storage", onStorage);
+      signOutRef.current = null;
       setClient(null);
-      ownsDevice.current = false;
-      // A start still under way stops its client when it finishes (see start):
-      // only then is the crypto store closed, and the device free for the next owner.
-      const owned = lock;
-      lock = null;
-      void Promise.resolve(starting)
-        .catch(() => {})
-        .finally(() => owned?.release());
+      void step(async () => {
+        await stop();
+        letGo();
+      });
     };
   }, [session, attempt, claim]);
 
   // Sign out even when the homeserver can't be reached: the local session goes regardless.
   const signOutHere = async () => {
-    if (session) await signOut(client, session, ownsDevice.current).catch(() => {});
+    const run = signOutRef.current;
+    if (run) await run();
+    else if (session) await signOut(client, session).catch(() => {});
     setNotice(null);
     setSession(null);
   };

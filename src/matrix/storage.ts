@@ -128,6 +128,9 @@ export function loadSession(): Session | null {
 }
 
 export function saveSession(session: Session) {
+  // A different session saved over this one retires its device (see below).
+  const current = readSession();
+  if (current && current.id !== session.id) markRetired(current.id);
   localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
 }
 
@@ -140,5 +143,31 @@ export function clearSession(id?: string) {
     const current = readSession();
     if (current && current.id !== id) return;
   }
+  const current = readSession();
+  if (current) markRetired(current.id);
   localStorage.removeItem(STORAGE_KEY);
+}
+
+// A session that is signed out or replaced leaves a device whose crypto store
+// must go (crypto.ts). It is marked retired here, before the record goes, so
+// that a tab closed at the wrong moment leaves a marker, not an orphan. One
+// key per session, so tabs marking and unmarking at once can't lose a marker.
+
+const RETIRED_PREFIX = "aether.crypto.retired.";
+
+export function markRetired(sessionId: string) {
+  localStorage.setItem(RETIRED_PREFIX + sessionId, "1");
+}
+
+export function unmarkRetired(sessionId: string) {
+  localStorage.removeItem(RETIRED_PREFIX + sessionId);
+}
+
+export function retiredSessionIds(): string[] {
+  const ids: string[] = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (k?.startsWith(RETIRED_PREFIX)) ids.push(k.slice(RETIRED_PREFIX.length));
+  }
+  return ids;
 }

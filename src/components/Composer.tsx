@@ -83,14 +83,17 @@ export function Composer({ room, replyTo, onCancelReply }: Props) {
     e.target.value = "";
     if (!f) return;
     setError(null);
-    // Nothing goes to the media repository in the clear from an encrypted
-    // room: by the room's state, or by what the SDK knows of it.
-    if (room.hasEncryptionStateEvent() || (await client.getCrypto()?.isEncryptionEnabledInRoom(room.roomId))) {
-      setError("Aether can't send attachments in encrypted rooms yet.");
-      return;
-    }
     setUploading(f.name);
     try {
+      // Nothing goes to the media repository in the clear from an encrypted
+      // room: by what the SDK knows of it, and by the room's state checked
+      // again right before uploading (it may have changed meanwhile). A
+      // failed check fails closed.
+      const sdkSays = await client.getCrypto()?.isEncryptionEnabledInRoom(room.roomId);
+      if (sdkSays || room.hasEncryptionStateEvent()) {
+        setError("Aether can't send attachments in encrypted rooms yet.");
+        return;
+      }
       const content_uri = await uploadFile(client, f);
       let content: RoomMessageEventContent;
       if (f.type.startsWith("image/")) {
