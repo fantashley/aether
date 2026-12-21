@@ -253,3 +253,55 @@ export function saveSpace(id: string | null) {
     // Not remembered, then.
   }
 }
+
+/** A room listed in a space's directory: one you may or may not be in. */
+export interface DirectoryRoom {
+  roomId: string;
+  name: string;
+  topic?: string;
+  members: number;
+  avatarUrl?: string;
+  alias?: string;
+  isSpace: boolean;
+  /** Servers to join it through, from its parent's m.space.child. */
+  via: string[];
+}
+
+/**
+ * One page of a space's rooms and subspaces, all levels down, from the
+ * server's space hierarchy: the space itself left out. `next` continues it.
+ * `routes` gathers, across pages, the servers each room can be joined
+ * through (a parent's link to it may have come on an earlier page): pass
+ * the same map for every page.
+ */
+export async function spaceDirectory(
+  client: MatrixClient,
+  spaceId: string,
+  routes: Map<string, string[]>,
+  from?: string,
+): Promise<{ rooms: DirectoryRoom[]; next?: string }> {
+  const page = await client.getRoomHierarchy(spaceId, 50, undefined, false, from);
+  for (const r of page.rooms) {
+    for (const child of r.children_state ?? []) {
+      const servers = (child.content as { via?: unknown }).via;
+      // An empty via is a removed link: it mustn't hide a route from another parent.
+      if (Array.isArray(servers) && servers.length && servers.every((v) => typeof v === "string") && !routes.has(child.state_key)) {
+        routes.set(child.state_key, servers);
+      }
+    }
+  }
+  const via = routes;
+  const rooms = page.rooms
+    .filter((r) => r.room_id !== spaceId)
+    .map((r) => ({
+      roomId: r.room_id,
+      name: r.name || r.canonical_alias || r.room_id,
+      topic: r.topic,
+      members: r.num_joined_members,
+      avatarUrl: r.avatar_url,
+      alias: r.canonical_alias,
+      isSpace: r.room_type === "m.space",
+      via: via.get(r.room_id) ?? [],
+    }));
+  return { rooms, next: page.next_batch };
+}
