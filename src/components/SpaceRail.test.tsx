@@ -194,6 +194,7 @@ describe("inviting people to a space from the rail", () => {
     menu();
     fireEvent.click(screen.getByRole("menuitem", { name: "Invite people…" }));
     const dialog = screen.getByRole("dialog", { name: "Invite to Work" });
+    expect(document.activeElement).toBe(dialog.querySelector("input"));
     fireEvent.change(dialog.querySelector("input")!, { target: { value: "@friend:hs" } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Invite" })));
     expect((inviteToRoom.mock.calls[0][1] as Room).roomId).toBe("!work");

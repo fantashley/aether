@@ -93,7 +93,7 @@ function MemberList({
   );
 }
 
-export function InviteForm({ room }: { room: Room }) {
+export function InviteForm({ room, autoFocus }: { room: Room; autoFocus?: boolean }) {
   const client = useClient();
   const [who, setWho] = useState("");
   const [busy, setBusy] = useState(false);
@@ -121,7 +121,7 @@ export function InviteForm({ room }: { room: Room }) {
       <label>
         Invite someone
         <span className="invite-row">
-          <input value={who} onChange={(e) => setWho(e.target.value)} placeholder="@name:server" spellCheck={false} disabled={busy} />
+          <input value={who} onChange={(e) => setWho(e.target.value)} placeholder="@name:server" spellCheck={false} disabled={busy} autoFocus={autoFocus} />
           <button className="btn btn-primary btn-sm" disabled={!who.trim() || busy}>
             {busy ? "Inviting…" : "Invite"}
           </button>
