@@ -73,7 +73,11 @@ export function watchNotifications(
   // Per room, the newest notification scheduled: one room shares one
   // notification (its tag), so an older message must never replace it,
   // even one that was waiting (for a name, or to decrypt) and is ready late.
-  const latest = new Map<string, { ts: number }>();
+  // "Newer" is the order messages arrived in the live timeline, not their
+  // timestamps, which another server's clock sets.
+  let arrivals = 0;
+  const arrival = new WeakMap<MatrixEvent, number>();
+  const latest = new Map<string, { n: number }>();
   const open = new Set<Notification>();
   // Encrypted events waiting for a successful decryption, with how to stop waiting.
   const waiting = new Map<MatrixEvent, () => void>();
@@ -98,8 +102,8 @@ export function watchNotifications(
     if (viewing(room)) return;
     seen.add(id);
     const prev = latest.get(room.roomId);
-    if (prev && event.getTs() < prev.ts) return;
-    const mine = { ts: event.getTs() };
+    const mine = { n: arrival.get(event) ?? ++arrivals };
+    if (prev && mine.n < prev.n) return;
     latest.set(room.roomId, mine);
     // A notification's title can't change once shown: while a 1:1's
     // display name is being looked up, wait briefly for it, then check
@@ -147,6 +151,7 @@ export function watchNotifications(
   ) => {
     // Only what arrives live while syncing: not history, nor the first sync's backlog.
     if (!room || toStart || removed || !data.liveEvent || client.getSyncState() !== SyncState.Syncing) return;
+    if (!arrival.has(event)) arrival.set(event, ++arrivals);
     if (event.isBeingDecrypted() || event.shouldAttemptDecryption() || event.isDecryptionFailure()) {
       awaitDecryption(event, room);
       return;

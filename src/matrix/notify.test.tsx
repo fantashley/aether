@@ -134,13 +134,27 @@ describe("watching", () => {
     stop();
   });
 
-  it("never shows an older message after a newer one in the same room", () => {
+  it("orders by arrival, so a message dated in the future doesn't silence the room", () => {
     const w = world();
     const stop = watchNotifications(w.client, { isViewing: () => false, onOpen: () => {} });
-    w.live(msg({ id: "$new", body: "newer", ts: NOW - 1000 }));
-    // An older one arriving late (it decrypted late, say).
-    w.live(msg({ id: "$old", body: "older", ts: NOW - 5000 }));
-    expect(FakeNotification.shown.map((n) => n.opts.body)).toEqual(["Bob: newer"]);
+    // From a server whose clock is a day ahead.
+    w.live(msg({ id: "$ahead", body: "from tomorrow", ts: NOW + 86_400_000 }));
+    w.live(msg({ id: "$now", body: "now", ts: NOW - 1000 }));
+    expect(FakeNotification.shown.map((n) => n.opts.body)).toEqual(["Bob: from tomorrow", "Bob: now"]);
+    stop();
+  });
+
+  it("never lets an earlier message that decrypts late replace a later one", () => {
+    const w = world();
+    const stop = watchNotifications(w.client, { isViewing: () => false, onOpen: () => {} });
+    const first = msg({ id: "$first", body: "first" });
+    let decrypting = true;
+    Object.assign(first, { isBeingDecrypted: () => decrypting });
+    w.live(first);
+    w.live(msg({ id: "$second", body: "second" }));
+    decrypting = false;
+    first.emit(MatrixEventEvent.Decrypted, first);
+    expect(FakeNotification.shown.map((n) => n.opts.body)).toEqual(["Bob: second"]);
     stop();
   });
 
