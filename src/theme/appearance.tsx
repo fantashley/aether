@@ -40,6 +40,9 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     root.style.setProperty("--font-display", FONTS.display);
     root.style.setProperty("--font-body", FONTS.body);
     root.style.setProperty("--text-scale", String(appearance.textScale));
+    // An installed app's title bar takes its color from theme-color.
+    const bg = theme.vars["--bg"];
+    if (bg) document.querySelector('meta[name="theme-color"]')?.setAttribute("content", bg);
     root.style.colorScheme = theme.scheme;
     root.dataset.layout = appearance.layout;
     root.dataset.theme = theme.id;
