@@ -97,6 +97,18 @@ describe("the message sheet", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("gives focus back to a message article (tabIndex -1, as Message renders it) when it closes", () => {
+    const article = document.createElement("article");
+    article.tabIndex = -1;
+    document.body.appendChild(article);
+    const { unmount } = render(
+      <MessageSheet sender="Ann" preview="" reactions={[]} mine={() => false} onReact={() => {}} onMoreReactions={() => {}} actions={[]} onClose={() => {}} returnFocus={article} />,
+    );
+    unmount();
+    expect(document.activeElement).toBe(article);
+    article.remove();
+  });
+
   it("gives focus back to the message when it closes", () => {
     const { unmount, opener } = setup();
     unmount();

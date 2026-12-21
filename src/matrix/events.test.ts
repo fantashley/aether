@@ -166,6 +166,25 @@ describe("editing", () => {
     expect(editableBody(reply)).toBe("answer");
   });
 
+  it("previews a reply's own text, not a long quote of another message", () => {
+    const reply = message({
+      msgtype: "m.text",
+      body: `> <@bob:example.org> ${"a long question ".repeat(40)}\n\nanswer`,
+      "m.relates_to": { "m.in_reply_to": { event_id: "$q" } },
+    });
+    expect(previewText(reply)).toBe("answer");
+  });
+
+  it("never previews a spoiler's hidden text", () => {
+    const spoiler = message({
+      msgtype: "m.text",
+      body: "the butler did it",
+      format: "org.matrix.custom.html",
+      formatted_body: 'the <span data-mx-spoiler="ending">butler did it</span>',
+    });
+    expect(previewText(spoiler)).toBe("Message with a spoiler");
+  });
+
   it("makes an m.replace with new content and a fallback", () => {
     const original = message({ msgtype: "m.emote", body: "waves" });
     expect(editContent(original, "waves back")).toEqual({

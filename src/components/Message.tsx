@@ -6,7 +6,7 @@ import { useLongPress } from "./useLongPress";
 import { hapticTap } from "./haptics";
 import { ActionIcon } from "./actionIcons";
 import { MessageSheet, quickReactions, type SheetAction } from "./MessageSheet";
-import { recentEmoji } from "../matrix/emoji";
+import { recentEmoji, rememberEmoji } from "../matrix/emoji";
 import { roomLink } from "../matrix/roomActions";
 import { EventStatus, EventType, MsgType, RelationType, type MatrixEvent, type Room } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
@@ -268,6 +268,9 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
     <article
       ref={article}
       {...longPress}
+      // Focusable from script only, so focus can come back here when the
+      // touch sheet closes.
+      tabIndex={-1}
       id={eventId ? `${anchorPrefix}${eventId}` : undefined}
       className={`msg ${own ? "own" : "other"} ${continuation ? "cont" : ""} ${sending ? "sending" : ""} ${failed ? "failed" : ""}`}
       style={{ ["--sender-c" as string]: `var(--avatar-${slot})` }}
@@ -334,10 +337,15 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
       {touchMenu && (
         <MessageSheet
           sender={own ? "You" : name}
-          preview={imageSource ? "Image" : typeof body === "string" ? body.slice(0, 300) : ""}
+          preview={previewText(event)}
           reactions={quickReactions(recentEmoji(), QUICK_REACTIONS)}
           mine={(key) => !!eventId && !!myReaction(room, eventId, key, client.getUserId()!)}
-          onReact={react}
+          onReact={(key) => {
+            // A quick reaction counts as used, as one from the picker does
+            // (not taking one back).
+            if (!eventId || !myReaction(room, eventId, key, client.getUserId()!)) rememberEmoji(key);
+            react(key);
+          }}
           onMoreReactions={() => setPickerAnchor(article.current)}
           actions={sheetActions}
           onClose={() => setTouchMenu(null)}
