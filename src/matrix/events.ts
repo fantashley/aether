@@ -1,6 +1,7 @@
 import DOMPurify from "dompurify";
 import { EventStatus, EventType, MsgType, RelationType, type MatrixEvent, type Room } from "matrix-js-sdk";
 import { threadEchoes } from "./threadEchoes";
+import { isPollStart, pollOf } from "./polls";
 
 /**
  * Event content is untrusted (anyone in a room can send any JSON): read a
@@ -100,6 +101,10 @@ export function previewText(event: MatrixEvent | undefined): string {
       return `File: ${text(content.body)}`;
   }
   if (event.getType() === EventType.Sticker) return "Sticker";
+  if (isPollStart(event)) {
+    const poll = pollOf(event);
+    return poll ? `Poll: ${poll.question.split("\n")[0]}` : "Poll";
+  }
   return stripReplyFallback(text(content.body), !!replyTargetId(event)).split("\n")[0];
 }
 
@@ -203,6 +208,8 @@ export function timelineKind(event: MatrixEvent): TimelineKind {
   if (type === EventType.RoomMessage || type === EventType.Sticker || type === EventType.RoomMessageEncrypted) {
     return isEdit(event) ? "hidden" : "message";
   }
+  // A poll, if it's well formed (a deleted one still shows as deleted).
+  if (isPollStart(event)) return event.isRedacted() || pollOf(event) ? "message" : "hidden";
   if (STATE_TYPES.has(type)) return "state";
   return "hidden";
 }

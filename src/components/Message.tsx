@@ -30,6 +30,8 @@ import { ForwardDialog } from "./ForwardDialog";
 import { canForward } from "../matrix/forward";
 import { useIgnoredUsers } from "../matrix/ignore";
 import { usePinsHere } from "../matrix/pins";
+import { isPollStart } from "../matrix/polls";
+import { PollBody } from "./PollBody";
 
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "😮", "🙏"];
 
@@ -427,6 +429,7 @@ function MessageBody({ room, event }: { room: Room; event: MatrixEvent }) {
   const content = event.getContent();
   const isReply = !!replyTargetId(event);
   if (event.getType() === EventType.Sticker) return <ImageBody content={content} />;
+  if (isPollStart(event)) return <PollBody room={room} event={event} />;
 
   switch (content.msgtype) {
     case MsgType.Image:
