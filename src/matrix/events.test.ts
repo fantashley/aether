@@ -282,3 +282,44 @@ describe("failed edits of a thread reply", () => {
     expect(failedEdits(room, original)).toEqual({ retry: failed, stale: [] });
   });
 });
+
+describe("spoilers", () => {
+  it("marks a spoiler, with or without a reason, ready to be revealed", () => {
+    const html = formattedHtml({
+      format: "org.matrix.custom.html",
+      formatted_body: 'a <span data-mx-spoiler="plot">twist</span> and <span data-mx-spoiler>ending</span> <span>plain</span>',
+    })!;
+    const box = document.createElement("div");
+    box.innerHTML = html;
+    const [withReason, bare, plain] = box.querySelectorAll("span");
+    expect(withReason.className).toBe("spoiler");
+    expect(withReason.getAttribute("data-mx-spoiler")).toBe("plot");
+    expect(withReason.getAttribute("aria-label")).toBe("Spoiler: plot. Show it");
+    expect(withReason.getAttribute("tabindex")).toBe("0");
+    expect(bare.getAttribute("aria-label")).toBe("Spoiler. Show it");
+    expect(plain.className).toBe("");
+  });
+
+  it("treats a spoiler inside another as part of it, so its reason doesn't show early", () => {
+    const html = formattedHtml({
+      format: "org.matrix.custom.html",
+      formatted_body: '<span data-mx-spoiler=""><span data-mx-spoiler="the murderer is Alice">details</span></span>',
+    })!;
+    const box = document.createElement("div");
+    box.innerHTML = html;
+    expect(box.querySelectorAll(".spoiler")).toHaveLength(1);
+    expect(box.innerHTML).not.toContain("Alice");
+  });
+
+  it("keeps a spoiler inside something else marked as one (only a span is a spoiler)", () => {
+    const html = formattedHtml({
+      format: "org.matrix.custom.html",
+      formatted_body: '<div data-mx-spoiler=""><span data-mx-spoiler="plot">secret</span></div>',
+    })!;
+    const box = document.createElement("div");
+    box.innerHTML = html;
+    const spoilers = box.querySelectorAll(".spoiler");
+    expect(spoilers).toHaveLength(1);
+    expect(spoilers[0].textContent).toBe("secret");
+  });
+});

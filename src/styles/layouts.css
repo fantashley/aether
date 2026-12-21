@@ -17,6 +17,18 @@ button.msg-sender:not(:disabled):hover { text-decoration: underline; }
 
 .msg-text { overflow-wrap: anywhere; white-space: pre-wrap; }
 .msg-text .rich { white-space: normal; }
+/* A spoiler: a solid bar until revealed, with its reason (if any) before it. */
+.spoiler:not(.revealed) {
+  background: var(--text-muted); color: transparent; border-radius: 3px; cursor: pointer;
+  user-select: none;
+}
+/* What's inside takes no clicks of its own (a link can't be opened) until revealed. */
+.spoiler:not(.revealed) * { color: transparent !important; background: transparent !important; pointer-events: none; }
+.spoiler:not(.revealed) img { visibility: hidden; }
+.spoiler:not(.revealed)[data-mx-spoiler]:not([data-mx-spoiler=""])::before {
+  content: "(" attr(data-mx-spoiler) ") "; color: var(--text-muted); background: var(--surface);
+}
+.spoiler:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .msg-notice { opacity: 0.85; }
 .msg-emote { font-style: italic; }
 .msg-muted { color: var(--text-muted); font-style: italic; }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { EmojiPicker } from "./EmojiPicker";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { useLongPress } from "./useLongPress";
@@ -444,7 +444,7 @@ const EMOJI_ONLY = /^(?:\p{Extended_Pictographic}|\p{Emoji_Component}|\u200d|\uf
 
 function TextBody({ content, isReply }: { content: Record<string, unknown>; isReply: boolean }) {
   const html = formattedHtml(content);
-  if (html) return <span className="rich" dangerouslySetInnerHTML={{ __html: html }} />;
+  if (html) return <span className="rich" onClick={revealSpoiler} onAuxClick={revealSpoiler} onKeyDown={revealSpoiler} dangerouslySetInnerHTML={{ __html: html }} />;
   const body = stripReplyFallback(text(content.body), isReply);
   const big = EMOJI_ONLY.test(body) && /\p{Extended_Pictographic}/u.test(body);
   const parts = body.split(URL_RE);
@@ -461,6 +461,23 @@ function TextBody({ content, isReply }: { content: Record<string, unknown>; isRe
       )}
     </span>
   );
+}
+
+/**
+ * Show a hidden spoiler that was clicked (with any button), or chosen with
+ * Enter or Space. The first click only reveals it: a link inside isn't
+ * followed until it shows.
+ */
+function revealSpoiler(e: ReactMouseEvent | ReactKeyboardEvent) {
+  if ("key" in e && e.key !== "Enter" && e.key !== " ") return;
+  const spoiler = (e.target as Element).closest?.(".spoiler:not(.revealed)");
+  if (!spoiler) return;
+  e.preventDefault();
+  e.stopPropagation();
+  spoiler.classList.add("revealed");
+  spoiler.removeAttribute("role");
+  spoiler.removeAttribute("tabindex");
+  spoiler.removeAttribute("aria-label");
 }
 
 /** Event content is untrusted: read fields by their runtime type, not a type assertion. */
