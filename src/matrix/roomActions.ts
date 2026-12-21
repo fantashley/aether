@@ -28,15 +28,21 @@ async function untag(client: MatrixClient, roomId: string, tag: string): Promise
 /**
  * Favorite or low priority, or neither: a room is in one section, so
  * turning one on turns the other off. The other tag is removed first, so a
- * failure can't leave both; tags are removed whatever the room's (possibly
- * not yet synced) tags say, so the last change made wins.
+ * failure can't leave both. Each change reads the room's tags from the
+ * server when its turn comes (the synced ones may not show an earlier
+ * change yet) and removes only tags the room has, so the last change wins.
  */
 export function setSection(client: MatrixClient, room: Room, tag: typeof FAVORITE | typeof LOW_PRIORITY, on: boolean): Promise<void> {
   const id = room.roomId;
   const run = async () => {
-    if (!on) return untag(client, id, tag);
-    await untag(client, id, tag === FAVORITE ? LOW_PRIORITY : FAVORITE);
-    await client.setRoomTag(id, tag, {});
+    const tags = (await client.getRoomTags(id)).tags ?? {};
+    if (!on) {
+      if (tag in tags) await untag(client, id, tag);
+      return;
+    }
+    const other = tag === FAVORITE ? LOW_PRIORITY : FAVORITE;
+    if (other in tags) await untag(client, id, other);
+    if (!(tag in tags)) await client.setRoomTag(id, tag, {});
   };
   const next = (sectionQueue.get(id) ?? Promise.resolve()).catch(() => {}).then(run);
   sectionQueue.set(id, next);

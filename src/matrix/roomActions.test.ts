@@ -14,12 +14,14 @@ function room(over: Partial<Record<string, unknown>> = {}) {
 }
 
 type Mock = ReturnType<typeof vi.fn>;
-function client(rule?: unknown) {
+/** A client whose server holds `serverTags` (what getRoomTags returns, and set/delete change). */
+function client(rule?: unknown, serverTags: Record<string, object> = {}) {
   const calls: string[] = [];
   const c = {
     calls,
-    setRoomTag: vi.fn(async (_r: string, tag: string) => (calls.push(`set ${tag}`), {})),
-    deleteRoomTag: vi.fn(async (_r: string, tag: string) => (calls.push(`delete ${tag}`), {})),
+    getRoomTags: vi.fn(async () => ({ tags: { ...serverTags } })),
+    setRoomTag: vi.fn(async (_r: string, tag: string) => (calls.push(`set ${tag}`), (serverTags[tag] = {}), {})),
+    deleteRoomTag: vi.fn(async (_r: string, tag: string) => (calls.push(`delete ${tag}`), delete serverTags[tag], {})),
     getRoomPushRule: vi.fn(() => rule),
     addPushRule: vi.fn(async () => ({})),
     deletePushRule: vi.fn(async () => ({})),
@@ -35,34 +37,43 @@ const notFound = Object.assign(new Error("not found"), { httpStatus: 404, errcod
 
 describe("room sections", () => {
   it("removes the other section's tag before adding the new one", async () => {
-    const c = client();
-    await setSection(c, room({ tags: { [LOW_PRIORITY]: {} } }), FAVORITE, true);
+    const c = client(undefined, { [LOW_PRIORITY]: {} });
+    await setSection(c, room(), FAVORITE, true);
     expect(c.calls).toEqual([`delete ${LOW_PRIORITY}`, `set ${FAVORITE}`]);
   });
 
-  it("adds nothing if removing the other tag fails, so a room never has both", async () => {
+  it("removes only tags the room has", async () => {
     const c = client();
+    await setSection(c, room(), FAVORITE, true);
+    expect(c.calls).toEqual([`set ${FAVORITE}`]);
+    const d = client();
+    await setSection(d, room(), LOW_PRIORITY, false);
+    expect(d.calls).toEqual([]);
+  });
+
+  it("adds nothing if removing the other tag fails, so a room never has both", async () => {
+    const c = client(undefined, { [LOW_PRIORITY]: {} });
     c.deleteRoomTag.mockRejectedValueOnce(new Error("offline"));
-    await expect(setSection(c, room({ tags: { [LOW_PRIORITY]: {} } }), FAVORITE, true)).rejects.toThrow("offline");
+    await expect(setSection(c, room(), FAVORITE, true)).rejects.toThrow("offline");
     expect(c.setRoomTag).not.toHaveBeenCalled();
   });
 
-  it("treats a tag that's already gone as removed, whatever the unsynced tags say", async () => {
-    const c = client();
+  it("treats a tag that's gone by the time it's removed as removed", async () => {
+    const c = client(undefined, { [LOW_PRIORITY]: {} });
     c.deleteRoomTag.mockRejectedValueOnce(notFound);
     await setSection(c, room(), FAVORITE, true);
-    expect(c.deleteRoomTag).toHaveBeenCalledWith("!abc:hs.one", LOW_PRIORITY);
     expect(c.calls).toEqual([`set ${FAVORITE}`]);
   });
 
   it("runs quick successive changes in order, so the last one wins", async () => {
-    const c = client();
+    const server: Record<string, object> = { [LOW_PRIORITY]: {} };
+    const c = client(undefined, server);
     let release: (() => void) | undefined;
     c.deleteRoomTag.mockImplementationOnce(
-      (_r: string, tag: string) => new Promise((ok) => (release = () => (c.calls.push(`delete ${tag}`), ok({})))),
+      (_r: string, tag: string) => new Promise((ok) => (release = () => (c.calls.push(`delete ${tag}`), delete server[tag], ok({})))),
     );
-    // Tags never sync in between: both see none.
-    const r = room();
+    // The synced tags never change in between; the server's do.
+    const r = room({ tags: { [LOW_PRIORITY]: {} } });
     const first = setSection(c, r, FAVORITE, true);
     const second = setSection(c, r, LOW_PRIORITY, true);
     await vi.waitFor(() => expect(release).toBeDefined());
@@ -78,8 +89,8 @@ describe("room sections", () => {
     c.setRoomTag.mockRejectedValueOnce(new Error("offline"));
     const r = room();
     await expect(setSection(c, r, FAVORITE, true)).rejects.toThrow("offline");
-    await setSection(c, r, FAVORITE, false);
-    expect(c.calls.at(-1)).toBe(`delete ${FAVORITE}`);
+    await setSection(c, r, FAVORITE, true);
+    expect(c.calls).toEqual([`set ${FAVORITE}`]);
   });
 });
 
