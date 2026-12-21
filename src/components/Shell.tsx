@@ -82,6 +82,7 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
               room={room}
               onBack={() => setRoomId(null)}
               target={target?.roomId === room.roomId ? target : null}
+              onTargetTaken={() => setTarget(null)}
             />
           </NavigateContext.Provider>
         ) : (

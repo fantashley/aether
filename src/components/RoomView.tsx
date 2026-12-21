@@ -24,11 +24,14 @@ export function RoomView({
   room,
   onBack,
   target,
+  onTargetTaken,
 }: {
   room: Room;
   onBack(): void;
   /** A message to jump to (from a link); `n` tells one request from the next. */
   target?: { eventId: string; n: number } | null;
+  /** Called once the jump to `target` has started, so it's never replayed. */
+  onTargetTaken?(): void;
 }) {
   const client = useClient();
   useRoomNames();
@@ -71,7 +74,9 @@ export function RoomView({
   const [landing, setLanding] = useState<string | null>(null);
   const [jumpMenu, setJumpMenu] = useState<{ x: number; y: number; from: HTMLElement } | null>(null);
   const [pickingDate, setPickingDate] = useState(false);
-  const [jumping, setJumping] = useState(false);
+  // Opened at a message: jumping from the first render, so nothing is
+  // marked read in the live view shown while it loads.
+  const [jumping, setJumping] = useState(!!target);
   const [jumpError, setJumpError] = useState<string | null>(null);
   const typing = useTypingMembers(client, room);
   const [replyTo, setReplyTo] = useState<MatrixEvent | null>(null);
@@ -243,7 +248,9 @@ export function RoomView({
     [jump],
   );
   useEffect(() => {
-    if (target) void jumpToEvent(target.eventId);
+    if (!target) return;
+    void jumpToEvent(target.eventId);
+    onTargetTaken?.();
     // Each request once (n), not again when the callback changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [target?.n]);
@@ -317,7 +324,8 @@ export function RoomView({
 
   // Read receipt for the newest real event, but only once it has actually
   // been seen: window visible and focused, and the timeline scrolled to the bottom.
-  const newest = !atPresent ? undefined : [...events].reverse().find((e) => e.getId() && !e.getId()!.startsWith("~") && !e.status);
+  // Not while a jump loads: the view on screen is about to be replaced.
+  const newest = !atPresent || jumping ? undefined : [...events].reverse().find((e) => e.getId() && !e.getId()!.startsWith("~") && !e.status);
   const lastReceipt = useRef<string | null>(null);
   const markRead = useCallback(() => {
     if (!newest || newest.getSender() === client.getUserId()) return;

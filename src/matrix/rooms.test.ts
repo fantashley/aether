@@ -198,5 +198,7 @@ describe("matrix.to links in messages", () => {
     expect(parseMatrixLink("https://example.org/#/!abc:example.org")).toBeNull();
     expect(parseMatrixLink("https://matrix.to/#/@bob:example.org")).toBeNull();
     expect(parseMatrixLink("https://matrix.to/#/!abc:example.org/notanevent")).toBeNull();
+    expect(parseMatrixLink("https://matrix.to/other#/!abc:example.org/$ev")).toBeNull();
+    expect(parseMatrixLink("https://matrix.to/#/!abc:example.org/$ev/extra")).toBeNull();
   });
 });

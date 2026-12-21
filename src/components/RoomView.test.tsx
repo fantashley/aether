@@ -168,11 +168,11 @@ afterEach(cleanup);
 function show() {
   showWith();
 }
-function showWith(props: { target?: { eventId: string; n: number } | null; navigate?: (t: Target) => void } = {}) {
+function showWith(props: { target?: { eventId: string; n: number } | null; navigate?: (t: Target) => void; onTargetTaken?: () => void } = {}) {
   const tree = (p: typeof props) => (
     <ClientContext.Provider value={client}>
       <NavigateContext.Provider value={p.navigate ?? (() => {})}>
-        <RoomView room={room} onBack={() => {}} target={p.target} />
+        <RoomView room={room} onBack={() => {}} target={p.target} onTargetTaken={p.onTargetTaken} />
       </NavigateContext.Provider>
     </ClientContext.Provider>
   );
@@ -335,8 +335,11 @@ describe("links to messages", () => {
   });
 
   it("jumps to the message a link opened the room at, and again for a new request", async () => {
-    const { rerenderWith } = showWith({ target: { eventId: "$linked", n: 1 } });
+    const taken = vi.fn();
+    const { rerenderWith } = showWith({ target: { eventId: "$linked", n: 1 }, onTargetTaken: taken });
     await flush();
+    // Taken once, so reopening the room later doesn't jump again.
+    expect(taken).toHaveBeenCalledTimes(1);
     expect(screen.getByText("$linked")).toBeTruthy();
     expect(screen.queryByText("$live1")).toBeNull();
     fireEvent.click(latestButton()!);
@@ -345,6 +348,19 @@ describe("links to messages", () => {
     rerenderWith({ target: { eventId: "$again", n: 2 } });
     await flush();
     expect(screen.getByText("$again")).toBeTruthy();
+  });
+
+  it("marks nothing read in the live view shown while a link's message loads", async () => {
+    next.hold = true;
+    (client.sendReadReceipt as ReturnType<typeof vi.fn>).mockClear();
+    showWith({ target: { eventId: "$old", n: 1 } });
+    window.dispatchEvent(new Event("focus"));
+    await flush();
+    expect(client.sendReadReceipt).not.toHaveBeenCalled();
+    await act(async () => released[0]());
+    await flush();
+    expect(screen.getByText("$old")).toBeTruthy();
+    expect(client.sendReadReceipt).not.toHaveBeenCalled();
   });
 
   it("follows a link to a message here in place, and to another room we're in through the app", async () => {

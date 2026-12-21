@@ -60,12 +60,15 @@ function fromMatrixTo(input: string): { target: string; eventId?: string; via: s
   } catch {
     return null;
   }
-  if (url.protocol !== "https:" || url.hostname !== "matrix.to" || !url.hash.startsWith("#/")) return null;
+  if (url.protocol !== "https:" || url.hostname !== "matrix.to" || url.pathname !== "/" || !url.hash.startsWith("#/")) return null;
   const [path, query = ""] = url.hash.slice(2).split("?");
   let target: string;
   let eventId: string | undefined;
   try {
-    const [first, second] = path.split("/");
+    const parts = path.split("/");
+    // A target, and at most an event in it.
+    if (parts.length > 2) return null;
+    const [first, second] = parts;
     target = decodeURIComponent(first);
     if (second) eventId = decodeURIComponent(second);
   } catch {
