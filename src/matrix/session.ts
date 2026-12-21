@@ -1,7 +1,7 @@
 import { AutoDiscovery, ClientEvent, HttpApiEvent, SyncState, createClient, type MatrixClient } from "matrix-js-sdk";
 import type { ValidatedAuthMetadata } from "matrix-js-sdk";
 import { disposeMedia } from "./media";
-import { OAuthSetupError, OAuthTokens, discoverOAuth, revokeOAuthSession } from "./oauth";
+import { OAuthSetupError, OAuthTokens, discoverOAuth, haltClient, revokeOAuthSession } from "./oauth";
 import {
   STORAGE_KEY,
   clearSession,
@@ -113,6 +113,8 @@ export async function startClient(session: Session, onLoggedOut: () => void): Pr
   const end = () => {
     if (ended) return;
     ended = true;
+    // Nothing more goes out with this session's tokens.
+    haltClient(client);
     onLoggedOut();
   };
 
@@ -135,6 +137,7 @@ export async function startClient(session: Session, onLoggedOut: () => void): Pr
         }
       : {}),
   });
+  tokens?.attach(client);
 
   client.on(HttpApiEvent.SessionLoggedOut, end);
   client.on(ClientEvent.Sync, (state, _prev, data) => {
@@ -143,14 +146,17 @@ export async function startClient(session: Session, onLoggedOut: () => void): Pr
   });
 
   // Other tabs: a sign-out, or a sign-in as someone else, ends this session
-  // here too, and stops anything more going out with its tokens. (A refresh
-  // there needs nothing here: our next refresh picks up what it saved.)
+  // here too, and stops anything more going out with its tokens. A refresh
+  // there gives us its access token at once (our next refresh grant picks up
+  // its refresh token too, see OAuthTokens).
   const onStorage = (e: StorageEvent) => {
     if (e.key !== STORAGE_KEY && e.key !== null) return;
     const stored = readSession();
     if (!stored || stored.id !== session.id) {
       if (tokens) tokens.end();
       else end();
+    } else if (tokens && !ended && stored.accessToken !== client.getAccessToken()) {
+      client.setAccessToken(stored.accessToken);
     }
   };
   window.addEventListener("storage", onStorage);
@@ -176,23 +182,28 @@ export function stopClient(client: MatrixClient) {
  * Forget a session locally: stop syncing, drop cached media, and clear the
  * saved session if it is still this one (another tab may have signed in since).
  */
-export function endSessionLocally(client: MatrixClient | null, sessionId: string) {
+export async function endSessionLocally(client: MatrixClient | null, sessionId: string): Promise<void> {
   if (client) {
     stopClient(client);
     disposeMedia(client);
   }
-  void withSessionLock(() => clearSession(sessionId));
+  await withSessionLock(() => clearSession(sessionId));
 }
 
-export async function signOut(client: MatrixClient | null, session: Session) {
+/**
+ * Sign out: revoke the session where it was issued, then forget it here.
+ * Resolves only once the saved session is gone, whether or not the server
+ * could be reached.
+ */
+export async function signOut(client: MatrixClient | null, session: Session): Promise<void> {
   try {
     if (session.oauth) {
-      client && stopClient(client);
-      await revokeOAuthSession(session);
+      if (client) stopClient(client);
+      await revokeOAuthSession(session); // Clears the saved session too, under the same lock.
     } else if (client) {
       await client.logout(true);
     }
   } finally {
-    endSessionLocally(client, session.id);
+    await endSessionLocally(client, session.id);
   }
 }

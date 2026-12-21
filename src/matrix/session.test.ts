@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { AutoDiscovery } from "matrix-js-sdk";
-import { resolveHomeserver, secureBaseUrl } from "./session";
+import { resolveHomeserver, secureBaseUrl, signOut } from "./session";
+import { readSession, saveSession, withSessionLock, type Session } from "./storage";
+import { installLocks } from "../test/locks";
 
 describe("secureBaseUrl", () => {
   it("accepts HTTPS and normalises the trailing slash", () => {
@@ -62,5 +64,45 @@ describe("resolveHomeserver", () => {
   it("refuses a discovered homeserver that isn't HTTPS", async () => {
     discovery(AutoDiscovery.SUCCESS, "http://hs.example.org");
     await expect(resolveHomeserver("example.org")).rejects.toThrow(/HTTPS/);
+  });
+});
+
+describe("signOut", () => {
+  const session: Session = {
+    id: "s1",
+    baseUrl: "https://matrix.example.org",
+    userId: "@alice:example.org",
+    accessToken: "at-1",
+    deviceId: "DEV",
+    oauth: {
+      issuer: "https://auth.example.org/",
+      clientId: "client-1",
+      refreshToken: "rt-1",
+      tokenEndpoint: "https://auth.example.org/token",
+      revocationEndpoint: "https://auth.example.org/revoke",
+    },
+  };
+
+  it("resolves only once the saved session is gone, even if revocation fails", async () => {
+    localStorage.clear();
+    installLocks();
+    saveSession(session);
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
+    // Another tab holds the session lock for a while.
+    let release!: () => void;
+    const held = withSessionLock(() => new Promise<void>((r) => (release = r)));
+    let done = false;
+    let savedWhenDone: unknown = "unset";
+    const signingOut = signOut(null, session).then(() => {
+      done = true;
+      savedWhenDone = readSession();
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(done).toBe(false);
+    expect(readSession()).not.toBeNull();
+    release();
+    await held;
+    await signingOut;
+    expect(savedWhenDone).toBeNull();
   });
 });

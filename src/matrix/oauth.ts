@@ -17,9 +17,11 @@ import {
   createClient,
   type OAuthRegistrationRequest,
   type ValidatedAuthMetadata,
+  type MatrixClient,
 } from "matrix-js-sdk";
 import {
   STORAGE_KEY,
+  clearSession,
   randomId,
   readSession,
   saveSession,
@@ -367,8 +369,12 @@ export async function completeOAuthSignIn(callback: OAuthCallback): Promise<Sess
 //  - refresh grants to that token endpoint, which run under the session
 //    lock against the saved session (see `refreshGrant`).
 
-/** Refresh again this soon after our last refresh: the homeserver rejected the token it gave us. */
-const FRESH_TOKEN_MS = 10_000;
+/**
+ * Treat the saved access token as expired this long before it is: requests
+ * then refresh first instead of sending it. Less than the SDK's own 60 s
+ * window, so a client that knows the expiry refreshes rather than logging out.
+ */
+const EXPIRY_MARGIN_MS = 30_000;
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -379,7 +385,10 @@ function refused(status = 400, error = "invalid_grant"): Response {
   return json(status, { error });
 }
 
-/** What another tab saved, as a token response. */
+/**
+ * A saved session's tokens as a token response for the SDK, which takes
+ * these (refresh token included) as its own.
+ */
 function tokenResponse(stored: Session): Response {
   const g = stored.oauth!;
   return json(200, {
@@ -388,6 +397,16 @@ function tokenResponse(stored: Session): Response {
     refresh_token: g.refreshToken,
     expires_in: g.expiresAt ? Math.max(1, Math.floor((g.expiresAt - Date.now()) / 1000)) : undefined,
   });
+}
+
+function bearerOf(input: RequestInfo | URL, init: RequestInit): string | null {
+  const header = new Headers(init.headers ?? (input instanceof Request ? input.headers : undefined)).get("Authorization");
+  return header?.startsWith("Bearer ") ? header.slice(7) : null;
+}
+
+/** The answer the homeserver gives an unknown token, so the SDK refreshes. */
+function unknownToken(): Response {
+  return json(401, { errcode: "M_UNKNOWN_TOKEN", error: "The access token has expired.", soft_logout: true });
 }
 
 function sameEndpoint(url: URL, endpoint: string): boolean {
@@ -403,9 +422,28 @@ function urlOf(input: RequestInfo | URL): URL {
   return new URL(input instanceof Request ? input.url : input.toString(), location.href);
 }
 
+/**
+ * Stop everything a client has going out: uploads (the SDK sends them with
+ * XMLHttpRequest, past fetchFn; one waiting on a token refresh checks for
+ * this before sending), syncing and other requests.
+ */
+export function haltClient(client: MatrixClient) {
+  for (const upload of client.getCurrentUploads()) client.cancelUpload(upload.promise);
+  client.stopClient();
+  client.http.abort();
+}
+
 export class OAuthTokens {
   private ended = false;
-  private lastRefreshAt = 0;
+  /**
+   * The last token we gave the SDK, and what the homeserver has made of it.
+   * One refused before it was ever accepted ends the session at the next
+   * grant: that bounds the SDK's retries, which have no limit of their own.
+   */
+  private handedOut: string | null = null;
+  private handedOutAccepted = false;
+  private handedOutRefused = false;
+  private client: MatrixClient | null = null;
   private readonly id: string;
   private readonly grant: OAuthGrant;
   private readonly homeserver: URL;
@@ -420,10 +458,16 @@ export class OAuthTokens {
     this.homeserver = new URL(session.baseUrl);
   }
 
+  /** The client using these tokens, to halt when the session ends. */
+  attach(client: MatrixClient) {
+    this.client = client;
+  }
+
   /** The session is over (refused, replaced, signed out): nothing more is sent with its tokens. */
   end() {
     if (this.ended) return;
     this.ended = true;
+    if (this.client) haltClient(this.client);
     this.onEnded();
   }
 
@@ -447,8 +491,45 @@ export class OAuthTokens {
     if (method === "POST" && (sameEndpoint(url, this.grant.tokenEndpoint) || sameEndpoint(url, this.grant.revocationEndpoint))) {
       return noRedirectFetch(input, init);
     }
-    return fetch(input, init);
+
+    const bearer = url.origin === this.homeserver.origin ? bearerOf(input, init) : null;
+    if (bearer && bearer !== this.handedOut && this.expiring(bearer)) {
+      // Don't send a saved token we know has (nearly) expired: answer as the
+      // homeserver would, and the SDK refreshes. Only for tokens the SDK
+      // didn't get from a grant through us (one loaded after a reload, or
+      // from another tab): those came with their expiry, so it refreshes
+      // them ahead of time itself.
+      return unknownToken();
+    }
+    const res = await fetch(input, init);
+    if (bearer && bearer === this.handedOut) {
+      if (res.status !== 401) this.handedOutAccepted = true;
+      else {
+        try {
+          if ((await res.clone().json())?.errcode === "M_UNKNOWN_TOKEN") this.handedOutRefused = true;
+        } catch {
+          // Not a Matrix error.
+        }
+      }
+    }
+    return res;
   };
+
+  /** Whether `token` is the saved one and expires within the margin. */
+  private expiring(token: string): boolean {
+    const stored = readSession();
+    if (!stored || stored.id !== this.id || stored.accessToken !== token) return false;
+    const expiresAt = stored.oauth?.expiresAt;
+    return expiresAt !== undefined && expiresAt - Date.now() < EXPIRY_MARGIN_MS;
+  }
+
+  /** Give the SDK these tokens, remembering which, to bound its retries. */
+  private handOut(stored: Session): Response {
+    this.handedOut = stored.accessToken;
+    this.handedOutAccepted = false;
+    this.handedOutRefused = false;
+    return tokenResponse(stored);
+  }
 
   /**
    * A refresh grant, held under the session lock from reading the saved
@@ -463,14 +544,16 @@ export class OAuthTokens {
         this.end();
         return refused();
       }
-      if (stored.oauth.refreshToken && stored.oauth.refreshToken !== sent) {
-        // Another tab already spent the token we hold: use what it saved.
-        return tokenResponse(stored);
-      }
-      if (Date.now() - this.lastRefreshAt < FRESH_TOKEN_MS) {
-        // The homeserver rejected the token we were just given: stop, don't loop.
+      if (this.handedOutRefused && !this.handedOutAccepted) {
+        // The homeserver refused the token we last handed out, never having
+        // accepted it: one retry is all the SDK gets. Not time-based, so a
+        // slow or unreachable homeserver never trips it.
         this.end();
         return refused();
+      }
+      if (stored.oauth.refreshToken && stored.oauth.refreshToken !== sent) {
+        // Another tab already spent the token we hold: use what it saved.
+        return this.handOut(stored);
       }
 
       let res: Response;
@@ -526,29 +609,33 @@ export class OAuthTokens {
         this.end();
         return refused();
       }
-      this.lastRefreshAt = Date.now();
-      return res;
+      // Always answer with the tokens as saved, so the SDK keeps the old
+      // refresh token when the issuer didn't rotate it.
+      return this.handOut(next);
     });
   }
 }
 
 /**
- * Revoke an OAuth session's tokens at the issuer, under the session lock and
- * from the saved session, so it revokes the latest tokens even if another
- * tab just refreshed. Never throws: sign-out goes ahead regardless.
+ * Sign an OAuth session out: under the session lock, revoke its latest
+ * tokens at the issuer (another tab may just have refreshed) and clear the
+ * saved session, in one step. Revocation failures are ignored; the saved
+ * session is cleared regardless, before this returns.
  */
 export async function revokeOAuthSession(session: Session): Promise<void> {
   if (!session.oauth) return;
-  try {
-    await withSessionLock(async () => {
+  await withSessionLock(async () => {
+    try {
       const stored = readSession();
       const latest = stored && stored.id === session.id && stored.oauth ? stored : session;
       const grant = latest.oauth!;
       const oauth = new OAuth2(metadataFor(grant), { clientId: grant.clientId }, undefined, { fetchFn: noRedirectFetch });
       if (grant.refreshToken) await oauth.revokeToken(grant.refreshToken, "refresh_token").catch(() => {});
       await oauth.revokeToken(latest.accessToken, "access_token").catch(() => {});
-    });
-  } catch {
-    // Ignore: the local session is cleared either way.
-  }
+    } catch {
+      // Ignore: the session is cleared either way.
+    } finally {
+      clearSession(session.id);
+    }
+  });
 }

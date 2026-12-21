@@ -91,10 +91,9 @@ class MediaStore {
   }
 
   private async load(httpUrl: string, kind: MediaKind): Promise<string> {
-    const res = await fetch(httpUrl, {
-      headers: { Authorization: `Bearer ${this.client.getAccessToken()}` },
-      signal: this.abort.signal,
-    });
+    // The SDK's authenticated fetch: it adds the current token, and refreshes
+    // and retries once if the homeserver rejects it.
+    const res = await this.client.http.authedFetch(httpUrl, { signal: this.abort.signal });
     if (!res.ok) throw new Error(`media ${res.status}`);
     const blob = await res.blob();
     if (kind === "image") {

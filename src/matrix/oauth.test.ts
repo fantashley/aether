@@ -11,6 +11,8 @@ import {
   type SignInAdapter,
 } from "./oauth";
 import { readSession, saveSession, withSessionLock, type Session } from "./storage";
+import { disposeMedia, downloadMxc } from "./media";
+import { installLocks } from "../test/locks";
 
 const metadata: ValidatedAuthMetadata = {
   issuer: "https://auth.example.org/",
@@ -24,18 +26,6 @@ const metadata: ValidatedAuthMetadata = {
   response_modes_supported: ["query", "fragment"],
   response_types_supported: ["code"],
 };
-
-/** Web Locks, serialising like the real thing. */
-function installLocks() {
-  let tail: Promise<unknown> = Promise.resolve();
-  const request = vi.fn((_name: string, _opts: unknown, fn: () => Promise<unknown>) => {
-    const run = tail.then(fn, fn);
-    tail = run.catch(() => {});
-    return run;
-  });
-  Object.defineProperty(navigator, "locks", { value: { request }, configurable: true });
-  return request;
-}
 
 beforeEach(() => {
   localStorage.clear();
@@ -255,10 +245,14 @@ interface Server {
   /** Answers refresh grants; gets the refresh token sent. */
   grant: (refreshToken: string | null) => Response | Promise<Response>;
   grants: (string | null)[];
+  /** The access token on each request that reached the homeserver. */
+  sent: string[];
+  /** Called as each homeserver request arrives (to simulate slow responses). */
+  onRequest?: () => void;
 }
 
 function startServer(overrides: Partial<Server> = {}): Server {
-  const server: Server = { valid: new Set(), grant: () => json(500, {}), grants: [], ...overrides };
+  const server: Server = { valid: new Set(), grant: () => json(500, {}), grants: [], sent: [], ...overrides };
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
@@ -268,11 +262,15 @@ function startServer(overrides: Partial<Server> = {}): Server {
         server.grants.push(sent);
         return server.grant(sent);
       }
+      const token = new Headers(init.headers).get("Authorization")?.replace("Bearer ", "") ?? "";
+      server.sent.push(token);
+      server.onRequest?.();
+      if (!server.valid.has(token)) return json(401, { errcode: "M_UNKNOWN_TOKEN", error: "Unknown token" });
       if (url.pathname === "/_matrix/client/v3/account/whoami") {
-        const token = new Headers(init.headers).get("Authorization")?.replace("Bearer ", "") ?? "";
-        return server.valid.has(token)
-          ? json(200, { user_id: "@alice:example.org", device_id: "DEV" })
-          : json(401, { errcode: "M_UNKNOWN_TOKEN", error: "Unknown token" });
+        return json(200, { user_id: "@alice:example.org", device_id: "DEV" });
+      }
+      if (url.pathname.startsWith("/_matrix/client/v1/media/download/")) {
+        return new Response("file bytes", { status: 200, headers: { "Content-Type": "application/octet-stream" } });
       }
       return json(404, { errcode: "M_UNRECOGNIZED" });
     }),
@@ -298,6 +296,7 @@ function clientFor(session: Session = oauthSession()) {
     onTokenRefresh: () => {},
     fetchFn: tokens.fetch,
   });
+  tokens.attach(client);
   return { client, tokens, ended };
 }
 
@@ -462,6 +461,82 @@ describe("OAuthTokens", () => {
     await expect(client.whoami()).rejects.toThrow();
     expect(vi.mocked(fetch)).not.toHaveBeenCalled();
     expect(server.grants).toEqual([]);
+  });
+
+  it("refreshes before sending a saved token that is about to expire (as after a reload)", async () => {
+    saveSession(oauthSession({ oauth: { ...oauthSession().oauth!, expiresAt: Date.now() + 5_000 } }));
+    const server = startServer({ valid: new Set(["at-1", "at-2"]), grant: grantOf("at-2", "rt-2", 300) });
+    const { client } = clientFor(readSession()!);
+    await expect(client.whoami()).resolves.toBeTruthy();
+    expect(server.grants).toEqual(["rt-1"]);
+    // The expiring token never went out, though the homeserver would still have taken it.
+    expect(server.sent).toEqual(["at-2"]);
+  });
+
+  it("keeps using the refresh token when the issuer doesn't rotate it", async () => {
+    saveSession(oauthSession());
+    const server = startServer({ valid: new Set(["at-2"]), grant: grantOf("at-2") });
+    const { client, ended } = clientFor();
+    await client.whoami();
+    // at-2 stops working (no expires_in, so the SDK only finds out from the homeserver).
+    server.valid = new Set(["at-3"]);
+    server.grant = grantOf("at-3");
+    await expect(client.whoami()).resolves.toBeTruthy();
+    expect(server.grants).toEqual(["rt-1", "rt-1"]);
+    expect(readSession()).toMatchObject({ accessToken: "at-3", oauth: { refreshToken: "rt-1" } });
+    expect(ended).not.toHaveBeenCalled();
+  });
+
+  it("bounds retries by what the homeserver does, not by timing", async () => {
+    saveSession(oauthSession());
+    let n = 1;
+    const server = startServer({ grant: () => grantOf(`at-${++n}`, `rt-${n}`)() });
+    // Every homeserver answer takes "20 seconds".
+    const now = Date.now();
+    let elapsed = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => now + elapsed);
+    server.onRequest = () => (elapsed += 20_000);
+    const { client, ended } = clientFor();
+    await expect(client.whoami()).rejects.toThrow();
+    expect(server.grants).toEqual(["rt-1"]);
+    expect(ended).toHaveBeenCalledOnce();
+  }, 15_000);
+
+  it("downloads media with the SDK's token handling, refreshing a stale token", async () => {
+    saveSession(oauthSession());
+    const server = startServer({ valid: new Set(["at-2"]), grant: grantOf("at-2", "rt-2", 300) });
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:x", revokeObjectURL: () => {} }));
+    const { client } = clientFor();
+    await expect(downloadMxc(client, "mxc://example.org/abc", "a.txt")).resolves.toBeUndefined();
+    expect(server.sent).toEqual(["at-1", "at-2"]);
+    expect(server.grants).toEqual(["rt-1"]);
+    disposeMedia(client);
+  });
+
+  it("doesn't send an upload once its refresh has ended the session", async () => {
+    // A client whose SDK knows its token is about to expire, so it refreshes before the upload.
+    saveSession(oauthSession({ oauth: { ...oauthSession().oauth!, expiresAt: Date.now() + 5_000 } }));
+    const server = startServer({ valid: new Set(["at-2"]), grant: grantOf("at-2", "rt-2", 1) });
+    const { client, ended } = clientFor(readSession()!);
+    await client.whoami();
+    await new Promise((r) => setTimeout(r, 700));
+    server.grant = () => json(400, { error: "invalid_grant" });
+    const send = vi.fn();
+    vi.stubGlobal(
+      "XMLHttpRequest",
+      class {
+        static DONE = 4;
+        upload = {};
+        open() {}
+        setRequestHeader() {}
+        abort() {}
+        send = send;
+      },
+    );
+    await expect(client.uploadContent(new Blob(["secret"]), { name: "a.txt", type: "text/plain" })).rejects.toThrow();
+    expect(server.grants).toEqual(["rt-1", "rt-2"]);
+    expect(ended).toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
   });
 
   it("gives the SDK the endpoints saved at sign-in, not whatever the homeserver says now", async () => {

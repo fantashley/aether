@@ -44,7 +44,7 @@ export function App({ finishingSignIn }: { finishingSignIn: Promise<Session> | n
     const loggedOut = () => {
       if (cancelled) return;
       cancelled = true;
-      endSessionLocally(active, session.id);
+      void endSessionLocally(active, session.id);
       setClient(null);
       setNotice("Your session has ended (signed out elsewhere, or the token expired). Sign in again.");
       setSession(null);
