@@ -218,6 +218,13 @@ body.resizing { cursor: col-resize; user-select: none; }
 .empty-stage { flex: 1; display: grid; place-items: center; color: var(--text-muted); padding: 24px; text-align: center; }
 
 .room { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* Opening a room (#214): each room's view is new, so it fades in, briefly,
+   from a touch below; on a phone it slides in from the right instead (see
+   the narrow-screen rules). Opacity and transform only, so nothing waits
+   on it; base.css turns it off for reduced motion. */
+.room { animation: room-in 160ms ease-out; }
+@keyframes room-in { from { opacity: 0; transform: translateY(6px); } }
+@keyframes room-push { from { opacity: 0.4; transform: translateX(28px); } }
 
 .room-head {
   display: flex; align-items: center; gap: 12px;
@@ -406,6 +413,7 @@ body.resizing { cursor: col-resize; user-select: none; }
   .sidebar-resizer { display: none; }
   .shell.has-room .sidebar { display: none; }
   .shell:not(.has-room) .stage { display: none; }
+  .room { animation: room-push 220ms cubic-bezier(0.2, 0.8, 0.2, 1); }
   .back-btn { display: inline-grid; margin-left: -8px; }
   /* iOS paints the strip behind the status bar in .top-edge's color (see
      base.css), so the top of each screen takes that color too: an opaque
