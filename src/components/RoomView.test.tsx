@@ -38,7 +38,7 @@ vi.mock("./PersonPanel", () => ({
 }));
 vi.mock("./Avatar", () => ({ RoomAvatar: () => null }));
 vi.mock("./MembersPanel", () => ({ MembersPanel: () => null }));
-vi.mock("./RoomSettingsPanel", () => ({ RoomSettingsPanel: () => null }));
+vi.mock("./RoomSettingsPanel", () => ({ RoomSettingsPanel: () => <div role="dialog" aria-label="Room settings" /> }));
 vi.mock("./SearchPanel", () => ({ SearchPanel: () => null }));
 vi.mock("./ThreadPanel", () => ({
   ThreadPanel: (props: { threadId: string; focus?: { eventId: string } | null; onOpenPerson?: (id: string) => void }) => {
@@ -484,6 +484,23 @@ describe("jumping to a date", () => {
     // Only for the live timeline's newest, never for an event in history.
     const ids = (client.sendReadReceipt as ReturnType<typeof vi.fn>).mock.calls.map(([e]) => (e as MatrixEvent).getId());
     expect(ids.every((id) => id === "$live2")).toBe(true);
+  });
+});
+
+describe("the header's More menu (#192)", () => {
+  it("offers jump to date, which opens the date menu", async () => {
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "More room options" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Jump to date" }));
+    expect(screen.getByRole("menuitem", { name: "Last week" })).toBeTruthy();
+  });
+
+  it("offers room settings", () => {
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "More room options" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Room settings" }));
+    expect(screen.queryByRole("menu", { name: "More room options" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Room settings" })).toBeTruthy();
   });
 });
 

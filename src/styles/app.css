@@ -224,6 +224,8 @@ body.resizing { cursor: col-resize; user-select: none; }
 .room-head h1 { font-size: 18px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .room-head p { font-size: 13px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .back-btn { display: none; }
+.head-encrypted { display: inline-flex; align-items: center; gap: 5px; flex: none; }
+.head-narrow { display: none; }
 
 /* column-reverse keeps the view pinned to the newest message and stable while older ones load above */
 .timeline-scroller { flex: 1; overflow-y: auto; display: flex; flex-direction: column-reverse; overscroll-behavior: contain; }
@@ -399,6 +401,13 @@ body.resizing { cursor: col-resize; user-select: none; }
   .shell.has-room .sidebar { display: none; }
   .shell:not(.has-room) .stage { display: none; }
   .back-btn { display: inline-grid; margin-left: -8px; }
+  /* The room's name keeps most of the header: tighter gaps, the lock
+     alone for "Encrypted", and jump to date and settings in a menu. */
+  .room-head { gap: 6px; }
+  .head-encrypted { padding: 5px; }
+  .head-encrypted .pill-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .head-wide { display: none; }
+  .head-narrow { display: inline-grid; }
   .room-head, .timeline { padding-left: 12px; padding-right: 12px; }
   .composer-wrap { padding: 0 10px 10px; }
   .composer-note { margin: 0 10px 10px; }
