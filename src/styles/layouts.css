@@ -234,6 +234,10 @@ button.msg-file:disabled { cursor: progress; }
   border-bottom-left-radius: var(--radius-lg);
   border-bottom-right-radius: var(--radius-sm);
 }
+/* Muted text inside your own bubble takes the bubble's text color: the
+   theme's muted color is meant for the page's background, not the bubble's. */
+[data-layout="bubbles"] .msg.own .msg-bubble .msg-muted,
+[data-layout="bubbles"] .msg.own .msg-bubble .msg-edited { color: inherit; }
 [data-layout="bubbles"] .msg.own .reply-quote { border-left-color: currentColor; }
 /* The toolbar sits on the bubble's side: beside the avatar for others,
    at the right for your own, so it's clear which message it acts on. */
