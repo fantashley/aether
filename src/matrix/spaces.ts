@@ -330,7 +330,11 @@ export async function addToSpace(client: MatrixClient, spaceId: string, roomId: 
   const domain = client.getDomain();
   // An empty via would be a removed link.
   if (!domain) throw new Error("Your server's name isn't known yet.");
-  await client.sendStateEvent(spaceId, EventType.SpaceChild, { via: domain ? [domain] : [] }, roomId);
+  // Linked already (by another client, say): leave its link, with its
+  // order and servers, as it is.
+  const space = client.getRoom(spaceId);
+  if (space && childIds(space).includes(roomId)) return;
+  await client.sendStateEvent(spaceId, EventType.SpaceChild, { via: [domain] }, roomId);
 }
 
 /**

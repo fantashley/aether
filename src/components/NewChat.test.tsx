@@ -12,6 +12,7 @@ function setup(opts: { space?: boolean; mayAdd?: boolean; addFails?: number; mod
   const client = {
     getUserId: () => "@me:hs",
     getDomain: () => "hs",
+    getRoom: () => null,
     getCrypto: () => ({}),
     createRoom: vi.fn(async () => {
       if (opts.slow) await new Promise<void>((r) => (finish = r));
