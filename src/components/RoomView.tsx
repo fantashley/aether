@@ -20,6 +20,7 @@ import { RoomSettingsPanel } from "./RoomSettingsPanel";
 import { SearchPanel } from "./SearchPanel";
 import { joinedRoomFor, useNavigate } from "./navigate";
 import { parseMatrixLink } from "../matrix/rooms";
+import { enterRoom, useSuccession, type Predecessor, type Successor } from "../matrix/upgrades";
 import { encryptionUnavailable } from "../matrix/crypto";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { ThreadPanel } from "./ThreadPanel";
@@ -43,6 +44,7 @@ export function RoomView({
   const client = useClient();
   const ignored = useIgnoredUsers(client);
   const pins = usePins(client, room);
+  const { successor, predecessor } = useSuccession(client, room);
   const pinsHere = useMemo(() => ({ ...pins, set: (eventId: string, on: boolean) => setPinned(client, room, eventId, on) }), [pins, client, room]);
   useRoomNames();
   const name = roomDisplayName(client, room);
@@ -702,7 +704,14 @@ export function RoomView({
               </button>
             </div>
           )}
-          {!canLoadOlder && <div className="timeline-start">This is the start of {name}.</div>}
+          {!canLoadOlder &&
+            (predecessor ? (
+              <div className="timeline-start">
+                This room continues an older one. <UpgradeLink to={predecessor} label="See older messages" askToJoin />
+              </div>
+            ) : (
+              <div className="timeline-start">This is the start of {name}.</div>
+            ))}
           {rows}
           {loadingNewer && <div className="state-line">Loading later messages…</div>}
           {newerFailed && !loadingNewer && (
@@ -733,6 +742,15 @@ export function RoomView({
             </p>
           )}
         </div>
+      ) : successor ? (
+        <div className="composer-note" role="status">
+          This room has been replaced and is no longer active. <UpgradeLink to={successor} label="Go to the new room" button />
+          {successor.reason && (
+            <span className="upgrade-reason" title={successor.reason}>
+              {successor.reason}
+            </span>
+          )}
+        </div>
       ) : encrypted && cryptoOff ? (
         // Never send unencrypted into an encrypted room.
         <div className="composer-note">This room is encrypted, and Aether can't send here: {cryptoOff}</div>
@@ -750,6 +768,70 @@ export function RoomView({
       )}
     </section>
     </PinsContext.Provider>
+  );
+}
+
+/**
+ * Opens the room before or after this one in an upgrade, joining it first
+ * if need be. With `askToJoin`, a room we aren't in is named, and joined
+ * only once that's confirmed: anyone who could set this room's state chose it.
+ */
+function UpgradeLink({ to, label, button, askToJoin }: { to: Successor | Predecessor; label: string; button?: boolean; askToJoin?: boolean }) {
+  const client = useClient();
+  const navigate = useNavigate();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
+  const joined = client.getRoom(to.roomId)?.getMyMembership() === KnownMembership.Join;
+  if (asking && !joined) {
+    return (
+      <span className="upgrade-ask">
+        To see it, you'd join <code>{to.roomId}</code>.{" "}
+        <button type="button" className="btn btn-primary btn-sm" onClick={() => void go()} disabled={busy}>
+          {busy ? "Joining…" : "Join"}
+        </button>{" "}
+        <button type="button" className="btn btn-sm" onClick={() => setAsking(false)} disabled={busy}>
+          Cancel
+        </button>
+        {error && (
+          <span className="form-error" role="alert">
+            {" "}
+            {error}
+          </span>
+        )}
+      </span>
+    );
+  }
+  async function go() {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await enterRoom(client, to);
+      navigate({ roomId: to.roomId, eventId: "eventId" in to ? to.eventId : undefined });
+    } catch (err) {
+      setError(`Couldn't open it: ${(err as Error).message || "unknown error"}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <button
+        type="button"
+        className={button ? "btn btn-primary btn-sm" : "btn-link"}
+        onClick={() => (askToJoin && !joined ? setAsking(true) : void go())}
+        disabled={busy}
+      >
+        {busy ? "Opening…" : label}
+      </button>
+      {error && (
+        <span className="form-error" role="alert">
+          {" "}
+          {error}
+        </span>
+      )}
+    </>
   );
 }
 
