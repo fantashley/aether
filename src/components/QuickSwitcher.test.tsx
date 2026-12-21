@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { StrictMode } from "react";
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import type { MatrixClient, Room } from "matrix-js-sdk";
 import { ClientContext } from "../matrix/hooks";
@@ -26,16 +27,17 @@ const room = (id: string, name: string, ts: number, alias: string | null = null)
     currentState: { getStateEvents: () => undefined },
   }) as unknown as Room;
 
-function show() {
+function show(strict = false) {
   const rooms = [room("!a:hs", "Design", 3, "#design:hs"), room("!b:hs", "Deploys", 2), room("!c:hs", "Gardening", 1)];
   const client = { getVisibleRooms: () => rooms, getUserId: () => "@me:hs", mxcUrlToHttp: () => null, getRoom: () => null } as unknown as MatrixClient;
   const onOpen = vi.fn();
   const onClose = vi.fn();
-  render(
+  const ui = (
     <ClientContext.Provider value={client}>
       <QuickSwitcher onOpen={onOpen} onClose={onClose} />
-    </ClientContext.Provider>,
+    </ClientContext.Provider>
   );
+  render(strict ? <StrictMode>{ui}</StrictMode> : ui);
   return { onOpen, onClose, box: screen.getByRole("combobox", { name: "Search rooms and people" }) };
 }
 
@@ -197,6 +199,20 @@ describe("the switcher over the rest of the app", () => {
       expect(result.current[0]).toBe(false);
     } finally {
       dialog.remove();
+    }
+  });
+});
+
+describe("the switcher in StrictMode", () => {
+  it("keeps focus in its search box though the replayed effect returned it to the opener", () => {
+    const behind = document.createElement("button");
+    document.body.append(behind);
+    behind.focus();
+    try {
+      const { box } = show(true);
+      expect(document.activeElement).toBe(box);
+    } finally {
+      behind.remove();
     }
   });
 });

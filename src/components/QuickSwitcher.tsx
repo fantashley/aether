@@ -44,6 +44,8 @@ export function QuickSwitcher({ onOpen, onClose }: { onOpen(roomId: string): voi
     const onFocus = (e: FocusEvent) => {
       if (e.target instanceof Node && !list.current?.closest(".switcher")?.contains(e.target)) box.current?.focus();
     };
+    // Focus the box here too: in development, StrictMode's replayed effect has just sent focus back to the opener.
+    box.current?.focus();
     window.addEventListener("keydown", onKey, true);
     document.addEventListener("focusin", onFocus);
     return () => {
