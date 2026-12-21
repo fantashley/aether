@@ -98,6 +98,7 @@ describe("a new room in the chosen space", () => {
     type("Name", "Standup");
     await create();
     choose("!other", "Other");
+    expect(screen.getByLabelText(/Add it to/).parentElement!.textContent).toContain("Add it to Work");
     await create();
     expect(client.sendStateEvent).toHaveBeenLastCalledWith("!space", "m.space.child", { via: ["hs"] }, "!new");
     expect(onDone).toHaveBeenCalledWith("!new");

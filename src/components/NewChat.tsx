@@ -143,10 +143,11 @@ export function NewChat({ onDone, onSpace, onClose, space, initialMode = "dm" }:
               <input type="checkbox" checked={isPublic} onChange={(e) => setPublic(e.target.checked)} disabled={frozen} /> Anyone
               can join{mode === "room" ? " (not encrypted)" : ""}
             </label>
-            {mode === "room" && canAdd && (
+            {/* Once made, the space it's going in, whatever is chosen since. */}
+            {mode === "room" && (partly || canAdd) && (
               <label className="dialog-check">
-                <input type="checkbox" checked={inSpace} onChange={(e) => setInSpace(e.target.checked)} disabled={frozen} /> Add it to{" "}
-                {space!.name}
+                <input type="checkbox" checked={partly ? true : inSpace} onChange={(e) => setInSpace(e.target.checked)} disabled={frozen} /> Add
+                it to {partly ? partly.space.name : space!.name}
               </label>
             )}
             {mode === "space" && <p className="muted">A space groups rooms. Add rooms to it once it's made.</p>}
