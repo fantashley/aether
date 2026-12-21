@@ -8,10 +8,10 @@ import {
   RoomMemberEvent,
   RoomStateEvent,
   SyncState,
-  type EventTimeline,
   type MatrixClient,
   type MatrixEvent,
   type Room,
+  type TimelineWindow,
 } from "matrix-js-sdk";
 
 export const ClientContext = createContext<MatrixClient | null>(null);
@@ -123,9 +123,10 @@ export function useRoomList(client: MatrixClient): RoomSummary[] {
 
 /**
  * A room's timeline events, re-read whenever the room changes: the live
- * timeline, or `timeline` (a stretch of history loaded around a jump).
+ * timeline, or `history` (a window of history after a jump; bump
+ * `historyVersion` when it moves).
  */
-export function useTimeline(client: MatrixClient, room: Room, timeline?: EventTimeline | null): MatrixEvent[] {
+export function useTimeline(client: MatrixClient, room: Room, history?: TimelineWindow | null, historyVersion = 0): MatrixEvent[] {
   const tick = useClientTick(
     client,
     [
@@ -146,9 +147,9 @@ export function useTimeline(client: MatrixClient, room: Room, timeline?: EventTi
     },
   );
   return useMemo(
-    () => [...(timeline ?? room.getLiveTimeline()).getEvents()],
+    () => (history ? history.getEvents() : [...room.getLiveTimeline().getEvents()]),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [room, tick, timeline],
+    [room, tick, history, historyVersion],
   );
 }
 

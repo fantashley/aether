@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { Direction, type MatrixClient, type MatrixEvent, type Room } from "matrix-js-sdk";
-import { eventAt, presets, startOfDay } from "./jump";
+import { eventAt, landingIndex, presets, startOfDay } from "./jump";
 
 const ev = (id: string, ts: number) => ({ getId: () => id, getTs: () => ts }) as unknown as MatrixEvent;
 
@@ -46,7 +46,26 @@ describe("eventAt", () => {
   });
 });
 
+describe("landingIndex", () => {
+  const e = (id: string, kind: string) => ({ getId: () => id, kind }) as unknown as MatrixEvent & { kind: string };
+  const isMessage = (x: MatrixEvent) => (x as MatrixEvent & { kind: string }).kind === "message";
+  const events = [e("$old", "message"), e("$target", "state"), e("$hidden", "hidden"), e("$first", "message"), e("$next", "message")];
+  it("lands on the first message at or after the target, skipping state and hidden events", () => {
+    expect(landingIndex(events, "$target", isMessage)).toBe(3);
+    expect(landingIndex(events, "$next", isMessage)).toBe(4);
+  });
+  it("waits while the target isn't loaded, or no message follows it yet", () => {
+    expect(landingIndex(events, "$missing", isMessage)).toBe(-1);
+    expect(landingIndex(events.slice(0, 3), "$target", isMessage)).toBe(-1);
+  });
+});
+
 describe("presets", () => {
+  it("use the calendar: a month before March 31 is the last of February", () => {
+    const [, month] = presets(new Date(2027, 2, 31, 9).getTime());
+    expect(month.ts).toBe(new Date(2027, 1, 28).getTime());
+  });
+
   it("are the start of the day a week and a month ago, and the beginning", () => {
     const now = new Date(2026, 11, 20, 15, 30).getTime();
     expect(presets(now)).toEqual([
