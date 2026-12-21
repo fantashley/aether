@@ -31,12 +31,14 @@ interface Props {
   onReply(event: MatrixEvent): void;
   /** Quote this message in the composer. */
   onQuote?(event: MatrixEvent): void;
+  /** Show the details of a person (the sender, when their name or avatar is clicked). */
+  onOpenPerson?(userId: string): void;
   onEdit(event: MatrixEvent): void;
 }
 
 const QUOTABLE = new Set(["m.text", "m.notice", "m.emote"]);
 
-export function Message({ room, event, continuation, onReply, onQuote, onEdit }: Props) {
+export function Message({ room, event, continuation, onReply, onQuote, onEdit, onOpenPerson }: Props) {
   const client = useClient();
   const moreButton = useRef<HTMLButtonElement>(null);
   const [allEmoji, setAllEmoji] = useState(false);
@@ -166,14 +168,18 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit }:
         {continuation ? (
           <time className="msg-gutter-time">{formatTime(event.getTs())}</time>
         ) : (
-          <Avatar id={sender} name={name} mxc={member?.getMxcAvatarUrl()} size={36} slot={slot} />
+          <button type="button" className="msg-person" onClick={() => onOpenPerson?.(sender)} disabled={!onOpenPerson} aria-label={`About ${name}`} tabIndex={-1}>
+            <Avatar id={sender} name={name} mxc={member?.getMxcAvatarUrl()} size={36} slot={slot} />
+          </button>
         )}
       </div>
 
       <div className="msg-main">
         {!continuation && (
           <header className="msg-head">
-            <span className="msg-sender">{name}</span>
+            <button type="button" className="msg-sender" onClick={() => onOpenPerson?.(sender)} disabled={!onOpenPerson}>
+              {name}
+            </button>
             <time className="msg-time" dateTime={new Date(event.getTs()).toISOString()}>
               {formatTime(event.getTs())}
             </time>

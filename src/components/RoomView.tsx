@@ -11,6 +11,7 @@ import { RoomAvatar } from "./Avatar";
 import { Message } from "./Message";
 import { Composer } from "./Composer";
 import { MembersPanel } from "./MembersPanel";
+import { PersonPanel } from "./PersonPanel";
 import { RoomSettingsPanel } from "./RoomSettingsPanel";
 import { SearchPanel } from "./SearchPanel";
 import { joinedRoomFor, useNavigate } from "./navigate";
@@ -108,6 +109,14 @@ export function RoomView({
   const [inviteError, setInviteError] = useState<string | null>(null);
   const [showPeople, setShowPeople] = useState(false);
   const closePeople = useCallback(() => setShowPeople(false), []);
+  // A person's details: from a message, or from the People list (Back returns there).
+  const [person, setPerson] = useState<{ id: string; fromList: boolean } | null>(null);
+  const openPerson = useCallback((id: string) => setPerson({ id, fromList: false }), []);
+  const closePerson = useCallback(() => {
+    setPerson(null);
+    setShowPeople(false);
+  }, []);
+  const backToPeople = useCallback(() => setPerson(null), []);
   const [showSettings, setShowSettings] = useState(false);
   const closeSettings = useCallback(() => setShowSettings(false), []);
   const [showSearch, setShowSearch] = useState(false);
@@ -420,7 +429,15 @@ export function RoomView({
     const key = event.getTxnId() ?? event.getId();
     rows.push(
       <ErrorBoundary key={key} fallback={<div className="state-line">This message couldn't be shown.</div>}>
-        <Message room={room} event={event} continuation={continuation} onReply={reply} onQuote={quoteMessage} onEdit={startEdit} />
+        <Message
+          room={room}
+          event={event}
+          continuation={continuation}
+          onReply={reply}
+          onQuote={quoteMessage}
+          onEdit={startEdit}
+          onOpenPerson={openPerson}
+        />
       </ErrorBoundary>,
     );
     prev = event;
@@ -520,7 +537,17 @@ export function RoomView({
         />
       )}
       {/* Only members may read the member list (an invite shows stripped state alone). */}
-      {showPeople && joined && <MembersPanel room={room} onClose={closePeople} />}
+      {person ? (
+        <PersonPanel
+          room={room}
+          userId={person.id}
+          onClose={closePerson}
+          onBack={person.fromList && showPeople ? backToPeople : undefined}
+        />
+      ) : (
+        showPeople &&
+        joined && <MembersPanel room={room} onClose={closePeople} onOpenPerson={(id) => setPerson({ id, fromList: true })} />
+      )}
 
       {jumpMenu && (
         <JumpMenu
