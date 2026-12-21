@@ -179,24 +179,26 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onOpenN
           <strong>{me?.displayName ?? client.getUserId()}</strong>
           <span>{client.getUserId()}</span>
         </div>
-        {accountUrl && (
-          <a className="icon-btn" href={accountUrl} target="_blank" rel="noreferrer noopener" title="Manage account" aria-label="Manage account">
-            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><circle cx="12" cy="9" r="3.6" fill="none" stroke="currentColor" strokeWidth="1.8"/><path d="M5 19.5a7 7 0 0 1 14 0" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
-          </a>
-        )}
-        <button className="icon-btn" onClick={onOpenNotifications} title="Notifications" aria-label="Notifications">
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 20.5a2.2 2.2 0 0 0 4 0" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>
-        </button>
-        <button className="icon-btn" onClick={onOpenAppearance} title="Appearance" aria-label="Appearance">
-          {/* A painter's palette: its thumb hole, and four dabs of paint. */}
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden>
-            <path d="M12 3.5c-4.9 0-8.5 3.6-8.5 8.2 0 4.5 3.7 8.8 8 8.8 1.4 0 2.2-.8 2.2-1.9 0-1.4-1.3-1.9-1.3-3.1 0-1.1.9-1.9 2-1.9h2.3c2.4 0 3.8-1.5 3.8-3.6 0-3.6-3.8-6.5-8.5-6.5z" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"/>
-            <circle cx="7.6" cy="11.2" r="1.3" fill="currentColor"/><circle cx="9.8" cy="7.6" r="1.3" fill="currentColor"/><circle cx="14.2" cy="7.4" r="1.3" fill="currentColor"/><circle cx="17.2" cy="10.2" r="1.3" fill="currentColor"/>
-          </svg>
-        </button>
-        <button className="icon-btn" onClick={onSignOut} title="Sign out" aria-label="Sign out">
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M10 16l-4-4 4-4M6 12h10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>
-        </button>
+        <div className="me-actions">
+          {accountUrl && (
+            <a className="icon-btn" href={accountUrl} target="_blank" rel="noreferrer noopener" title="Manage account" aria-label="Manage account">
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><circle cx="12" cy="9" r="3.6" fill="none" stroke="currentColor" strokeWidth="1.8"/><path d="M5 19.5a7 7 0 0 1 14 0" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
+            </a>
+          )}
+          <button className="icon-btn" onClick={onOpenNotifications} title="Notifications" aria-label="Notifications">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 20.5a2.2 2.2 0 0 0 4 0" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>
+          </button>
+          <button className="icon-btn" onClick={onOpenAppearance} title="Appearance" aria-label="Appearance">
+            {/* A painter's palette: its thumb hole, and four dabs of paint. */}
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden>
+              <path d="M12 3.5c-4.9 0-8.5 3.6-8.5 8.2 0 4.5 3.7 8.8 8 8.8 1.4 0 2.2-.8 2.2-1.9 0-1.4-1.3-1.9-1.3-3.1 0-1.1.9-1.9 2-1.9h2.3c2.4 0 3.8-1.5 3.8-3.6 0-3.6-3.8-6.5-8.5-6.5z" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"/>
+              <circle cx="7.6" cy="11.2" r="1.3" fill="currentColor"/><circle cx="9.8" cy="7.6" r="1.3" fill="currentColor"/><circle cx="14.2" cy="7.4" r="1.3" fill="currentColor"/><circle cx="17.2" cy="10.2" r="1.3" fill="currentColor"/>
+            </svg>
+          </button>
+          <button className="icon-btn" onClick={onSignOut} title="Sign out" aria-label="Sign out">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M10 16l-4-4 4-4M6 12h10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>
+          </button>
+        </div>
       </footer>
     </nav>
   );
