@@ -27,44 +27,58 @@ export const GROUPS = [
   { id: 9, name: "Flags", icon: "🏳️" },
 ] as const;
 
+/** An emojibase entry: the full data names the character `emoji`, the compact data `unicode`. */
 interface RawEmoji {
   hexcode: string;
   label: string;
-  unicode: string;
+  unicode?: string;
+  emoji?: string;
   group?: number;
   order?: number;
+  /** The Unicode emoji version it arrived in. */
+  version?: number;
   tags?: string[];
-  skins?: { hexcode: string; unicode: string; tone?: number | number[] }[];
+  skins?: { hexcode: string; unicode?: string; emoji?: string; tone?: number | number[]; version?: number }[];
 }
+
+const charOf = (e: { unicode?: string; emoji?: string }) => e.unicode ?? e.emoji ?? "";
+
+import { newestDrawableVersion } from "./emojiSupport";
 
 let loading: Promise<Emoji[]> | null = null;
 
-/** Every emoji people can pick, in Unicode's order (component pieces left out). */
+/**
+ * Every emoji people can pick, in Unicode's order (component pieces left
+ * out), leaving out those newer than this system can draw.
+ */
 export function loadEmoji(): Promise<Emoji[]> {
   loading ??= Promise.all([
-    import("emojibase-data/en/compact.json"),
+    import("emojibase-data/en/data.json"),
     import("emojibase-data/en/shortcodes/emojibase.json"),
-  ]).then(([data, codes]) => toEmoji(data.default as RawEmoji[], codes.default as Record<string, string | string[]>));
+  ]).then(([data, codes]) =>
+    toEmoji(data.default as RawEmoji[], codes.default as Record<string, string | string[]>, newestDrawableVersion()),
+  );
   // A failed load can be tried again.
   loading.catch(() => (loading = null));
   return loading;
 }
 
-export function toEmoji(raw: RawEmoji[], shortcodes: Record<string, string | string[]>): Emoji[] {
+export function toEmoji(raw: RawEmoji[], shortcodes: Record<string, string | string[]>, newestVersion = Infinity): Emoji[] {
   return raw
     .filter((e) => typeof e.group === "number" && e.group !== 2 && typeof e.order === "number")
+    .filter((e) => (e.version ?? 0) <= newestVersion && charOf(e))
     .sort((a, b) => a.order! - b.order!)
     .map((e) => {
       const codes = shortcodes[e.hexcode];
       return {
-        unicode: e.unicode,
+        unicode: charOf(e),
         label: e.label,
         group: e.group!,
         order: e.order!,
         name: e.label.toLowerCase(),
         shortcodes: (Array.isArray(codes) ? codes : codes ? [codes] : []).map((c) => c.toLowerCase()),
         tags: (e.tags ?? []).map((t) => t.toLowerCase()),
-        skins: toneVariants(e.skins),
+        skins: toneVariants(e.skins, newestVersion),
       };
     });
 }
@@ -76,16 +90,19 @@ const TONE_MODIFIERS = ["1F3FB", "1F3FC", "1F3FD", "1F3FE", "1F3FF"];
  * dark). Two-person emoji also come in mixed pairs, which are left out;
  * same-tone pairs repeat one modifier and count as that tone.
  */
-function toneVariants(skins: RawEmoji["skins"]): string[] | undefined {
+function toneVariants(skins: RawEmoji["skins"], newestVersion = Infinity): string[] | undefined {
   if (!skins) return undefined;
-  const byTone: (string | undefined)[] = [];
+  const byTone: (string | undefined)[] = [undefined, undefined, undefined, undefined, undefined];
   for (const s of skins) {
+    // A variant can be newer than its emoji: then the emoji has no tones here.
+    if ((s.version ?? 0) > newestVersion || !charOf(s)) continue;
     const mods = new Set(s.hexcode.split("-").filter((p) => TONE_MODIFIERS.includes(p)));
     if (mods.size !== 1) continue;
     const tone = TONE_MODIFIERS.indexOf([...mods][0]);
-    byTone[tone] ??= s.unicode;
+    byTone[tone] ??= charOf(s);
   }
-  return byTone.length === 5 && byTone.every(Boolean) ? (byTone as string[]) : undefined;
+  // Each of the five, checked by index (a sparse array's holes would pass every()).
+  return byTone.every((v) => typeof v === "string") ? (byTone as string[]) : undefined;
 }
 
 /**
