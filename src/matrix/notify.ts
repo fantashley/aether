@@ -8,6 +8,7 @@ import {
   type MatrixEvent,
   type Room,
 } from "matrix-js-sdk";
+import { roomDisplayName } from "./roomName";
 import { previewText, senderName, timelineKind } from "./events";
 
 // Desktop notifications, as Element shows them: for new messages your push
@@ -93,7 +94,7 @@ export function watchNotifications(
     const direct = room.getJoinedMemberCount() <= 2;
     let n: Notification;
     try {
-      n = new Notification(room.name, {
+      n = new Notification(roomDisplayName(client, room), {
         body: direct ? previewText(event) : `${sender}: ${previewText(event)}`,
         tag: room.roomId, // One per room: a newer message replaces the older one.
       });

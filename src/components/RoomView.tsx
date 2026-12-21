@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type UIEvent } from "react";
 import { quoteText } from "../matrix/quote";
+import { roomDisplayName, useRoomNames } from "../matrix/roomName";
 import { Direction, EventType, KnownMembership, type MatrixEvent, type Room } from "matrix-js-sdk";
 import { useClient, useTimeline, useTypingMembers } from "../matrix/hooks";
 import { canEdit, editableBody, describeState, formatDay, sameDay, timelineKind } from "../matrix/events";
@@ -16,6 +17,8 @@ const GROUP_WINDOW_MS = 5 * 60_000;
 
 export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
   const client = useClient();
+  useRoomNames();
+  const name = roomDisplayName(client, room);
   const events = useTimeline(client, room);
   const typing = useTypingMembers(client, room);
   const [replyTo, setReplyTo] = useState<MatrixEvent | null>(null);
@@ -165,14 +168,14 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
   }
 
   return (
-    <section className="room" aria-label={room.name}>
+    <section className="room" aria-label={name}>
       <header className="room-head">
         <button className="icon-btn back-btn" onClick={onBack} aria-label="Back to conversations">
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
         </button>
         <RoomAvatar room={room} size={36} />
         <div className="room-head-text">
-          <h1>{room.name}</h1>
+          <h1>{name}</h1>
           {topic ? <p title={topic}>{topic}</p> : <p>{room.getJoinedMemberCount()} members</p>}
         </div>
         {encrypted && (
@@ -212,7 +215,7 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
               </button>
             </div>
           )}
-          {!canLoadOlder && <div className="timeline-start">This is the start of {room.name}.</div>}
+          {!canLoadOlder && <div className="timeline-start">This is the start of {name}.</div>}
           {rows}
         </div>
       </div>
