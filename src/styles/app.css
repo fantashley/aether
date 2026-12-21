@@ -412,15 +412,15 @@ body.resizing { cursor: col-resize; user-select: none; }
 /* ---- tooltips ----------------------------------------------------------- */
 
 .tooltip {
-  position: fixed; z-index: 50; pointer-events: none;
-  transform: translate(-50%, -100%);
-  padding: 4px 8px; border-radius: 6px; white-space: nowrap;
+  position: fixed; z-index: 50; pointer-events: none; overflow: hidden;
+  /* One line for a button's name; long ones (who reacted) wrap. */
+  padding: 4px 8px; border-radius: 6px; width: max-content; max-width: min(300px, calc(100vw - 8px));
+  white-space: normal; overflow-wrap: anywhere; text-align: center;
   font-size: 12.5px; font-weight: 500;
   background: var(--text); color: var(--bg);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
   animation: fade 80ms ease-out;
 }
-.tooltip.below { transform: translate(-50%, 0); }
 
 /* The quick reactions, along the top of the reaction picker. */
 .emoji-quick { display: flex; gap: 2px; padding: 8px 8px 0; }
