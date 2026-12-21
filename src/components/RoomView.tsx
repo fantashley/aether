@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type UIEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type UIEvent } from "react";
+import { eventAt, landingIndex } from "../matrix/jump";
+import { JumpDateDialog, JumpMenu } from "./JumpToDate";
 import { quoteText } from "../matrix/quote";
 import { roomDisplayName, useRoomNames } from "../matrix/roomName";
-import { Direction, EventType, KnownMembership, type MatrixEvent, type Room } from "matrix-js-sdk";
+import { Direction, EventType, KnownMembership, RoomEvent, type MatrixEvent, type Room } from "matrix-js-sdk";
+import { liveView, newView, pageView, type TimelineView } from "../matrix/timelineView";
 import { useClient, useTimeline, useTypingMembers } from "../matrix/hooks";
 import { canEdit, editableBody, describeState, formatDay, sameDay, timelineKind } from "../matrix/events";
 import { RoomAvatar } from "./Avatar";
@@ -19,7 +22,46 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
   const client = useClient();
   useRoomNames();
   const name = roomDisplayName(client, room);
-  const events = useTimeline(client, room);
+  // The timeline is read through a view (see timelineView.ts): at the live
+  // end normally, or around the message a jump found. Scrolling moves it
+  // along linked stretches of history either way; paging up to the live end
+  // is simply the present again. Each jump loads a view of its own, shown
+  // once ready; a view is disposed once replaced.
+  // Made in an effect, not while rendering, so a render React throws away
+  // leaves no window behind (until then, the live timeline is read as is).
+  const [view, setView] = useState<TimelineView | null>(null);
+  // Each jump (and each return to the latest) supersedes any still loading.
+  const jumpGen = useRef(0);
+  // The view on screen, for loads that finish after it's been replaced.
+  const shownView = useRef(view);
+  shownView.current = view;
+  useLayoutEffect(() => {
+    if (view) return;
+    const v = liveView(client, room);
+    setView(v);
+    // Undone (React running effects twice) before it was ever shown.
+    return () => {
+      if (shownView.current !== v) v.dispose();
+    };
+  }, [client, room, view]);
+  useEffect(() => () => view?.dispose(), [view]);
+  // Once unmounted, any jump still loading is dropped (and its view disposed).
+  useEffect(
+    () => () => {
+      jumpGen.current++;
+    },
+    [],
+  );
+  const [version, bump] = useReducer((n: number) => n + 1, 0);
+  const events = useTimeline(client, room, view, version);
+  // At the present: following the live end.
+  const atPresent = view?.following ?? true;
+  // The event a jump found; it lands on the first message from there.
+  const [landing, setLanding] = useState<string | null>(null);
+  const [jumpMenu, setJumpMenu] = useState<{ x: number; y: number; from: HTMLElement } | null>(null);
+  const [pickingDate, setPickingDate] = useState(false);
+  const [jumping, setJumping] = useState(false);
+  const [jumpError, setJumpError] = useState<string | null>(null);
   const typing = useTypingMembers(client, room);
   const [replyTo, setReplyTo] = useState<MatrixEvent | null>(null);
   const [editing, setEditing] = useState<MatrixEvent | null>(null);
@@ -56,23 +98,169 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
   const closeSearch = useCallback(() => setShowSearch(false), []);
   const scroller = useRef<HTMLDivElement>(null);
 
-  const canLoadOlder = room.getLiveTimeline().getPaginationToken(Direction.Backward) !== null;
+  const canLoadOlder = !!view && view.window.canPaginate(Direction.Backward);
 
   const loadOlder = useCallback(
     async (retry = false) => {
-      if (loadingOlder || !canLoadOlder || (olderFailed && !retry)) return;
+      if (!view || loadingOlder || !canLoadOlder || (olderFailed && !retry)) return;
+      const v = view;
       setOlderFailed(false);
       setLoadingOlder(true);
       try {
-        await client.scrollback(room, 40);
+        const r = await pageView(room, v, Direction.Backward);
+        if (v !== shownView.current) return;
+        if (r === "stalled") setOlderFailed(true);
+        bump();
       } catch {
-        setOlderFailed(true);
+        if (v === shownView.current) setOlderFailed(true);
       } finally {
         setLoadingOlder(false);
       }
     },
-    [client, room, loadingOlder, canLoadOlder, olderFailed],
+    [room, view, loadingOlder, canLoadOlder, olderFailed],
   );
+
+  // Away from the present, newer messages load as you near the bottom.
+  const [loadingNewer, setLoadingNewer] = useState(false);
+  const [newerFailed, setNewerFailed] = useState(false);
+  const loadNewer = useCallback(
+    async (retry = false) => {
+      if (!view || atPresent || loadingNewer || (newerFailed && !retry)) return;
+      const v = view;
+      setNewerFailed(false);
+      setLoadingNewer(true);
+      try {
+        const r = await pageView(room, v, Direction.Forward);
+        if (v !== shownView.current) return;
+        if (r === "caught-up") {
+          // Read up to date, with the live end past a gap: carry on from
+          // the live timeline (what's on screen stays put if it's there).
+          setView(liveView(client, room));
+          return;
+        }
+        // Stalled: stop loading by itself until the person asks again.
+        if (r === "stalled") setNewerFailed(true);
+        bump();
+      } catch {
+        if (v === shownView.current) setNewerFailed(true);
+      } finally {
+        setLoadingNewer(false);
+      }
+    },
+    [client, room, view, atPresent, loadingNewer, newerFailed],
+  );
+
+  // What's on screen stays put as rows come and go (pages loading below,
+  // new messages, decryption, edits): the lowest row in view is noted after
+  // each change and each scroll, and put back where it was after the next
+  // render. Only at the bottom of the present does the view follow the
+  // bottom instead, as new messages arrive; in history it stays on what's
+  // shown even at the bottom, so a page loading below doesn't skip past.
+  const anchor = useRef<{ id: string; top: number } | null>(null);
+  const noteAnchor = useCallback(() => {
+    const el = scroller.current;
+    anchor.current = null;
+    if (!el || ((shownView.current?.following ?? true) && Math.abs(el.scrollTop) <= 80)) return;
+    const bottom = el.getBoundingClientRect().bottom;
+    const rows = el.querySelectorAll<HTMLElement>(".timeline > [id]");
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const top = rows[i].getBoundingClientRect().top;
+      if (top < bottom) {
+        anchor.current = { id: rows[i].id, top };
+        return;
+      }
+    }
+  }, []);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    const a = anchor.current;
+    const node = a && document.getElementById(a.id);
+    if (el && a && node) el.scrollTop += node.getBoundingClientRect().top - a.top;
+    noteAnchor();
+  }, [events, noteAnchor]);
+
+  const jumpTo = useCallback(
+    async (ts: number) => {
+      const gen = ++jumpGen.current;
+      setJumpMenu(null);
+      setPickingDate(false);
+      setJumpError(null);
+      setJumping(true);
+      try {
+        const id = await eventAt(client, room, ts);
+        if (gen !== jumpGen.current) return;
+        // A view of its own, so a slower earlier jump never touches the one shown.
+        const v = id ? newView(client, room) : liveView(client, room);
+        try {
+          if (id) await v.window.load(id, 60);
+        } catch (err) {
+          v.dispose();
+          throw err;
+        }
+        if (gen !== jumpGen.current) {
+          v.dispose();
+          return;
+        }
+        v.following = v.following || !v.window.canPaginate(Direction.Forward);
+        anchor.current = null;
+        setOlderFailed(false);
+        setNewerFailed(false);
+        setView(v);
+        if (id) setLanding(id);
+        // Nothing since then: the latest messages are the closest.
+        else requestAnimationFrame(() => scroller.current?.scrollTo({ top: 0 }));
+      } catch {
+        if (gen === jumpGen.current) setJumpError("Couldn't jump to that date.");
+      } finally {
+        if (gen === jumpGen.current) setJumping(false);
+      }
+    },
+    [client, room],
+  );
+
+  const jumpToLatest = useCallback(() => {
+    jumpGen.current++;
+    setJumping(false);
+    setLanding(null);
+    setOlderFailed(false);
+    setNewerFailed(false);
+    anchor.current = null;
+    setView(liveView(client, room));
+    requestAnimationFrame(() => scroller.current?.scrollTo({ top: 0, behavior: "smooth" }));
+  }, [client, room]);
+
+  // A gap in the live timeline (the SDK starts a new one): a view that was
+  // following the live end moves to the new one. (The old timeline now has
+  // a forward token, so whether it was following is what's remembered.)
+  useEffect(() => {
+    const onReset = (r: Room | undefined) => {
+      if (r?.roomId === room.roomId && shownView.current?.following) setView(liveView(client, room));
+    };
+    client.on(RoomEvent.TimelineReset, onReset);
+    return () => {
+      client.off(RoomEvent.TimelineReset, onReset);
+    };
+  }, [client, room]);
+
+  // Sending from history goes back to the latest, where the message shows.
+  useEffect(() => {
+    if (atPresent) return;
+    const onEcho = (event: MatrixEvent, r: Room) => {
+      if (r.roomId === room.roomId && event.getSender() === client.getUserId()) jumpToLatest();
+    };
+    client.on(RoomEvent.LocalEchoUpdated, onEcho);
+    return () => {
+      client.off(RoomEvent.LocalEchoUpdated, onEcho);
+    };
+  }, [client, room, atPresent, jumpToLatest]);
+
+  // Away from the present, keep loading while the bottom is in reach (a
+  // short stretch, a tall window), until the present or a stall.
+  useEffect(() => {
+    const el = scroller.current;
+    if (atPresent || !el || landing) return;
+    if (Math.abs(el.scrollTop) < 400) void loadNewer();
+  }, [events, atPresent, landing, loadNewer]);
 
   // Short rooms: keep paginating until the viewport is filled.
   useEffect(() => {
@@ -82,7 +270,7 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
 
   // Read receipt for the newest real event, but only once it has actually
   // been seen: window visible and focused, and the timeline scrolled to the bottom.
-  const newest = [...events].reverse().find((e) => e.getId() && !e.getId()!.startsWith("~") && !e.status);
+  const newest = !atPresent ? undefined : [...events].reverse().find((e) => e.getId() && !e.getId()!.startsWith("~") && !e.status);
   const lastReceipt = useRef<string | null>(null);
   const markRead = useCallback(() => {
     if (!newest || newest.getSender() === client.getUserId()) return;
@@ -111,6 +299,8 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
   function onScroll(e: UIEvent<HTMLDivElement>) {
     const el = e.currentTarget;
     if (el.scrollHeight + el.scrollTop - el.clientHeight < 400) void loadOlder();
+    if (!atPresent && Math.abs(el.scrollTop) < 400) void loadNewer();
+    noteAnchor();
     markRead();
   }
 
@@ -137,6 +327,9 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
   const rows: React.ReactNode[] = [];
   let prev: MatrixEvent | null = null;
   let lastTs: number | null = null;
+  // Where a jump lands: the first message from the event it found.
+  const landingAt = landing ? landingIndex(events, landing, (e) => timelineKind(e) === "message") : -1;
+  const landingId = landingAt >= 0 ? events[landingAt].getId() ?? null : null;
   for (const event of events) {
     const kind = timelineKind(event);
     if (kind === "hidden") continue;
@@ -144,7 +337,18 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
     if (lastTs === null || !sameDay(lastTs, ts)) {
       rows.push(
         <div key={`day-${ts}`} className="day-divider" role="separator">
-          <span>{formatDay(ts)}</span>
+          <button
+            type="button"
+            className="day-jump"
+            aria-haspopup="menu"
+            aria-label={`${formatDay(ts)}: jump to a date`}
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              setJumpMenu({ x: r.left, y: r.bottom + 4, from: e.currentTarget });
+            }}
+          >
+            {formatDay(ts)}
+          </button>
         </div>,
       );
       prev = null;
@@ -152,7 +356,7 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
     lastTs = ts;
     if (kind === "state") {
       const line = describeStateSafely(room, event);
-      if (line) rows.push(<div key={event.getId()} className="state-line">{line}</div>);
+      if (line) rows.push(<div key={event.getId()} id={event.getId() ? `evt-${event.getId()}` : undefined} className="state-line">{line}</div>);
       prev = null;
       continue;
     }
@@ -166,6 +370,42 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
     );
     prev = event;
   }
+
+  // Once the landing message is on screen: bring it into view and mark it
+  // for a moment. If none follows the event in history, newer messages load
+  // (above); if none follows it even in the present, show the latest.
+  const highlight = useRef<{ el: HTMLElement; timer: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!landing) return;
+    if (!landingId) {
+      if (atPresent && !events.some((e) => e.getId() === landing)) {
+        // Not in what's loaded at all: settle at the latest.
+        setLanding(null);
+        scroller.current?.scrollTo({ top: 0 });
+      } else if (atPresent || newerFailed) {
+        // Nothing more to load: settle here, at the end of what's loaded.
+        setLanding(null);
+      } else {
+        void loadNewer();
+      }
+      return;
+    }
+    const el = document.getElementById(`evt-${landingId}`);
+    setLanding(null);
+    if (!el) return;
+    el.scrollIntoView({ block: "center" });
+    noteAnchor();
+    if (highlight.current) {
+      window.clearTimeout(highlight.current.timer);
+      highlight.current.el.classList.remove("jump-target");
+    }
+    el.classList.add("jump-target");
+    const timer = window.setTimeout(() => {
+      el.classList.remove("jump-target");
+      highlight.current = null;
+    }, 2500);
+    highlight.current = { el, timer };
+  }, [landing, landingId, events, atPresent, newerFailed, loadNewer, noteAnchor]);
 
   return (
     <section className="room" aria-label={name}>
@@ -182,6 +422,20 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
           <span className="pill" title={cryptoOff ?? "Messages here are end-to-end encrypted"}>
             Encrypted
           </span>
+        )}
+        {joined && (
+          <button
+            className="icon-btn"
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              setJumpMenu({ x: r.left, y: r.bottom + 4, from: e.currentTarget });
+            }}
+            aria-haspopup="menu"
+            aria-label="Jump to date"
+            data-tip="Jump to date"
+          >
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden><rect x="4" y="5.5" width="16" height="14.5" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.8"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/><circle cx="12" cy="14.8" r="1.6" fill="currentColor"/></svg>
+          </button>
         )}
         {joined && (
           <button className="icon-btn" onClick={() => setShowSearch(true)} title="Search" aria-label="Search">
@@ -204,6 +458,36 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
       {/* Only members may read the member list (an invite shows stripped state alone). */}
       {showPeople && joined && <MembersPanel room={room} onClose={closePeople} />}
 
+      {jumpMenu && (
+        <JumpMenu
+          x={jumpMenu.x}
+          y={jumpMenu.y}
+          returnFocus={jumpMenu.from}
+          onJump={(ts) => void jumpTo(ts)}
+          onPickDate={() => {
+            setJumpMenu(null);
+            setPickingDate(true);
+          }}
+          onClose={() => setJumpMenu(null)}
+        />
+      )}
+      {pickingDate && <JumpDateDialog onJump={(ts) => void jumpTo(ts)} onClose={() => setPickingDate(false)} />}
+      {(jumping || jumpError) && (
+        <div className="banner" role={jumpError ? "alert" : "status"}>
+          {jumpError ?? "Finding that date…"}
+          {jumpError && (
+            <button className="btn-link" onClick={() => setJumpError(null)}>
+              Dismiss
+            </button>
+          )}
+        </div>
+      )}
+      {!atPresent && (
+        <button className="jump-latest btn btn-sm" onClick={jumpToLatest}>
+          Jump to latest ↓
+        </button>
+      )}
+
       <div className="timeline-scroller" ref={scroller} onScroll={onScroll}>
         <div className="timeline">
           {loadingOlder && <div className="state-line">Loading earlier messages…</div>}
@@ -217,6 +501,15 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
           )}
           {!canLoadOlder && <div className="timeline-start">This is the start of {name}.</div>}
           {rows}
+          {loadingNewer && <div className="state-line">Loading later messages…</div>}
+          {newerFailed && !loadingNewer && (
+            <div className="state-line" role="alert">
+              Couldn't load later messages.{" "}
+              <button className="btn-link" onClick={() => void loadNewer(true)}>
+                Try again
+              </button>
+            </div>
+          )}
         </div>
       </div>
 

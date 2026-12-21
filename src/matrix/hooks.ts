@@ -12,6 +12,7 @@ import {
   type MatrixEvent,
   type Room,
 } from "matrix-js-sdk";
+import { catchUp, type TimelineView } from "./timelineView";
 
 export const ClientContext = createContext<MatrixClient | null>(null);
 
@@ -120,8 +121,12 @@ export function useRoomList(client: MatrixClient): RoomSummary[] {
   }, [client, tick, spaceTick]);
 }
 
-/** Live timeline events for a room, re-read whenever the room changes. */
-export function useTimeline(client: MatrixClient, room: Room): MatrixEvent[] {
+/**
+ * A room's timeline events, re-read whenever the room changes: the live
+ * timeline, or what `view` holds (bump `version` when it moves). A view
+ * following the live end takes in new messages as they arrive.
+ */
+export function useTimeline(client: MatrixClient, room: Room, view?: TimelineView | null, version = 0): MatrixEvent[] {
   const tick = useClientTick(
     client,
     [
@@ -142,9 +147,13 @@ export function useTimeline(client: MatrixClient, room: Room): MatrixEvent[] {
     },
   );
   return useMemo(
-    () => [...room.getLiveTimeline().getEvents()],
+    () => {
+      if (!view) return [...room.getLiveTimeline().getEvents()];
+      catchUp(view);
+      return view.window.getEvents();
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [room, tick],
+    [room, tick, view, version],
   );
 }
 
