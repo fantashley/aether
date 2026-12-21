@@ -116,9 +116,20 @@ export function roomLink(room: Room, eventId?: string): string {
 }
 
 // Orders being saved, by room: they count as the room's order (for showing
-// it, and for planning the next move) until sync shows them, so moves made
-// in quick succession build on each other. A failed save drops its own.
-const pendingOrder = new Map<string, number>();
+// it, and for planning the next move), so moves made in quick succession
+// build on each other. One is held while any of the room's writes are in
+// flight (a synced value then may be an earlier write's, even one that
+// matches). Once the last is done, it's cleared when sync shows it, or, if
+// sync shows something else (a change made elsewhere), after a grace period.
+// A failed save drops it if it was the latest.
+interface Pending {
+  order: number;
+  inFlight: number;
+  /** Counts writes, so a timer can tell its write is still the latest. */
+  gen: number;
+}
+const pendingOrder = new Map<string, Pending>();
+export const PENDING_ORDER_GRACE_MS = 10_000;
 const orderListeners = new Set<() => void>();
 let orderVersion = 0;
 function orderChanged() {
@@ -133,10 +144,28 @@ export function subscribeFavoriteOrder(listener: () => void): () => void {
 export function favoriteOrderVersion(): number {
   return orderVersion;
 }
-function dropPending(roomId: string, order: number) {
-  if (pendingOrder.get(roomId) !== order) return; // A newer move's.
-  pendingOrder.delete(roomId);
-  orderChanged();
+function addPending(roomId: string, order: number): Pending {
+  const p = pendingOrder.get(roomId) ?? { order, inFlight: 0, gen: 0 };
+  p.order = order;
+  p.inFlight++;
+  p.gen++;
+  pendingOrder.set(roomId, p);
+  return p;
+}
+function writeDone(roomId: string, p: Pending, gen: number, ok: boolean) {
+  if (pendingOrder.get(roomId) !== p) return;
+  p.inFlight--;
+  if (p.gen !== gen) return; // A newer write will settle it.
+  if (!ok) {
+    pendingOrder.delete(roomId);
+    orderChanged();
+    return;
+  }
+  setTimeout(() => {
+    if (pendingOrder.get(roomId) !== p || p.gen !== gen || p.inFlight) return;
+    pendingOrder.delete(roomId);
+    orderChanged();
+  }, PENDING_ORDER_GRACE_MS);
 }
 /** For tests. */
 export function clearPendingFavoriteOrders() {
@@ -148,9 +177,12 @@ export function favoriteOrder(room: Room): number | undefined {
   const tagged = (room.tags?.[FAVORITE] as { order?: unknown } | undefined)?.order;
   const synced = typeof tagged === "number" && Number.isFinite(tagged) ? tagged : undefined;
   const pending = pendingOrder.get(room.roomId);
-  if (pending === undefined) return synced;
-  if (synced === pending) pendingOrder.delete(room.roomId); // Synced: no longer needed.
-  return pending;
+  if (!pending) return synced;
+  if (!pending.inFlight && synced === pending.order) {
+    pendingOrder.delete(room.roomId); // Synced: no longer needed.
+    return synced;
+  }
+  return pending.order;
 }
 
 /** Favorites in your own order: by `order`, then those without one, as they were. */
@@ -198,7 +230,7 @@ export function planFavoriteOrder(arranged: { id: string; order?: number }[], mo
 export function setFavoriteOrder(client: MatrixClient, roomId: string, order: number): Promise<void> {
   const run = async () => {
     const tags = (await client.getRoomTags(roomId)).tags ?? {};
-    if (!(FAVORITE in tags)) return dropPending(roomId, order);
+    if (!(FAVORITE in tags)) return;
     await client.setRoomTag(roomId, FAVORITE, { ...tags[FAVORITE], order });
   };
   const next = (sectionQueue.get(roomId) ?? Promise.resolve()).catch(() => {}).then(run);
@@ -242,8 +274,17 @@ export function arrangeFavorites<T extends { roomId: string }>(all: T[], shown: 
 export async function moveFavorite(client: MatrixClient, all: Room[], shown: Room[], moved: string, to: number): Promise<void> {
   const arranged = arrangeFavorites(all, shown, moved, to);
   const plan = planFavoriteOrder(arranged.map((r) => ({ id: r.roomId, order: favoriteOrder(r) })), moved);
-  for (const [id, order] of plan) pendingOrder.set(id, order);
+  const saves = [...plan].map(([id, order]) => {
+    const p = addPending(id, order);
+    const gen = p.gen;
+    return setFavoriteOrder(client, id, order).then(
+      () => writeDone(id, p, gen, true),
+      (err) => {
+        writeDone(id, p, gen, false);
+        throw err;
+      },
+    );
+  });
   if (plan.size) orderChanged();
-  const saves = [...plan].map(([id, order]) => setFavoriteOrder(client, id, order).catch((err) => (dropPending(id, order), Promise.reject(err))));
   await Promise.all(saves);
 }

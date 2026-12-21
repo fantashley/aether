@@ -5,6 +5,7 @@ import {
   LOW_PRIORITY,
   arrangeFavorites,
   byFavoriteOrder,
+  PENDING_ORDER_GRACE_MS,
   clearPendingFavoriteOrders,
   favoriteOrder,
   mentionsOnly,
@@ -164,7 +165,11 @@ describe("room links", () => {
 });
 
 describe("your own order of favorites", () => {
-  afterEach(clearPendingFavoriteOrders);
+  afterEach(() => {
+    clearPendingFavoriteOrders();
+    vi.useRealTimers();
+  });
+  const sync = (r: Room, order: number) => ((r.tags as Record<string, object>)[FAVORITE] = { order });
   const fav = (id: string, order?: number) => room({ roomId: id, tags: { [FAVORITE]: order === undefined ? {} : { order } } });
   const ids = (rooms: Room[]) => rooms.map((r) => r.roomId);
 
@@ -244,10 +249,53 @@ describe("your own order of favorites", () => {
     expect(favoriteOrder(b)).toBe(0.4);
     await moveFavorite(c, [a, b], [a, b], "!b", 0);
     expect(favoriteOrder(b)).toBe(0.1);
-    (b.tags as Record<string, object>)[FAVORITE] = { order: 0.1 };
+    sync(b, 0.1);
     expect(favoriteOrder(b)).toBe(0.1);
-    (b.tags as Record<string, object>)[FAVORITE] = { order: 0.7 }; // Changed elsewhere later.
+    sync(b, 0.7); // Changed elsewhere later.
     expect(favoriteOrder(b)).toBe(0.7);
+  });
+
+  it("keeps a reversed move through an earlier write's echo", async () => {
+    const c = client(undefined, { [FAVORITE]: {} });
+    const a = fav("!a", 0.25), b = fav("!b", 0.5), cc = fav("!c", 0.75);
+    const all = [a, b, cc];
+    const shown = () => byFavoriteOrder(all, favoriteOrder);
+    // B up, then straight back down, before any echo.
+    const up = moveFavorite(c, shown(), shown(), "!b", 0);
+    const down = moveFavorite(c, shown(), shown(), "!b", 1);
+    // The synced value (still .5) matches, but writes are in flight: kept.
+    expect(ids(shown())).toEqual(["!a", "!b", "!c"]);
+    await Promise.all([up, down]);
+    sync(b, 0.125); // The first write's echo, late.
+    expect(ids(shown())).toEqual(["!a", "!b", "!c"]);
+    const cUp = moveFavorite(c, shown(), shown(), "!c", 1);
+    await cUp;
+    expect(ids(shown())).toEqual(["!a", "!c", "!b"]);
+    sync(b, 0.5);
+    expect(ids(shown())).toEqual(["!a", "!c", "!b"]);
+  });
+
+  it("keeps a newer move when an older write fails", async () => {
+    const c = client(undefined, { [FAVORITE]: {} });
+    c.setRoomTag.mockRejectedValueOnce(new Error("offline"));
+    const a = fav("!a", 0.25), b = fav("!b", 0.5);
+    const shown = () => byFavoriteOrder([a, b], favoriteOrder);
+    const first = moveFavorite(c, shown(), shown(), "!b", 0); // .125, fails
+    const second = moveFavorite(c, shown(), shown(), "!b", 1); // .625, saved
+    await expect(first).rejects.toThrow("offline");
+    await second;
+    expect(favoriteOrder(b)).toBe(0.625);
+  });
+
+  it("gives way to a change made elsewhere, once its grace runs out", async () => {
+    vi.useFakeTimers();
+    const c = client(undefined, { [FAVORITE]: {} });
+    const a = fav("!a", 0.25), b = fav("!b", 0.5);
+    await moveFavorite(c, [a, b], [a, b], "!b", 0);
+    sync(b, 0.8); // Another device's, before ours ever shows.
+    expect(favoriteOrder(b)).toBe(0.125);
+    vi.advanceTimersByTime(PENDING_ORDER_GRACE_MS);
+    expect(favoriteOrder(b)).toBe(0.8);
   });
 
   it("plans against hidden favorites too, so none share an order", async () => {
