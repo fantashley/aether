@@ -63,8 +63,9 @@
 .sidebar-resizer:focus-visible { outline: none; }
 body.resizing { cursor: col-resize; user-select: none; }
 
-/* Scrollbars show only while the pointer is over (or focus is in) the area
-   they scroll; the gutter stays so content doesn't shift. */
+/* Scrollbars show only while the pointer is over the area they scroll (or
+   keyboard focus is in it: not mouse focus, which stays after the pointer
+   leaves); the gutter stays so content doesn't shift. */
 .room-list, .timeline-scroller, .drawer, .dialog {
   scrollbar-gutter: stable;
   scrollbar-width: thin;
@@ -72,7 +73,8 @@ body.resizing { cursor: col-resize; user-select: none; }
   transition: scrollbar-color 160ms ease-out;
 }
 .room-list:hover, .timeline-scroller:hover, .drawer:hover, .dialog:hover,
-.room-list:focus-within, .timeline-scroller:focus-within, .drawer:focus-within, .dialog:focus-within {
+.room-list:has(:focus-visible), .timeline-scroller:has(:focus-visible), .drawer:has(:focus-visible), .dialog:has(:focus-visible),
+.drawer:focus-visible, .timeline-scroller:focus-visible {
   scrollbar-color: color-mix(in srgb, var(--text-muted) 45%, transparent) transparent;
 }
 /* Browsers without scrollbar-color (older Safari) style the WebKit parts instead. */

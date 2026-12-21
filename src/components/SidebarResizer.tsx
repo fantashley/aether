@@ -20,20 +20,27 @@ function savedWidth(): number {
   return Number.isFinite(n) && n > 0 ? clampWidth(n) : DEFAULT_WIDTH;
 }
 
-/** The sidebar's width, remembered across visits and kept within bounds as the window resizes. */
-export function useSidebarWidth(): [number, (w: number, save?: boolean) => void] {
+/**
+ * The sidebar's width, remembered across visits and kept within bounds as
+ * the window resizes, and the widest it may be now.
+ */
+export function useSidebarWidth(): [number, (w: number, save?: boolean) => void, number] {
   const [width, setWidth] = useState(savedWidth);
+  const [max, setMax] = useState(maxWidth);
   const set = useCallback((w: number, save = true) => {
     const next = clampWidth(w);
     setWidth(next);
     if (save) localStorage.setItem(KEY, String(next));
   }, []);
   useEffect(() => {
-    const onResize = () => setWidth((w) => clampWidth(w));
+    const onResize = () => {
+      setMax(maxWidth());
+      setWidth((w) => clampWidth(w));
+    };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
-  return [width, set];
+  return [width, set, max];
 }
 
 /**
@@ -41,7 +48,16 @@ export function useSidebarWidth(): [number, (w: number, save?: boolean) => void]
  * arrow keys (Home and End for the narrowest and widest); double-click to
  * go back to the default width.
  */
-export function SidebarResizer({ width, onResize }: { width: number; onResize(w: number, save?: boolean): void }) {
+export function SidebarResizer({
+  width,
+  max,
+  onResize,
+}: {
+  width: number;
+  /** The widest it may be now (from useSidebarWidth). */
+  max: number;
+  onResize(w: number, save?: boolean): void;
+}) {
   const drag = useRef<{ startX: number; startWidth: number } | null>(null);
   const [dragging, setDragging] = useState(false);
 
@@ -65,7 +81,7 @@ export function SidebarResizer({ width, onResize }: { width: number; onResize(w:
   };
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const next =
-      e.key === "ArrowLeft" ? width - STEP : e.key === "ArrowRight" ? width + STEP : e.key === "Home" ? MIN_WIDTH : e.key === "End" ? maxWidth() : null;
+      e.key === "ArrowLeft" ? width - STEP : e.key === "ArrowRight" ? width + STEP : e.key === "Home" ? MIN_WIDTH : e.key === "End" ? max : null;
     if (next === null) return;
     e.preventDefault();
     onResize(next);
@@ -84,7 +100,7 @@ export function SidebarResizer({ width, onResize }: { width: number; onResize(w:
       aria-orientation="vertical"
       aria-label="Resize the sidebar"
       aria-valuemin={MIN_WIDTH}
-      aria-valuemax={maxWidth()}
+      aria-valuemax={max}
       aria-valuenow={width}
       tabIndex={0}
       title="Drag to resize; double-click to reset"

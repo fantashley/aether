@@ -17,7 +17,7 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
   const rooms = useRoomList(client);
   const [roomId, setRoomId] = useState<string | null>(() => localStorage.getItem(LAST_ROOM_KEY));
   const [appearanceOpen, setAppearanceOpen] = useState(false);
-  const [sidebarWidth, setSidebarWidth] = useSidebarWidth();
+  const [sidebarWidth, setSidebarWidth, sidebarMax] = useSidebarWidth();
 
   useEffect(() => {
     if (roomId) localStorage.setItem(LAST_ROOM_KEY, roomId);
@@ -60,7 +60,7 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
         onSignOut={onSignOut}
         accountUrl={accountUrl}
       />
-      <SidebarResizer width={sidebarWidth} onResize={setSidebarWidth} />
+      <SidebarResizer width={sidebarWidth} max={sidebarMax} onResize={setSidebarWidth} />
       <main className="stage">
         {sync === SyncState.Reconnecting && <div className="banner">Connection lost. Reconnecting…</div>}
         {room ? (

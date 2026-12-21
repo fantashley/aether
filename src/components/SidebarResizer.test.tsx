@@ -3,11 +3,11 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { SidebarResizer, useSidebarWidth } from "./SidebarResizer";
 
 function Harness() {
-  const [width, setWidth] = useSidebarWidth();
+  const [width, setWidth, max] = useSidebarWidth();
   return (
     <>
       <output>{width}</output>
-      <SidebarResizer width={width} onResize={setWidth} />
+      <SidebarResizer width={width} max={max} onResize={setWidth} />
     </>
   );
 }
@@ -47,6 +47,9 @@ describe("resizing the sidebar", () => {
     fireEvent.pointerUp(grip, { clientX: 0, pointerId: 1 });
     expect(shown()).toBe(220);
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 500 });
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
     fireEvent.keyDown(grip, { key: "End" });
     expect(shown()).toBe(300); // 60% of 500
   });
@@ -60,6 +63,18 @@ describe("resizing the sidebar", () => {
       window.dispatchEvent(new Event("resize"));
     });
     expect(shown()).toBe(360);
+  });
+
+  it("advertises the new widest width when the window resizes, even if its own width stays", () => {
+    render(<Harness />);
+    const grip = screen.getByRole("separator");
+    expect(grip.getAttribute("aria-valuemax")).toBe("560");
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 800 });
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(shown()).toBe(300);
+    expect(grip.getAttribute("aria-valuemax")).toBe("480");
   });
 
   it("works from the keyboard, and resets on double-click", () => {
