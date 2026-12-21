@@ -173,11 +173,23 @@ const room = lenient({
   hasEncryptionStateEvent: () => false,
   getMyMembership: () => "join",
   getMembers: () => [],
-  currentState: { getStateEvents: (type: string) => (type === "m.room.pinned_events" && pinned.length ? { getContent: () => ({ pinned }) } : undefined), maySendStateEvent: () => true },
+  currentState: {
+    getStateEvents: (type: string) =>
+      type === "m.room.pinned_events" && pinned.length
+        ? { getContent: () => ({ pinned }) }
+        : type === "m.room.tombstone" && tombstone
+          ? { getContent: () => tombstone, getSender: () => "@admin:old.hs" }
+          : undefined,
+    maySendStateEvent: () => true,
+  },
+  findPredecessor: () => predecessor,
   relations: { getChildEventsForEvent: () => undefined },
 }) as unknown as Room;
 // The room's pins, for the pinned bar.
 let pinned: string[] = [];
+// Its upgrade: what replaced it, and what it replaced.
+let tombstone: { body?: string; replacement_room?: string } | null = null;
+let predecessor: { roomId: string; eventId?: string; viaServers?: string[] } | null = null;
 const other = lenient({ roomId: "!other:hs", getMyMembership: () => "join", getCanonicalAlias: () => "#other:hs", getAltAliases: () => [] }) as unknown as Room;
 const client = Object.assign(new EventEmitter(), {
   getUserId: () => "@me:hs",
@@ -186,6 +198,7 @@ const client = Object.assign(new EventEmitter(), {
   getRoom: (id: string) => (id === "!r" ? room : id === "!other:hs" ? other : null),
   getRooms: () => [room, other],
   sendReadReceipt: vi.fn(async () => ({})),
+  joinRoom: vi.fn(async () => ({})),
 }) as unknown as MatrixClient;
 
 beforeEach(() => {
@@ -681,3 +694,89 @@ describe("the room's pinned messages", () => {
     expect(screen.getByRole("region", { name: "Pinned messages" }).textContent).toContain("Pinned");
   });
 });
+
+describe("an upgraded room", () => {
+  afterEach(() => {
+    tombstone = null;
+    predecessor = null;
+    vi.mocked(client.joinRoom).mockClear();
+  });
+
+  it("replaces the composer with a way to the new room, joining it first", async () => {
+    tombstone = { body: "Moved for the new room version", replacement_room: "!new:new.hs" };
+    const navigate = vi.fn();
+    showWith({ navigate });
+    expect(screen.queryByRole("textbox")).toBeNull();
+    const note = screen.getByRole("status");
+    expect(note.textContent).toContain("This room has been replaced");
+    expect(note.textContent).toContain("Moved for the new room version");
+    fireEvent.click(screen.getByRole("button", { name: "Go to the new room" }));
+    await flush();
+    expect(client.joinRoom).toHaveBeenCalledWith("!new:new.hs", { viaServers: ["old.hs", "new.hs"] });
+    expect(navigate).toHaveBeenCalledWith({ roomId: "!new:new.hs", eventId: undefined });
+  });
+
+  it("goes straight to a new room you're already in", async () => {
+    tombstone = { replacement_room: "!other:hs" };
+    const navigate = vi.fn();
+    showWith({ navigate });
+    fireEvent.click(screen.getByRole("button", { name: "Go to the new room" }));
+    await flush();
+    expect(client.joinRoom).not.toHaveBeenCalled();
+    expect(navigate).toHaveBeenCalledWith({ roomId: "!other:hs", eventId: undefined });
+  });
+
+  it("says when the new room can't be joined, and stays put", async () => {
+    tombstone = { replacement_room: "!new:new.hs" };
+    vi.mocked(client.joinRoom).mockRejectedValueOnce(new Error("Forbidden"));
+    const navigate = vi.fn();
+    showWith({ navigate });
+    fireEvent.click(screen.getByRole("button", { name: "Go to the new room" }));
+    await flush();
+    expect(screen.getByRole("alert").textContent).toContain("Forbidden");
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("ignores a tombstone that points nowhere", () => {
+    tombstone = { body: "gone" };
+    show();
+    expect(screen.queryByText(/has been replaced/)).toBeNull();
+  });
+
+  it("asks before joining an older room you aren't in, naming it", async () => {
+    predecessor = { roomId: "!elsewhere:x.hs", eventId: "$last" };
+    const navigate = vi.fn();
+    showWith({ navigate });
+    fireEvent.click(screen.getByRole("button", { name: "See older messages" }));
+    expect(client.joinRoom).not.toHaveBeenCalled();
+    expect(screen.getByText("!elsewhere:x.hs")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "See older messages" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "See older messages" }));
+    fireEvent.click(screen.getByRole("button", { name: "Join" }));
+    await flush();
+    expect(client.joinRoom).toHaveBeenCalledWith("!elsewhere:x.hs", { viaServers: ["x.hs"] });
+    expect(navigate).toHaveBeenCalledWith({ roomId: "!elsewhere:x.hs", eventId: "$last" });
+  });
+
+  it("keeps the way to the new room ahead of a long reason", () => {
+    tombstone = { body: "x".repeat(5000), replacement_room: "!new:new.hs" };
+    show();
+    const note = screen.getByRole("status");
+    const button = screen.getByRole("button", { name: "Go to the new room" });
+    const reason = note.querySelector(".upgrade-reason")!;
+    expect(button.compareDocumentPosition(reason) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("links back to the older room at the start of the new one's history", async () => {
+    predecessor = { roomId: "!other:hs", eventId: "$last" };
+    const navigate = vi.fn();
+    showWith({ navigate });
+    await flush();
+    expect(screen.queryByText(/This is the start of/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "See older messages" }));
+    await flush();
+    expect(navigate).toHaveBeenCalledWith({ roomId: "!other:hs", eventId: "$last" });
+  });
+});
+

@@ -663,3 +663,10 @@ body.resizing { cursor: col-resize; user-select: none; }
 .explore-room.add-room { cursor: pointer; }
 .dialog.explore > .search { width: 100%; }
 
+
+/* A replaced room's reason: kept to a couple of lines, so the way on stays in view. */
+.upgrade-reason {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+  overflow: hidden; overflow-wrap: anywhere; margin-top: 6px; font-style: italic;
+}
+.upgrade-ask { overflow-wrap: anywhere; }
