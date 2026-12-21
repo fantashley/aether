@@ -3,9 +3,16 @@ import { EventType, KnownMembership, Preset, type MatrixClient } from "matrix-js
 // Starting conversations: a direct message, a new room, or joining one by
 // its address. Everything a person types is checked before any request.
 
-const USER_ID = /^@[^:\s]+:[^\s/]+$/;
-const ROOM_ALIAS = /^#[^:\s]+:[^\s/]+$/;
-const ROOM_ID = /^![^:\s]+(:[^\s/]+)?$/;
+// A server name, as the spec has it: a DNS name, IPv4 address or [IPv6]
+// literal, with an optional port.
+const SERVER = String.raw`(?:\[[0-9A-Fa-f:.]{2,45}\]|[A-Za-z0-9.-]{1,255})(?::[0-9]{1,5})?`;
+const SERVER_NAME = new RegExp(`^${SERVER}$`);
+// Localparts: user IDs may hold any printable ASCII but ':' (historical IDs
+// included); aliases anything but ':' and whitespace. Room IDs are opaque,
+// with or without a server (newer room versions have none).
+const USER_ID = new RegExp(`^@[\x21-\x39\x3B-\x7E]+:${SERVER}$`);
+const ROOM_ALIAS = new RegExp(`^#[^:\s]+:${SERVER}$`);
+const ROOM_ID = new RegExp(`^![A-Za-z0-9._~+/=-]+(?::${SERVER})?$`);
 
 /** A matrix.to link's target ("#/…") and its via servers, if `input` is one. */
 function fromMatrixTo(input: string): { target: string; via: string[] } | null {
@@ -17,35 +24,51 @@ function fromMatrixTo(input: string): { target: string; via: string[] } | null {
   }
   if (url.protocol !== "https:" || url.hostname !== "matrix.to" || !url.hash.startsWith("#/")) return null;
   const [path, query = ""] = url.hash.slice(2).split("?");
-  const target = decodeURIComponent(path.split("/")[0]);
-  const via = new URLSearchParams(query).getAll("via").filter((s) => /^[^\s/]+$/.test(s));
+  let target: string;
+  try {
+    target = decodeURIComponent(path.split("/")[0]);
+  } catch {
+    return null; // A broken escape (or one typed half-way).
+  }
+  const via = new URLSearchParams(query).getAll("via");
+  // A link that names servers wrongly is refused, not quietly trimmed.
+  if (!via.every((s) => SERVER_NAME.test(s))) return null;
   return { target, via };
+}
+
+/** A matrix.to link, or what was typed if it isn't one; null for a matrix.to link that's broken. */
+function targetOf(s: string): { target: string; via: string[] } | null {
+  if (s.startsWith("https://matrix.to/")) return fromMatrixTo(s);
+  return { target: s, via: [] };
 }
 
 /** A user ID from `@user:server` or a matrix.to link to one; null if it isn't one. */
 export function parseUserId(input: string): string | null {
-  const s = input.trim();
-  const target = fromMatrixTo(s)?.target ?? s;
-  return USER_ID.test(target) ? target : null;
+  const t = targetOf(input.trim());
+  return t && USER_ID.test(t.target) ? t.target : null;
 }
 
 /** A room to join, from `#alias:server`, `!id:server` or a matrix.to link to one; null if it isn't one. */
 export function parseRoomAddress(input: string): { idOrAlias: string; via: string[] } | null {
-  const s = input.trim();
-  const link = fromMatrixTo(s);
-  const target = link?.target ?? s;
-  if (!ROOM_ALIAS.test(target) && !ROOM_ID.test(target)) return null;
-  return { idOrAlias: target, via: link?.via ?? [] };
+  const t = targetOf(input.trim());
+  if (!t || (!ROOM_ALIAS.test(t.target) && !ROOM_ID.test(t.target))) return null;
+  return { idOrAlias: t.target, via: t.via };
 }
 
-/** A direct message with `userId` that's still usable: we're in it, and they're in it or invited. */
-export function existingDm(client: MatrixClient, userId: string): string | null {
+/**
+ * A direct message with `userId` that's still usable: we're in it, and
+ * they're in it or invited. Members are loaded lazily, so a room that
+ * doesn't know their membership yet loads its members before it's ruled
+ * out (a failure to load throws rather than lead to a duplicate DM).
+ */
+export async function existingDm(client: MatrixClient, userId: string): Promise<string | null> {
   const direct = client.getAccountData(EventType.Direct)?.getContent<Record<string, unknown>>() ?? {};
   const ids = Array.isArray(direct[userId]) ? (direct[userId] as unknown[]) : [];
   for (const id of ids) {
     if (typeof id !== "string") continue;
     const room = client.getRoom(id);
     if (room?.getMyMembership() !== KnownMembership.Join) continue;
+    if (!room.getMember(userId)) await room.loadMembersIfNeeded();
     const theirs = room.getMember(userId)?.membership;
     if (theirs === KnownMembership.Join || theirs === KnownMembership.Invite) return id;
   }
@@ -64,7 +87,7 @@ const ENCRYPTED = [{ type: EventType.RoomEncryption, state_key: "", content: { a
  */
 export async function startDm(client: MatrixClient, userId: string): Promise<string> {
   if (userId === client.getUserId()) throw new StartError("That's you.");
-  const existing = existingDm(client, userId);
+  const existing = await existingDm(client, userId);
   if (existing) return existing;
   try {
     await client.getProfileInfo(userId);

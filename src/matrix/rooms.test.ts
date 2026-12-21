@@ -7,7 +7,23 @@ describe("reading what people type", () => {
     expect(parseUserId(" @bob:example.org ")).toBe("@bob:example.org");
     expect(parseUserId("https://matrix.to/#/@bob:example.org")).toBe("@bob:example.org");
     expect(parseUserId("https://matrix.to/#/%40bob%3Aexample.org")).toBe("@bob:example.org");
-    for (const bad of ["bob", "@bob", "@bob:", "@bo b:example.org", "#room:example.org", "https://evil.example/#/@bob:x", "http://matrix.to/#/@bob:x"]) {
+    expect(parseUserId("@bob:[::1]:8448")).toBe("@bob:[::1]:8448");
+    expect(parseUserId("@bob:10.0.0.1:443")).toBe("@bob:10.0.0.1:443");
+    for (const bad of [
+      "bob",
+      "@bob",
+      "@bob:",
+      "@bo b:example.org",
+      "@bob:example.org?x",
+      "@bob:example.org:bad",
+      "@bob:example.org:123456",
+      "#room:example.org",
+      "https://evil.example/#/@bob:x",
+      "http://matrix.to/#/@bob:x",
+      "https://matrix.to/#/%",
+      "https://matrix.to/#/%40bob%3",
+      "https://matrix.to/#/%C3%28",
+    ]) {
       expect(parseUserId(bad)).toBeNull();
     }
   });
@@ -20,13 +36,32 @@ describe("reading what people type", () => {
       via: ["a.org", "b.org"],
     });
     expect(parseRoomAddress("https://matrix.to/#/%23lounge%3Aexample.org")).toEqual({ idOrAlias: "#lounge:example.org", via: [] });
-    for (const bad of ["lounge", "#lounge", "@bob:example.org", "https://example.org/#/#lounge:x"]) {
+    expect(parseRoomAddress("!aBc123-_.~+/=")).toEqual({ idOrAlias: "!aBc123-_.~+/=", via: [] });
+    for (const bad of [
+      "lounge",
+      "#lounge",
+      "@bob:example.org",
+      "https://example.org/#/#lounge:x",
+      "#room:example.org:bad",
+      "!abc?bad",
+      "!abc:bad/host",
+      "https://matrix.to/#/!abc:hs?via=user%40example.org",
+      "https://matrix.to/#/!abc:hs?via=",
+      "https://matrix.to/#/%",
+      "https://matrix.to/#/%E0%A4%A",
+    ]) {
       expect(parseRoomAddress(bad)).toBeNull();
     }
   });
 });
 
-function fakeClient(opts: { direct?: Record<string, unknown>; rooms?: Record<string, { mine: string; theirs?: string }>; profile?: "ok" | "missing" | "hidden" } = {}) {
+function fakeClient(
+  opts: {
+    direct?: Record<string, unknown>;
+    rooms?: Record<string, { mine: string; theirs?: string; lazy?: boolean; loadFails?: boolean }>;
+    profile?: "ok" | "missing" | "hidden";
+  } = {},
+) {
   let direct = opts.direct ?? {};
   const client = {
     getUserId: () => "@me:hs",
@@ -36,7 +71,17 @@ function fakeClient(opts: { direct?: Record<string, unknown>; rooms?: Record<str
     }),
     getRoom: (id: string) => {
       const r = opts.rooms?.[id];
-      return r ? { getMyMembership: () => r.mine, getMember: () => (r.theirs ? { membership: r.theirs } : null) } : null;
+      if (!r) return null;
+      // A lazy room knows their membership only once members are loaded.
+      let loaded = !r.lazy;
+      return {
+        getMyMembership: () => r.mine,
+        getMember: () => (loaded && r.theirs ? { membership: r.theirs } : null),
+        loadMembersIfNeeded: vi.fn(async () => {
+          if (r.loadFails) throw new Error("offline");
+          loaded = true;
+        }),
+      };
     },
     getProfileInfo: vi.fn(async () => {
       if (opts.profile === "missing") throw Object.assign(new Error("404"), { data: { errcode: "M_NOT_FOUND" } });
@@ -50,12 +95,27 @@ function fakeClient(opts: { direct?: Record<string, unknown>; rooms?: Record<str
 }
 
 describe("direct messages", () => {
-  it("reuses a DM you're both still in", () => {
+  it("reuses a DM you're both still in", async () => {
     const { client } = fakeClient({
       direct: { "@bob:hs": ["!left:hs", "!gone:hs", "!dm:hs"] },
       rooms: { "!left:hs": { mine: "leave", theirs: "join" }, "!gone:hs": { mine: "join", theirs: "leave" }, "!dm:hs": { mine: "join", theirs: "invite" } },
     });
-    expect(existingDm(client, "@bob:hs")).toBe("!dm:hs");
+    expect(await existingDm(client, "@bob:hs")).toBe("!dm:hs");
+  });
+
+  it("loads members it hasn't got yet before ruling a DM out", async () => {
+    const f = fakeClient({ direct: { "@bob:hs": ["!dm:hs"] }, rooms: { "!dm:hs": { mine: "join", theirs: "join", lazy: true } } });
+    expect(await startDm(f.client, "@bob:hs")).toBe("!dm:hs");
+    expect(f.client.createRoom).not.toHaveBeenCalled();
+  });
+
+  it("creates nothing when it can't load them", async () => {
+    const f = fakeClient({
+      direct: { "@bob:hs": ["!dm:hs"] },
+      rooms: { "!dm:hs": { mine: "join", theirs: "join", lazy: true, loadFails: true } },
+    });
+    await expect(startDm(f.client, "@bob:hs")).rejects.toThrow("offline");
+    expect(f.client.createRoom).not.toHaveBeenCalled();
   });
 
   it("creates an encrypted DM, inviting them, and records it beside the others", async () => {
