@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { Room } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
+import { roomDisplayName } from "../matrix/roomName";
 import { formatDay, formatTime, memberColorSlot, senderName } from "../matrix/events";
 import { searchRoom, searchUnavailable, SearchError, type SearchHit } from "../matrix/search";
 import { Avatar } from "./Avatar";
@@ -76,7 +77,7 @@ export function SearchPanel({ room, onClose }: { room: Room; onClose(): void }) 
         ) : (
           <form className="setting" onSubmit={submit}>
             <label>
-              Search messages in {room.name}
+              Search messages in {roomDisplayName(client, room)}
               <span className="invite-row">
                 <input type="search" value={term} onChange={(e) => setTerm(e.target.value)} autoFocus />
                 <button className="btn btn-primary btn-sm" disabled={!term.trim()}>

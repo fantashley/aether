@@ -2,6 +2,7 @@ import type { Room } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
 import { useMxcUrl } from "../matrix/media";
 import { colorSlot } from "../matrix/events";
+import { roomDisplayName, useRoomNames } from "../matrix/roomName";
 
 interface Props {
   id: string;
@@ -30,6 +31,8 @@ export function Avatar({ id, name, mxc, size = 36, shape = "circle", slot }: Pro
 }
 
 export function RoomAvatar({ room, size = 36 }: { room: Room; size?: number }) {
+  const client = useClient();
+  useRoomNames();
   const mxc = room.getMxcAvatarUrl() ?? room.getAvatarFallbackMember()?.getMxcAvatarUrl();
-  return <Avatar id={room.roomId} name={room.name} mxc={mxc} size={size} shape="squircle" />;
+  return <Avatar id={room.roomId} name={roomDisplayName(client, room)} mxc={mxc} size={size} shape="squircle" />;
 }

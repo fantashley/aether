@@ -5,6 +5,7 @@ import { previewText, timelineKind } from "../matrix/events";
 import { Avatar, RoomAvatar } from "./Avatar";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { NewChat } from "./NewChat";
+import { roomDisplayName, useRoomNames } from "../matrix/roomName";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { FAVORITE, LOW_PRIORITY, hasTag, markRead, mentionsOnly, roomLink, setMentionsOnly, setSection } from "../matrix/roomActions";
 
@@ -33,11 +34,13 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onSignO
   const [starting, setStarting] = useState(false);
   const me = client.getUser(client.getUserId()!);
 
+  const namesVersion = useRoomNames();
   const groups = useMemo(() => {
     const q = filter.trim().toLowerCase();
-    const visible = q ? rooms.filter((r) => r.room.name.toLowerCase().includes(q)) : rooms;
+    const visible = q ? rooms.filter((r) => roomDisplayName(client, r.room).toLowerCase().includes(q) || r.room.name.toLowerCase().includes(q)) : rooms;
     return ORDER.map((g) => ({ group: g, items: visible.filter((r) => r.group === g) })).filter((g) => g.items.length);
-  }, [rooms, filter]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rooms, filter, client, namesVersion]);
 
   return (
     <nav className="sidebar" aria-label="Conversations">
@@ -134,6 +137,8 @@ function useRoomNote(roomId: string): Note | null {
 function RoomRow({ summary, selected, onSelect }: { summary: RoomSummary; selected: boolean; onSelect(id: string): void }) {
   const client = useClient();
   const { room, unread, highlight } = summary;
+  useRoomNames();
+  const name = roomDisplayName(client, room);
   const invite = room.getMyMembership() === KnownMembership.Invite;
   const last = [...room.getLiveTimeline().getEvents()].reverse().find((e) => timelineKind(e) === "message");
   const row = useRef<HTMLButtonElement>(null);
@@ -201,12 +206,12 @@ function RoomRow({ summary, selected, onSelect }: { summary: RoomSummary; select
       >
         <RoomAvatar room={room} size={38} />
         <span className="room-row-text">
-          <span className="room-row-name">{room.name}</span>
+          <span className="room-row-name">{name}</span>
           <span className="room-row-preview">{invite ? "Invited you" : previewText(last)}</span>
         </span>
         {unread > 0 && <span className={`badge ${highlight ? "badge-hl" : ""}`}>{unread > 99 ? "99+" : unread}</span>}
       </button>
-      {menu && <ContextMenu x={menu.x} y={menu.y} label={`${room.name} options`} items={items()} onClose={closeMenu} returnFocus={row.current} />}
+      {menu && <ContextMenu x={menu.x} y={menu.y} label={`${name} options`} items={items()} onClose={closeMenu} returnFocus={row.current} />}
       {note && (
         <p className={`room-row-note ${note.error ? "error" : ""}`} role={note.error ? "alert" : "status"}>
           {note.text}
@@ -214,7 +219,7 @@ function RoomRow({ summary, selected, onSelect }: { summary: RoomSummary; select
       )}
       {leaving && (
         <LeaveDialog
-          name={room.name}
+          name={name}
           onCancel={() => setLeaving(false)}
           onLeave={() => {
             setLeaving(false);

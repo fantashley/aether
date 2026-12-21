@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
 import { EmojiPicker } from "./EmojiPicker";
+import { roomDisplayName, useRoomNames } from "../matrix/roomName";
 import { insertQuote } from "../matrix/quote";
 import { inCodeFence, markdownHtml } from "../matrix/markdown";
 import { MsgType, type MatrixEvent, type Room } from "matrix-js-sdk";
@@ -23,6 +24,8 @@ interface Props {
 
 export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEditLast, quote }: Props) {
   const client = useClient();
+  useRoomNames();
+  const roomName = roomDisplayName(client, room);
   const [text, setText] = useState("");
   const [uploading, setUploading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -267,8 +270,8 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
             caret.current = { start: e.target.selectionStart, end: e.target.selectionEnd };
             stopTyping();
           }}
-          placeholder={`Message ${room.name}`}
-          aria-label={`Message ${room.name}`}
+          placeholder={`Message ${roomName}`}
+          aria-label={`Message ${roomName}`}
         />
         <button
           ref={emojiButton}
