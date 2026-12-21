@@ -423,6 +423,9 @@ function ImageBody({ content }: { content: Record<string, unknown> }) {
   );
 }
 
+/** Room left above a full-size image (see .lightbox-canvas), so the toolbar never hides any of it. */
+const TOOLBAR_SPACE = 64;
+
 /**
  * The original image, fetched only once someone asks to see it, shown in
  * place (never a new tab). It opens fitted to the screen; an image larger
@@ -476,7 +479,7 @@ export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string;
     const pic = img.current;
     if (!actual || !el || !pic) return;
     el.scrollLeft = focus.current.x * pic.naturalWidth - el.clientWidth / 2;
-    el.scrollTop = focus.current.y * pic.naturalHeight - el.clientHeight / 2;
+    el.scrollTop = TOOLBAR_SPACE + focus.current.y * pic.naturalHeight - el.clientHeight / 2;
   }, [actual]);
 
   async function saveOriginal() {
@@ -498,10 +501,10 @@ export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string;
     zoomIn({ x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height });
   }
 
-  // Drag to move a full-size image around.
+  // A drag (in either mode) is never a click; at actual size it moves the image.
   function onPointerDown(e: ReactPointerEvent<HTMLDivElement>) {
     const el = scroller.current;
-    if (!actual || !el || e.button !== 0) return;
+    if (!el || e.button !== 0) return;
     drag.current = { x: e.clientX, y: e.clientY, left: el.scrollLeft, top: el.scrollTop, moved: false };
   }
   function onPointerMove(e: ReactPointerEvent<HTMLDivElement>) {
@@ -511,7 +514,7 @@ export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string;
     const dx = e.clientX - d.x;
     const dy = e.clientY - d.y;
     if (!d.moved && Math.hypot(dx, dy) < 4) return;
-    if (!d.moved) {
+    if (!d.moved && actual) {
       try {
         el.setPointerCapture(e.pointerId);
       } catch {
@@ -519,6 +522,7 @@ export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string;
       }
     }
     d.moved = true;
+    if (!actual) return;
     el.scrollLeft = d.left - dx;
     el.scrollTop = d.top - dy;
   }

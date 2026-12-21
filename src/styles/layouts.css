@@ -60,7 +60,11 @@ button.msg-image { cursor: zoom-in; }
    than the screen, moved by scrolling or dragging where it's bigger. */
 .lightbox-stage.actual { overflow: auto; cursor: grab; scrollbar-width: thin; }
 .lightbox-stage.actual:active { cursor: grabbing; }
-.lightbox-stage.actual .lightbox-canvas { min-width: 100%; min-height: 100%; width: max-content; height: max-content; }
+.lightbox-stage.actual .lightbox-canvas {
+  min-width: 100%; min-height: 100%; width: max-content; height: max-content;
+  /* Room above the image (TOOLBAR_SPACE), so it can be scrolled clear of the toolbar. */
+  box-sizing: border-box; padding-top: 64px;
+}
 .lightbox-stage.actual img { max-width: none; max-height: none; }
 .lightbox img { user-select: none; -webkit-user-drag: none; }
 .lightbox img.zoom-in { cursor: zoom-in; }

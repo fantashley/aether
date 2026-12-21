@@ -72,6 +72,19 @@ describe("image viewer", () => {
     expect(s.classList).toContain("fit");
   });
 
+  it("treats a drag on the fitted image that ends on the backdrop as no click", () => {
+    const { img, stage, onClose } = open();
+    const s = stage() as HTMLDivElement;
+    fireEvent.pointerDown(img, { button: 0, clientX: 300, clientY: 300 });
+    fireEvent.pointerMove(s, { clientX: 360, clientY: 300 });
+    fireEvent.pointerUp(s);
+    // The browser sends the click to the common ancestor.
+    fireEvent.click(img.parentElement!);
+    fireEvent.click(img);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(s.classList).toContain("fit");
+  });
+
   it("closes on the backdrop, the close button, or Escape", () => {
     const { onClose } = open();
     fireEvent.click(screen.getByRole("dialog"));
