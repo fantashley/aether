@@ -38,6 +38,27 @@ export interface Session {
   accessToken: string;
   deviceId?: string;
   oauth?: OAuthGrant;
+  /**
+   * The key of this device's encrypted crypto store (32 bytes, base64; see
+   * crypto.ts). Next to the access token, so it adds no new exposure: it
+   * protects a copy of the store taken without this record.
+   */
+  cryptoKey?: string;
+}
+
+/** A base64 crypto store key, if it is one: exactly 32 bytes. */
+function parseKey(v: unknown): string | undefined {
+  if (typeof v !== "string") return undefined;
+  try {
+    return atob(v).length === 32 ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A new crypto store key, as saved in a session. */
+export function newCryptoKey(): string {
+  return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
 }
 
 export function randomId(bytes = 16): string {
@@ -92,6 +113,7 @@ export function readSession(): Session | null {
       accessToken,
       deviceId,
       oauth: parseGrant(s.oauth),
+      cryptoKey: parseKey(s.cryptoKey),
     };
   } catch {
     return null;
@@ -101,11 +123,16 @@ export function readSession(): Session | null {
 /** Load the saved session at startup, discarding a record we can't use. */
 export function loadSession(): Session | null {
   const session = readSession();
-  if (!session && localStorage.getItem(STORAGE_KEY) !== null) localStorage.removeItem(STORAGE_KEY);
+  if (!session && localStorage.getItem(STORAGE_KEY) !== null && !retiredStub()) localStorage.removeItem(STORAGE_KEY);
   return session;
 }
 
 export function saveSession(session: Session) {
+  // A different session saved over this one retires its device (see below).
+  const current = readSession();
+  if (current && current.id !== session.id) markRetired(current.id);
+  const stub = retiredStub();
+  if (stub) tryMarkRetired(stub);
   localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
 }
 
@@ -118,5 +145,76 @@ export function clearSession(id?: string) {
     const current = readSession();
     if (current && current.id !== id) return;
   }
-  localStorage.removeItem(STORAGE_KEY);
+  const current = readSession();
+  if (current) retireAndForget(current.id);
+  else if (!retiredStub()) localStorage.removeItem(STORAGE_KEY);
+}
+
+/**
+ * Remove a session's credentials, recording its device as retired first.
+ * Never throws, and always removes the credentials: when storage is too
+ * full for a marker, the record is replaced by a smaller one that holds
+ * only the id (no tokens, no key); failing that, it is removed outright.
+ */
+export function retireAndForget(sessionId: string) {
+  if (tryMarkRetired(sessionId)) return void localStorage.removeItem(STORAGE_KEY);
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ retired: sessionId }));
+  } catch {
+    localStorage.removeItem(STORAGE_KEY);
+  }
+}
+
+/** The id in a retirement-only record left where the session was, if that's what's saved. */
+function retiredStub(): string | undefined {
+  try {
+    const v = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null") as { retired?: unknown } | null;
+    return typeof v?.retired === "string" ? v.retired : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function tryMarkRetired(sessionId: string): boolean {
+  try {
+    markRetired(sessionId);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// A session that is signed out or replaced leaves a device whose crypto store
+// must go (crypto.ts). It is marked retired here, before the record goes, so
+// that a tab closed at the wrong moment leaves a marker, not an orphan. One
+// key per session, so tabs marking and unmarking at once can't lose a marker.
+
+const RETIRED_PREFIX = "aether.crypto.retired.";
+
+export function markRetired(sessionId: string) {
+  localStorage.setItem(RETIRED_PREFIX + sessionId, "1");
+}
+
+/**
+ * Forget that a session's device is retired, once its store is gone. An
+ * id-only record of it in the session's place is removed too, under the
+ * session lock, so a sign-in saved meanwhile in another tab is never
+ * removed in its stead.
+ */
+export async function unmarkRetired(sessionId: string): Promise<void> {
+  localStorage.removeItem(RETIRED_PREFIX + sessionId);
+  if (retiredStub() !== sessionId) return;
+  await withSessionLock(() => {
+    if (retiredStub() === sessionId) localStorage.removeItem(STORAGE_KEY);
+  });
+}
+
+export function retiredSessionIds(): string[] {
+  const stub = retiredStub();
+  const ids: string[] = stub ? [stub] : [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (k?.startsWith(RETIRED_PREFIX)) ids.push(k.slice(RETIRED_PREFIX.length));
+  }
+  return [...new Set(ids)];
 }

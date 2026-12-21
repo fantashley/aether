@@ -61,7 +61,8 @@ export function replyTargetId(event: MatrixEvent): string | undefined {
 export function previewText(event: MatrixEvent | undefined): string {
   if (!event) return "";
   if (event.isRedacted()) return "Message deleted";
-  if (event.getType() === EventType.RoomMessageEncrypted || event.isDecryptionFailure()) return "Encrypted message";
+  if (event.isDecryptionFailure()) return "Encrypted message (couldn't be decrypted)";
+  if (event.getType() === EventType.RoomMessageEncrypted) return "Encrypted message";
   const content = event.getContent();
   switch (content.msgtype) {
     case MsgType.Image:

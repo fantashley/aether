@@ -12,6 +12,7 @@ import {
   stripReplyFallback,
   text,
 } from "../matrix/events";
+import { undecryptedText } from "../matrix/crypto";
 import { Avatar } from "./Avatar";
 
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "😮", "🙏"];
@@ -223,9 +224,10 @@ function ReplyQuote({ room, event }: { room: Room; event: MatrixEvent }) {
 }
 
 function MessageBody({ room, event }: { room: Room; event: MatrixEvent }) {
+  const client = useClient();
   if (event.isRedacted()) return <p className="msg-muted">Message deleted</p>;
-  if (event.getType() === EventType.RoomMessageEncrypted || event.isDecryptionFailure())
-    return <p className="msg-muted">Encrypted message. Aether can't decrypt messages yet.</p>;
+  const undecrypted = undecryptedText(event, !!client.getCrypto());
+  if (undecrypted) return <p className="msg-muted">{undecrypted}</p>;
 
   const content = event.getContent();
   const isReply = !!replyTargetId(event);

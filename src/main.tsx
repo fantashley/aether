@@ -10,11 +10,14 @@ import "./styles/layouts.css";
 import { AppearanceProvider } from "./theme/appearance";
 import { App } from "./App";
 import { captureOAuthCallback, completeOAuthSignIn } from "./matrix/oauth";
+import { purgeRetiredCryptoStores } from "./matrix/crypto";
 
 // Returning from browser sign-in: take the result out of the URL and finish
 // it exactly once, outside React (Strict Mode runs effects twice, and the
 // code can only be exchanged once).
 const callback = captureOAuthCallback();
+// Finish deleting crypto stores of devices signed out earlier (see crypto.ts).
+void purgeRetiredCryptoStores();
 const finishingSignIn = callback ? completeOAuthSignIn(callback) : null;
 
 createRoot(document.getElementById("root")!).render(

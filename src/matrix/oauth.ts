@@ -21,10 +21,11 @@ import {
   type MatrixClient,
 } from "matrix-js-sdk";
 import {
-  STORAGE_KEY,
   clearSession,
   randomId,
   readSession,
+  newCryptoKey,
+  retireAndForget,
   saveSession,
   withSessionLock,
   type OAuthGrant,
@@ -346,6 +347,7 @@ export async function completeOAuthSignIn(callback: OAuthCallback): Promise<Sess
 
   const session: Session = {
     id: randomId(),
+    cryptoKey: newCryptoKey(),
     baseUrl: pending.baseUrl,
     userId: who.user_id,
     accessToken: tokens.access_token,
@@ -622,9 +624,10 @@ export class OAuthTokens {
         saveSession(next);
       } catch {
         // The old refresh token is spent and the new one can't be shared:
-        // remove the stale record so no tab spends it again, and end here.
+        // remove the stale record so no tab spends it again (leaving its
+        // device marked retired), and end here.
         try {
-          localStorage.removeItem(STORAGE_KEY);
+          retireAndForget(stored.id);
         } catch {
           // Nothing more we can do.
         }
