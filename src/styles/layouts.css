@@ -193,3 +193,35 @@ button.msg-file:disabled { cursor: progress; }
   [data-layout="bubbles"] .msg-main { max-width: 84%; }
   [data-layout="bubbles"] .msg-gutter { width: 28px; }
 }
+
+/* Dialogs (verifying this device). */
+.banner-info { background: color-mix(in srgb, var(--accent) 16%, var(--surface)); }
+.banner .btn { margin-left: 8px; }
+.dialog-backdrop {
+  position: fixed; inset: 0; z-index: 60;
+  display: grid; place-items: center; padding: 20px;
+  background: color-mix(in srgb, black 60%, transparent);
+}
+.dialog {
+  display: grid; gap: 14px; width: min(460px, 100%); max-height: 100%; overflow: auto;
+  padding: 22px 24px; border-radius: var(--radius-lg);
+  background: var(--surface); color: var(--text);
+}
+.dialog h2 { margin: 0; font-size: 1.2rem; }
+.dialog p { margin: 0; }
+.dialog .muted { color: var(--text-muted); font-size: 0.9em; }
+.dialog-choices { display: flex; flex-wrap: wrap; gap: 10px; }
+.dialog-actions { display: flex; justify-content: flex-end; }
+.dialog-form { display: grid; gap: 10px; }
+.dialog-form label { display: grid; gap: 6px; font-size: 0.95em; }
+.dialog-form input {
+  font: inherit; padding: 10px 12px; border-radius: var(--radius-md, 8px);
+  border: 1px solid var(--line); background: var(--backdrop); color: var(--text);
+}
+.sas-emoji {
+  list-style: none; margin: 0; padding: 0;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 10px;
+}
+.sas-emoji li { display: grid; justify-items: center; gap: 4px; text-align: center; }
+.sas-glyph { font-size: 2.2rem; line-height: 1; }
+.sas-name { font-size: 0.8em; color: var(--text-muted); }

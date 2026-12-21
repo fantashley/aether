@@ -5,6 +5,7 @@ import { Splash } from "../App";
 import { Sidebar } from "./Sidebar";
 import { RoomView } from "./RoomView";
 import { AppearancePanel } from "./AppearancePanel";
+import { SecurityBanner } from "./Security";
 
 const LAST_ROOM_KEY = "aether.lastRoom";
 
@@ -44,6 +45,7 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
       />
       <main className="stage">
         {sync === SyncState.Reconnecting && <div className="banner">Connection lost. Reconnecting…</div>}
+        <SecurityBanner client={client} />
         {room ? (
           <RoomView key={room.roomId} room={room} onBack={() => setRoomId(null)} />
         ) : (
