@@ -352,6 +352,51 @@ export async function downloadMxc(client: MatrixClient, source: unknown, filenam
   }
 }
 
+/** Whether this browser can put an image on the clipboard. */
+export function canCopyImages(): boolean {
+  return typeof ClipboardItem !== "undefined" && !!navigator.clipboard?.write;
+}
+
+/**
+ * Copy an original image to the clipboard, as PNG (the one image type every
+ * browser's clipboard takes). Call it straight from a click or tap: the
+ * clipboard is written at once, with the image as a promise, which is what
+ * Safari needs to count it as the user's own action.
+ */
+export function copyImageMxc(client: MatrixClient, source: unknown): Promise<void> {
+  if (!canCopyImages()) return Promise.reject(new Error("This browser can't copy images."));
+  const png = (async () => {
+    const httpUrl = sourceUrl(client, source);
+    const store = storeFor(client);
+    if (!httpUrl || store.disposed) throw new Error("This image can't be copied.");
+    const { promise, release } = store.acquire(httpUrl, "image", asSource(source) ?? undefined);
+    try {
+      return await pngOf(await promise);
+    } finally {
+      release();
+    }
+  })();
+  return navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+}
+
+/** An image (by URL) redrawn as a PNG blob. */
+function pngOf(url: string): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return reject(new Error("No canvas."));
+      ctx.drawImage(img, 0, 0);
+      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Couldn't encode the image."))), "image/png");
+    };
+    img.onerror = () => reject(new Error("Couldn't read the image."));
+    img.src = url;
+  });
+}
+
 export type MediaState =
   | { status: "none" | "loading"; url: null }
   /** `broken()`: call from <img onError> when the browser can't decode it; the state becomes failed. */

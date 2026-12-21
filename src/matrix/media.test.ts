@@ -4,6 +4,8 @@ import { decryptAttachment, encryptAttachment } from "matrix-encrypt-attachment"
 import {
   MediaTooLargeError,
   cacheKey,
+  canCopyImages,
+  copyImageMxc,
   disposeMedia,
   downloadMxc,
   encryptedFileOf,
@@ -153,5 +155,41 @@ describe("bounded reads", () => {
   it("reads a body within the limit, and anything without one", async () => {
     expect((await readLimited(body(2500), 2500)).byteLength).toBe(2500);
     expect((await readLimited(body(9000), undefined)).byteLength).toBe(9000);
+  });
+});
+
+describe("copying an image", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("refuses where the browser can't put images on the clipboard", async () => {
+    vi.stubGlobal("ClipboardItem", undefined);
+    expect(canCopyImages()).toBe(false);
+    const { client } = clientServing(new ArrayBuffer(0));
+    await expect(copyImageMxc(client, "mxc://hs.example.org/img")).rejects.toThrow();
+  });
+
+  it("writes to the clipboard at once, with the PNG to follow", async () => {
+    const items: Record<string, unknown>[] = [];
+    vi.stubGlobal(
+      "ClipboardItem",
+      class {
+        constructor(data: Record<string, unknown>) {
+          items.push(data);
+        }
+      },
+    );
+    const write = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { write } });
+    expect(canCopyImages()).toBe(true);
+    const { client } = clientServing(new ArrayBuffer(0));
+    const done = copyImageMxc(client, "mxc://hs.example.org/img");
+    // Still within the tap: Safari only lets the clipboard be written then.
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(Object.keys(items[0])).toEqual(["image/png"]);
+    expect(items[0]["image/png"]).toBeInstanceOf(Promise);
+    (items[0]["image/png"] as Promise<Blob>).catch(() => {}); // jsdom can't decode it
+    await done;
   });
 });

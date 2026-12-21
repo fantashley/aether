@@ -5,7 +5,7 @@ import { useLongPress } from "./useLongPress";
 import { roomLink } from "../matrix/roomActions";
 import { EventStatus, EventType, MsgType, RelationType, type MatrixEvent, type Room } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
-import { downloadMxc, encryptedFileOf, useMxcMedia, type MediaSource } from "../matrix/media";
+import { canCopyImages, copyImageMxc, downloadMxc, encryptedFileOf, useMxcMedia, type MediaSource } from "../matrix/media";
 import {
   canEdit,
   editableBody,
@@ -132,13 +132,22 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit }:
     );
   }
   const body = event.getContent().body;
+  // An image's original, for Copy image.
+  const imageSource = isImageEvent(event) ? originalOf(event.getContent()) : undefined;
+  function copyImage(source: MediaSource) {
+    copyImageMxc(client, source).catch(() => setActionError({ text: "Couldn't copy the image.", retry: () => copyImage(source) }));
+  }
   const touchItems: MenuItem[] = [
     { label: "React…", onSelect: () => setPickerAnchor(article.current) },
     { label: "Reply", onSelect: () => onReply(event) },
     ...(quotable ? [{ label: "Quote", onSelect: () => onQuote!(event) }] : []),
-    ...(typeof body === "string" && body
-      ? [{ label: "Copy text", onSelect: () => void navigator.clipboard?.writeText(editableBody(event)) }]
-      : []),
+    ...(imageSource
+      ? canCopyImages()
+        ? [{ label: "Copy image", onSelect: () => copyImage(imageSource) }]
+        : []
+      : typeof body === "string" && body
+        ? [{ label: "Copy text", onSelect: () => void navigator.clipboard?.writeText(editableBody(event)) }]
+        : []),
     { label: "Copy link", onSelect: copyLink },
     ...(editable ? [{ label: "Edit", onSelect: () => onEdit(event) }] : []),
     ...(own ? [{ label: "Delete", onSelect: deleteMessage, danger: true, separator: true }] : []),
@@ -413,6 +422,10 @@ const MAX_ENCRYPTED_PREVIEW = 4 * 1024 * 1024;
  * (with the type its event gives it). Undefined if the content has neither
  * usable one.
  */
+function isImageEvent(event: MatrixEvent): boolean {
+  return event.getType() === EventType.Sticker || (event.getType() === EventType.RoomMessage && event.getContent().msgtype === MsgType.Image);
+}
+
 function originalOf(content: Record<string, unknown>): MediaSource | undefined {
   if (typeof content.url === "string") return content.url;
   const file = encryptedFileOf(content.file);
@@ -477,7 +490,9 @@ function ImageBody({ content }: { content: Record<string, unknown> }) {
         {!preview ? (
           <span className="msg-image-failed">{alt}: large encrypted image. Open to view.</span>
         ) : thumb.status === "ready" ? (
-          <img src={thumb.url} alt={alt} onError={thumb.broken} />
+          // Not draggable: on iOS a held image lifts out as a drag, which
+          // hides and closes the press-and-hold menu.
+          <img src={thumb.url} alt={alt} onError={thumb.broken} draggable={false} />
         ) : thumb.status === "failed" ? (
           // Still clickable: the lightbox explains and offers a retry or download.
           <span className="msg-image-failed">{alt}: preview unavailable</span>
@@ -504,6 +519,19 @@ export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string;
   const client = useClient();
   const full = useMxcMedia(client, mxc, "image");
   const [download, setDownload] = useState<"idle" | "busy" | "failed">("idle");
+  const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
+  const copyTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(copyTimer.current), []);
+  function copyOriginal() {
+    copyImageMxc(client, mxc).then(
+      () => {
+        setCopy("copied");
+        window.clearTimeout(copyTimer.current);
+        copyTimer.current = window.setTimeout(() => setCopy("idle"), 1500);
+      },
+      () => setCopy("failed"),
+    );
+  }
   const [actual, setActual] = useState(false);
   // Whether the image is bigger than the screen, so zooming does something.
   const [zoomable, setZoomable] = useState(false);
@@ -639,6 +667,16 @@ export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string;
                 ) : (
                   <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" strokeWidth="1.8"/><path d="M15.5 15.5L20 20M7.5 10.5h6M10.5 7.5v6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
                 )}
+              </button>
+            )}
+            {canCopyImages() && (
+              <button
+                className="icon-btn"
+                onClick={copyOriginal}
+                data-tip={copy === "copied" ? "Copied" : copy === "failed" ? "Couldn't copy. Try again" : "Copy image"}
+                aria-label={copy === "copied" ? "Image copied" : "Copy image"}
+              >
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><rect x="8.5" y="8.5" width="11" height="11" rx="2" fill="none" stroke="currentColor" strokeWidth="1.8"/><path d="M15.5 5.5v-.5a1.5 1.5 0 0 0-1.5-1.5H6A2.5 2.5 0 0 0 3.5 6v8a1.5 1.5 0 0 0 1.5 1.5h.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
               </button>
             )}
             <button className="icon-btn" onClick={saveOriginal} disabled={download === "busy"} data-tip={download === "failed" ? "Couldn't save. Try again" : "Save"} aria-label="Save">
