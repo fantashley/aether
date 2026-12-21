@@ -9,9 +9,11 @@ interface Props {
   mxc?: string | null;
   size?: number;
   shape?: "circle" | "squircle";
+  /** Color slot (1–6), when the room decides it (memberColorSlot); else from the id. */
+  slot?: number;
 }
 
-export function Avatar({ id, name, mxc, size = 36, shape = "circle" }: Props) {
+export function Avatar({ id, name, mxc, size = 36, shape = "circle", slot }: Props) {
   const client = useClient();
   const px = Math.round(size * (window.devicePixelRatio || 1));
   const url = useMxcUrl(client, mxc, "image", { width: px, height: px, method: "crop" });
@@ -19,7 +21,7 @@ export function Avatar({ id, name, mxc, size = 36, shape = "circle" }: Props) {
   return (
     <span
       className={`avatar avatar-${shape}`}
-      style={{ width: size, height: size, fontSize: size * 0.44, ["--avatar-c" as string]: `var(--avatar-${colorSlot(id)})` }}
+      style={{ width: size, height: size, fontSize: size * 0.44, ["--avatar-c" as string]: `var(--avatar-${slot ?? colorSlot(id)})` }}
       aria-hidden
     >
       {url ? <img src={url} alt="" /> : initial}

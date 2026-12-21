@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { Room } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
-import { formatDay, formatTime, senderName } from "../matrix/events";
+import { formatDay, formatTime, memberColorSlot, senderName } from "../matrix/events";
 import { searchRoom, searchUnavailable, SearchError, type SearchHit } from "../matrix/search";
 import { Avatar } from "./Avatar";
 
@@ -104,7 +104,7 @@ export function SearchPanel({ room, onClose }: { room: Room; onClose(): void }) 
             <ul className="member-list">
               {results.hits.map((h) => (
                 <li key={h.id} className="search-hit">
-                  <Avatar id={h.sender} name={senderName(room, h.sender)} mxc={room.getMember(h.sender)?.getMxcAvatarUrl()} size={28} />
+                  <Avatar id={h.sender} name={senderName(room, h.sender)} mxc={room.getMember(h.sender)?.getMxcAvatarUrl()} size={28} slot={memberColorSlot(room, h.sender, client.getUserId())} />
                   <span className="member-text">
                     <span className="member-name">
                       {senderName(room, h.sender)}{" "}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { Room } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
+import { memberColorSlot } from "../matrix/events";
 import { inviteToRoom, useMembers, type Member } from "../matrix/members";
 import { StartError } from "../matrix/rooms";
 import { Avatar } from "./Avatar";
@@ -44,9 +45,9 @@ export function MembersPanel({ room, onClose }: { room: Room; onClose(): void })
         )}
         {members.status === "ready" && (
           <>
-            <MemberList title={`In the room (${members.joined.length})`} members={members.joined} me={me} />
+            <MemberList room={room} title={`In the room (${members.joined.length})`} members={members.joined} me={me} />
             {members.invited.length > 0 && (
-              <MemberList title={`Invited (${members.invited.length})`} members={members.invited} me={me} />
+              <MemberList room={room} title={`Invited (${members.invited.length})`} members={members.invited} me={me} />
             )}
           </>
         )}
@@ -55,14 +56,14 @@ export function MembersPanel({ room, onClose }: { room: Room; onClose(): void })
   );
 }
 
-function MemberList({ title, members, me }: { title: string; members: Member[]; me: string | null }) {
+function MemberList({ room, title, members, me }: { room: Room; title: string; members: Member[]; me: string | null }) {
   return (
     <section className="setting">
       <h3 className="member-heading">{title}</h3>
       <ul className="member-list">
         {members.map((m) => (
           <li key={m.userId} className="member">
-            <Avatar id={m.userId} name={m.name} mxc={m.avatar} size={32} />
+            <Avatar id={m.userId} name={m.name} mxc={m.avatar} size={32} slot={memberColorSlot(room, m.userId, me)} />
             <span className="member-text">
               <span className="member-name">
                 {m.name}
