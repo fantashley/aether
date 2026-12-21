@@ -22,6 +22,7 @@ interface Props {
   homeUnread: number;
   homeHighlight: number;
   onChoose(id: string | null): void;
+  onCreateSpace(): void;
 }
 
 function Badge({ unread, highlight }: { unread: number; highlight: number }) {
@@ -30,7 +31,7 @@ function Badge({ unread, highlight }: { unread: number; highlight: number }) {
 }
 
 /** Home, then one button per top-level space: choosing one narrows the room list to it. */
-export function SpaceRail({ spaces, current, homeUnread, homeHighlight, onChoose }: Props) {
+export function SpaceRail({ spaces, current, homeUnread, homeHighlight, onChoose, onCreateSpace }: Props) {
   return (
     <div className="space-rail" role="toolbar" aria-label="Spaces" aria-orientation="vertical">
       <button
@@ -47,6 +48,9 @@ export function SpaceRail({ spaces, current, homeUnread, homeHighlight, onChoose
       {spaces.map((s) => (
         <SpaceButton key={s.space.roomId} item={s} active={current === s.space.roomId} onChoose={onChoose} />
       ))}
+      <button className="space-btn add" onClick={onCreateSpace} aria-label="Create a space" data-tip="Create a space">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round"/></svg>
+      </button>
     </div>
   );
 }
