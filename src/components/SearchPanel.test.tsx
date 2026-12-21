@@ -1,0 +1,69 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { MatrixClient, Room } from "matrix-js-sdk";
+import { ClientContext } from "../matrix/hooks";
+import { SearchPanel } from "./SearchPanel";
+
+afterEach(cleanup);
+
+const hit = (id: string, body: string) => ({
+  rank: 1,
+  result: { event_id: id, room_id: "!r", sender: "@bob:hs", origin_server_ts: 1000, type: "m.room.message", content: { msgtype: "m.text", body } },
+});
+
+function setup(search: MatrixClient["search"]) {
+  const room = {
+    roomId: "!r",
+    name: "Lounge",
+    hasEncryptionStateEvent: () => false,
+    getMember: () => null,
+  } as unknown as Room;
+  const client = { search: vi.fn(search), mxcUrlToHttp: () => null } as unknown as MatrixClient;
+  render(
+    <ClientContext.Provider value={client}>
+      <SearchPanel room={room} onClose={() => {}} />
+    </ClientContext.Provider>,
+  );
+  const searchFor = (term: string) => {
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: term } });
+    fireEvent.submit(screen.getByRole("searchbox").closest("form")!);
+  };
+  return { client, searchFor };
+}
+
+describe("search drawer", () => {
+  it("shows only the latest search's results, cancelling the one before", async () => {
+    let releaseFirst!: (v: unknown) => void;
+    const signals: AbortSignal[] = [];
+    const { searchFor } = setup(((req: { body: { search_categories: { room_events: { search_term: string } } } }, signal: AbortSignal) => {
+      signals.push(signal);
+      if (req.body.search_categories.room_events.search_term === "slow") return new Promise((r) => (releaseFirst = r));
+      return Promise.resolve({ search_categories: { room_events: { results: [hit("$new", "fresh result")] } } });
+    }) as never);
+    searchFor("slow");
+    await waitFor(() => expect(signals).toHaveLength(1));
+    // The first is still running when the second starts.
+    searchFor("fast");
+    await waitFor(() => expect(screen.getByText("fresh result")).toBeTruthy());
+    expect(signals[0].aborted).toBe(true);
+    releaseFirst({ search_categories: { room_events: { results: [hit("$old", "stale result")] } } });
+    await new Promise((r) => setTimeout(r, 5));
+    expect(screen.queryByText("stale result")).toBeNull();
+  });
+
+  it("loads older matches onto the end", async () => {
+    const { client, searchFor } = setup((async (req: unknown) => {
+      const nb = (req as { next_batch?: string }).next_batch;
+      return nb
+        ? { search_categories: { room_events: { results: [hit("$2", "second")] } } }
+        : { search_categories: { room_events: { results: [hit("$1", "first")], next_batch: "more", count: 2 } } };
+    }) as never);
+    searchFor("x");
+    await waitFor(() => expect(screen.getByText("first")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Older matches" }));
+    await waitFor(() => expect(screen.getByText("second")).toBeTruthy());
+    expect(screen.getByText("first")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Older matches" })).toBeNull();
+    expect(vi.mocked(client.search).mock.calls[1][0]).toMatchObject({ next_batch: "more" });
+  });
+});

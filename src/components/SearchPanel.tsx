@@ -1,0 +1,130 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import type { MatrixEvent, Room } from "matrix-js-sdk";
+import { useClient } from "../matrix/hooks";
+import { formatDay, formatTime, previewText, senderName } from "../matrix/events";
+import { searchRoom, searchUnavailable, SearchError } from "../matrix/search";
+import { Avatar } from "./Avatar";
+
+type Results = { term: string; hits: MatrixEvent[]; nextBatch?: string; count?: number };
+
+/** Search this room's messages. */
+export function SearchPanel({ room, onClose }: { room: Room; onClose(): void }) {
+  const client = useClient();
+  const panel = useRef<HTMLElement>(null);
+  const [term, setTerm] = useState("");
+  const [results, setResults] = useState<Results | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Only the latest search's answer is shown; an older one is cancelled.
+  const current = useRef<AbortController | null>(null);
+  const unavailable = searchUnavailable(room);
+
+  useEffect(() => {
+    panel.current?.focus();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      current.current?.abort();
+    };
+  }, [onClose]);
+
+  async function run(searchTerm: string, more?: Results) {
+    current.current?.abort();
+    const controller = new AbortController();
+    current.current = controller;
+    setBusy(true);
+    setError(null);
+    if (!more) setResults(null);
+    try {
+      const page = await searchRoom(client, room, searchTerm, more?.nextBatch, controller.signal);
+      if (current.current !== controller) return;
+      setResults({
+        term: searchTerm,
+        hits: more ? [...more.hits, ...page.hits] : page.hits,
+        nextBatch: page.nextBatch,
+        count: page.count,
+      });
+    } catch (err) {
+      if (current.current !== controller) return;
+      setError(err instanceof SearchError ? err.message : `Couldn't search: ${(err as Error).message}`);
+    } finally {
+      if (current.current === controller) setBusy(false);
+    }
+  }
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    // A new search replaces one still running.
+    if (term.trim()) void run(term);
+  }
+
+  return (
+    <>
+      <div className="drawer-scrim" onClick={onClose} />
+      <aside className="drawer" ref={panel} tabIndex={-1} aria-label="Search" role="dialog">
+        <header className="drawer-head">
+          <h2>Search</h2>
+          <button className="icon-btn" onClick={onClose} aria-label="Close search">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
+          </button>
+        </header>
+
+        {unavailable ? (
+          <p className="muted">{unavailable}</p>
+        ) : (
+          <form className="setting" onSubmit={submit}>
+            <label>
+              Search messages in {room.name}
+              <span className="invite-row">
+                <input type="search" value={term} onChange={(e) => setTerm(e.target.value)} autoFocus />
+                <button className="btn btn-primary btn-sm" disabled={!term.trim()}>
+                  Search
+                </button>
+              </span>
+            </label>
+          </form>
+        )}
+
+        {error && (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        )}
+        {results && (
+          <section className="setting" aria-live="polite">
+            <h3 className="member-heading">
+              {results.hits.length === 0
+                ? `Nothing found for “${results.term}”`
+                : results.count !== undefined
+                  ? `${results.count} ${results.count === 1 ? "match" : "matches"}`
+                  : "Matches"}
+            </h3>
+            <ul className="member-list">
+              {results.hits.map((e) => (
+                <li key={e.getId()} className="search-hit">
+                  <Avatar id={e.getSender() ?? ""} name={senderName(room, e.getSender() ?? "")} mxc={room.getMember(e.getSender() ?? "")?.getMxcAvatarUrl()} size={28} />
+                  <span className="member-text">
+                    <span className="member-name">
+                      {senderName(room, e.getSender() ?? "")}{" "}
+                      <span className="member-id">
+                        {formatDay(e.getTs())}, {formatTime(e.getTs())}
+                      </span>
+                    </span>
+                    <span className="search-body">{previewText(e)}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+            {results.nextBatch && (
+              <button className="btn btn-sm" disabled={busy} onClick={() => void run(results.term, results)}>
+                {busy ? "Loading…" : "Older matches"}
+              </button>
+            )}
+          </section>
+        )}
+        {busy && !results && <p className="muted">Searching…</p>}
+      </aside>
+    </>
+  );
+}
