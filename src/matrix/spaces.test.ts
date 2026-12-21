@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { MatrixClient, Room } from "matrix-js-sdk";
-import { addableRooms, leaveSpace, roomsInSpace, spaceLeavePlan, topLevelSpaces } from "./spaces";
+import { addableRooms, addToSpace, leaveSpace, roomsInSpace, spaceLeavePlan, topLevelSpaces } from "./spaces";
 
 interface Spec {
   space?: boolean;
@@ -173,6 +173,27 @@ describe("rooms to add to a space", () => {
       "!a": { name: "Alpha" },
     });
     expect(addableRooms(client, client.getRoom("!work")!).map((r) => r.roomId)).toEqual(["!a", "!b", "!unlinked"]);
+  });
+});
+
+describe("adding a room to a space", () => {
+  function withSend(specs: Parameters<typeof fakeClient>[0]) {
+    const client = fakeClient(specs) as unknown as Record<string, unknown>;
+    client.getDomain = () => "hs";
+    client.sendStateEvent = vi.fn(async () => ({}));
+    return client as unknown as MatrixClient & { sendStateEvent: ReturnType<typeof vi.fn> };
+  }
+
+  it("links it through your server", async () => {
+    const client = withSend({ "!work": { space: true, children: { "!gone": [] } }, "!gone": {} });
+    await addToSpace(client, "!work", "!gone");
+    expect(client.sendStateEvent).toHaveBeenCalledWith("!work", "m.space.child", { via: ["hs"] }, "!gone");
+  });
+
+  it("leaves a link that's already there as it is", async () => {
+    const client = withSend({ "!work": { space: true, children: { "!a": ["elsewhere.org", "hs"] } }, "!a": {} });
+    await addToSpace(client, "!work", "!a");
+    expect(client.sendStateEvent).not.toHaveBeenCalled();
   });
 });
 
