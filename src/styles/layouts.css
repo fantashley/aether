@@ -158,8 +158,11 @@ button.msg-file:disabled { cursor: progress; }
 .reaction.mine { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--surface)); }
 .reaction-count { font-weight: 700; font-variant-numeric: tabular-nums; }
 
+/* The toolbar floats just above its message, never on its text (where it
+   would cover the end of a one-line message, a link perhaps), overlapping
+   the message above instead, as Slack and Element do. */
 .msg-actions {
-  position: absolute; top: -16px; right: 12px; z-index: 2;
+  position: absolute; bottom: calc(100% - 2px); right: 12px; z-index: 2;
   display: none; gap: 2px; padding: 3px;
   border-radius: var(--radius-md);
   background: var(--surface);
@@ -211,9 +214,10 @@ button.msg-file:disabled { cursor: progress; }
 /* The toolbar sits on the bubble's side: beside the avatar for others,
    at the right for your own, so it's clear which message it acts on. */
 [data-layout="bubbles"] .msg:not(.own) .msg-actions { right: auto; left: 45px; }
-/* Where the sender's name shows, the toolbar sits just above it, so the
-   name (which opens their details) is never under it, at any width. */
-[data-layout="bubbles"] .msg:not(.own):not(.cont) .msg-actions { top: -36px; }
+/* Where the sender's name shows, it's at the top of the message: the
+   toolbar sits wholly above it, so the name (which opens their details)
+   is never under it. */
+[data-layout="bubbles"] .msg:not(.own):not(.cont) .msg-actions { bottom: 100%; }
 
 /* ==== Cards ============================================================== */
 
@@ -255,10 +259,21 @@ button.msg-file:disabled { cursor: progress; }
 [data-layout="compact"] .msg-bubble, [data-layout="compact"] .msg-reactions, [data-layout="compact"] .msg-failed, [data-layout="compact"] .thread-summary { grid-column: 3; min-width: 0; }
 [data-layout="compact"] .msg-bubble { grid-row: 1; }
 [data-layout="compact"] .msg-image { max-width: 280px; margin: 4px 0; }
-[data-layout="compact"] .msg-actions { top: -14px; }
+/* The toolbar, over the row above, stays within the text column: never
+   over that row's time or sender (which opens their details). Columns in
+   ch follow the text size. Padding 8px, two 12px gaps, and the toolbar's
+   own 12px from the right. In a pane too narrow for every button it stays
+   one row (so the room left above the first message still fits it) and
+   scrolls sideways. */
+[data-layout="compact"] .msg-actions {
+  max-width: calc(100% - 19ch - 44px);
+  overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none;
+}
+[data-layout="compact"] .msg-actions .icon-btn { flex: none; }
 
 @media (max-width: 760px) {
   [data-layout="compact"] .msg { grid-template-columns: 4.5ch 9ch 1fr; column-gap: 8px; }
+  [data-layout="compact"] .msg-actions { max-width: calc(100% - 13.5ch - 36px); }
   [data-layout="bubbles"] .msg-main { max-width: 84%; }
   [data-layout="bubbles"] .msg-gutter { width: 28px; }
 }
