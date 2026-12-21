@@ -51,7 +51,7 @@ button.msg-image { cursor: zoom-in; }
   background: color-mix(in srgb, black 78%, transparent);
   cursor: zoom-out;
 }
-.lightbox-stage { position: absolute; inset: 0; }
+.lightbox-stage { position: absolute; inset: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left); }
 .lightbox-canvas { display: grid; place-items: center; }
 .lightbox-stage.fit { padding: 56px 24px 24px; }
 .lightbox-stage.fit .lightbox-canvas { width: 100%; height: 100%; }
@@ -71,7 +71,7 @@ button.msg-image { cursor: zoom-in; }
 .lightbox img.zoom-out { cursor: zoom-out; }
 .lightbox-stage.actual img.zoom-out { cursor: inherit; }
 .lightbox-tools {
-  position: absolute; top: 12px; right: 12px; z-index: 1;
+  position: absolute; top: calc(var(--safe-top) + 12px); right: calc(var(--safe-right) + 12px); z-index: 1;
   display: flex; gap: 4px; padding: 4px; border-radius: var(--radius-md);
   background: color-mix(in srgb, black 55%, transparent); cursor: default;
 }
@@ -216,7 +216,8 @@ button.msg-file:disabled { cursor: progress; }
 .banner .btn { margin-left: 8px; }
 .dialog-backdrop {
   position: fixed; inset: 0; z-index: 60;
-  display: grid; place-items: center; padding: 20px;
+  display: grid; place-items: center;
+  padding: calc(var(--safe-top) + 20px) calc(var(--safe-right) + 20px) calc(var(--safe-bottom) + 20px) calc(var(--safe-left) + 20px);
   background: color-mix(in srgb, black 60%, transparent);
 }
 .dialog {

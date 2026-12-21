@@ -2,7 +2,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ContextMenu } from "./ContextMenu";
 
-afterEach(cleanup);
+const insets = vi.hoisted(() => ({ top: 0, right: 0, bottom: 0, left: 0 }));
+vi.mock("../safeArea", () => ({ safeInsets: () => insets }));
+
+afterEach(() => {
+  cleanup();
+  Object.assign(insets, { top: 0, right: 0, bottom: 0, left: 0 });
+});
 
 function open() {
   const onClose = vi.fn();
@@ -28,6 +34,13 @@ function open() {
 }
 
 describe("context menu", () => {
+  it("keeps inside the safe area, clear of the status bar and notch", () => {
+    Object.assign(insets, { top: 47, left: 30 });
+    const { menu } = open();
+    expect(parseFloat(menu.style.top)).toBeGreaterThanOrEqual(51);
+    expect(parseFloat(menu.style.left)).toBeGreaterThanOrEqual(34);
+  });
+
   it("focuses the first item and moves with the arrow keys, wrapping", () => {
     const { menu } = open();
     const items = screen.getAllByRole("menuitem");

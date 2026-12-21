@@ -11,6 +11,7 @@ import {
   withSkin,
   type Emoji,
 } from "../matrix/emoji";
+import { safeInsets } from "../safeArea";
 
 const TONES = ["✋", "✋🏻", "✋🏼", "✋🏽", "✋🏾", "✋🏿"];
 const WIDTH = 344;
@@ -39,7 +40,7 @@ export function EmojiPicker({ anchor, onPick, onClose, stayOpen, returnFocus, la
   const [tone, setTone] = useState(savedTone);
   const [recent, setRecent] = useState(recentEmoji);
   const [hovered, setHovered] = useState<string | null>(null);
-  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const [pos, setPos] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
@@ -60,11 +61,15 @@ export function EmojiPicker({ anchor, onPick, onClose, stayOpen, returnFocus, la
   useLayoutEffect(() => {
     const place = () => {
       const r = anchor.getBoundingClientRect();
-      const w = Math.min(WIDTH, window.innerWidth - 16);
-      const h = Math.min(HEIGHT, window.innerHeight - 16);
-      const left = Math.min(Math.max(8, r.right - w), window.innerWidth - w - 8);
-      const top = r.top - h - 6 >= 8 ? r.top - h - 6 : Math.min(r.bottom + 6, window.innerHeight - h - 8);
-      setPos({ left, top: Math.max(8, top) });
+      // Inside the safe area (clear of the status bar, notch and home indicator).
+      const s = safeInsets();
+      const minX = s.left + 8, maxX = window.innerWidth - s.right - 8;
+      const minY = s.top + 8, maxY = window.innerHeight - s.bottom - 8;
+      const w = Math.min(WIDTH, maxX - minX);
+      const h = Math.min(HEIGHT, maxY - minY);
+      const left = Math.min(Math.max(minX, r.right - w), maxX - w);
+      const top = r.top - h - 6 >= minY ? r.top - h - 6 : Math.min(r.bottom + 6, maxY - h);
+      setPos({ left, top: Math.max(minY, top), width: w, height: h });
     };
     place();
     window.addEventListener("resize", place);
@@ -144,7 +149,7 @@ export function EmojiPicker({ anchor, onPick, onClose, stayOpen, returnFocus, la
       className="emoji-picker"
       role="dialog"
       aria-label={label}
-      style={{ left: pos.left, top: pos.top, width: Math.min(WIDTH, window.innerWidth - 16), height: Math.min(HEIGHT, window.innerHeight - 16) }}
+      style={{ left: pos.left, top: pos.top, width: pos.width, height: pos.height }}
     >
       {quick && quick.length > 0 && (
         <div className="emoji-quick" role="group" aria-label="Quick reactions">
