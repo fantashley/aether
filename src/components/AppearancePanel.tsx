@@ -3,7 +3,7 @@ import { BODY_FONTS, CODE_FONTS, CUSTOM_FONT, DISPLAY_FONTS, LAYOUTS, THEMES, cl
 import { useAppearance } from "../theme/appearance";
 
 export function AppearancePanel({ onClose }: { onClose(): void }) {
-  const { theme, layout, textScale, displayFont, bodyFont, codeFont, customDisplayFont, customBodyFont, customCodeFont, update } = useAppearance();
+  const { theme, layout, textScale, linkPreviews, displayFont, bodyFont, codeFont, customDisplayFont, customBodyFont, customCodeFont, update } = useAppearance();
   const panel = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -129,6 +129,17 @@ export function AppearancePanel({ onClose }: { onClose(): void }) {
             />
             <span className="scale-a large" aria-hidden>A</span>
           </div>
+        </fieldset>
+
+        <fieldset className="setting">
+          <legend>Messages</legend>
+          <label className="setting-check">
+            <input type="checkbox" checked={linkPreviews} onChange={(e) => update({ linkPreviews: e.target.checked })} />
+            <span>
+              Show link previews
+              <small className="muted">Only in unencrypted rooms, where your server can see messages anyway.</small>
+            </span>
+          </label>
         </fieldset>
       </aside>
     </>
