@@ -214,7 +214,7 @@ export async function deleteCryptoStore(sessionId: string): Promise<void> {
   markRetired(sessionId);
   await Promise.all(cryptoDatabases(sessionId).map(deleteDatabase));
   localStorage.removeItem(STORE_MARK + sessionId);
-  unmarkRetired(sessionId);
+  await unmarkRetired(sessionId);
 }
 
 /**

@@ -328,3 +328,26 @@ describe("clearing credentials when storage is full", () => {
     expect(readSession()?.id).toBe("s2");
   });
 });
+
+describe("finishing a retired device beside a new sign-in", () => {
+  it("removes the id-only record only under the session lock, never a sign-in saved meanwhile", async () => {
+    const { withSessionLock } = await import("./storage");
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ retired: "s1" }));
+    installIndexedDB(cryptoDatabases("s1"));
+
+    // Another tab is signing in: it holds the session lock.
+    let signIn!: () => void;
+    const held = withSessionLock(() => new Promise<void>((r) => (signIn = r)));
+    await new Promise((r) => setTimeout(r, 5));
+
+    const deleting = deleteCryptoStore("s1");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)).toEqual({ retired: "s1" }); // waiting for the lock
+
+    saveSession({ ...base, id: "s2" });
+    signIn();
+    await held;
+    await deleting;
+    expect(readSession()?.id).toBe("s2");
+  });
+});

@@ -195,9 +195,18 @@ export function markRetired(sessionId: string) {
   localStorage.setItem(RETIRED_PREFIX + sessionId, "1");
 }
 
-export function unmarkRetired(sessionId: string) {
+/**
+ * Forget that a session's device is retired, once its store is gone. An
+ * id-only record of it in the session's place is removed too, under the
+ * session lock, so a sign-in saved meanwhile in another tab is never
+ * removed in its stead.
+ */
+export async function unmarkRetired(sessionId: string): Promise<void> {
   localStorage.removeItem(RETIRED_PREFIX + sessionId);
-  if (retiredStub() === sessionId) localStorage.removeItem(STORAGE_KEY);
+  if (retiredStub() !== sessionId) return;
+  await withSessionLock(() => {
+    if (retiredStub() === sessionId) localStorage.removeItem(STORAGE_KEY);
+  });
 }
 
 export function retiredSessionIds(): string[] {
