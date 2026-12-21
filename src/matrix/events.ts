@@ -232,3 +232,14 @@ export function colorSlot(id: string): number {
   for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0;
   return (Math.abs(h) % 6) + 1;
 }
+
+/**
+ * A user's color in `room`. In a room of two (a 1:1), the other person
+ * never shares your color: if theirs would match, they take the next one.
+ * Elsewhere everyone keeps their usual color.
+ */
+export function memberColorSlot(room: Room, userId: string, me: string | null): number {
+  const slot = colorSlot(userId);
+  if (!me || userId === me || room.getJoinedMemberCount() + room.getInvitedMemberCount() > 2) return slot;
+  return slot === colorSlot(me) ? (slot % 6) + 1 : slot;
+}

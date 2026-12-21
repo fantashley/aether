@@ -12,6 +12,8 @@ import {
   stripReplyFallback,
   text,
   timelineKind,
+  memberColorSlot,
+  colorSlot,
 } from "./events";
 
 /** A room stub with no members: names fall back to user IDs. */
@@ -209,5 +211,27 @@ describe("failed edits", () => {
     expect(failedEdits(roomOf([a, theirs]), target)).toEqual({ retry: a, stale: [] });
     const canceled = edit("$e", EventStatus.CANCELLED);
     expect(failedEdits(roomOf([a, canceled]), target)).toEqual({ retry: a, stale: [] });
+  });
+});
+
+describe("member colors", () => {
+  const room = (members: number) =>
+    ({ getJoinedMemberCount: () => members, getInvitedMemberCount: () => 0 }) as unknown as import("matrix-js-sdk").Room;
+  // Two IDs that hash to the same color, and one that doesn't.
+  const ids = Array.from({ length: 50 }, (_, i) => `@user${i}:hs`);
+  const me = ids[0];
+  const clash = ids.find((id) => id !== me && colorSlot(id) === colorSlot(me))!;
+  const other = ids.find((id) => colorSlot(id) !== colorSlot(me))!;
+
+  it("gives the other person in a 1:1 a different color from yours", () => {
+    expect(memberColorSlot(room(2), clash, me)).not.toBe(colorSlot(me));
+    expect(memberColorSlot(room(2), clash, me)).toBeGreaterThanOrEqual(1);
+    expect(memberColorSlot(room(2), clash, me)).toBeLessThanOrEqual(6);
+    expect(memberColorSlot(room(2), me, me)).toBe(colorSlot(me));
+    expect(memberColorSlot(room(2), other, me)).toBe(colorSlot(other));
+  });
+
+  it("keeps everyone's usual color in larger rooms", () => {
+    expect(memberColorSlot(room(3), clash, me)).toBe(colorSlot(clash));
   });
 });

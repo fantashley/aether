@@ -5,7 +5,7 @@ import { useClient } from "../matrix/hooks";
 import { downloadMxc, encryptedFileOf, useMxcMedia, type MediaSource } from "../matrix/media";
 import {
   canEdit,
-  colorSlot,
+  memberColorSlot,
   failedEdits,
   formatTime,
   formattedHtml,
@@ -88,17 +88,18 @@ export function Message({ room, event, continuation, onReply, onEdit }: Props) {
     }
   }
 
+  const slot = memberColorSlot(room, sender, client.getUserId());
   return (
     <article
       id={eventId ? `evt-${eventId}` : undefined}
       className={`msg ${own ? "own" : "other"} ${continuation ? "cont" : ""} ${sending ? "sending" : ""} ${failed ? "failed" : ""}`}
-      style={{ ["--sender-c" as string]: `var(--avatar-${colorSlot(sender)})` }}
+      style={{ ["--sender-c" as string]: `var(--avatar-${slot})` }}
     >
       <div className="msg-gutter">
         {continuation ? (
           <time className="msg-gutter-time">{formatTime(event.getTs())}</time>
         ) : (
-          <Avatar id={sender} name={name} mxc={member?.getMxcAvatarUrl()} size={36} />
+          <Avatar id={sender} name={name} mxc={member?.getMxcAvatarUrl()} size={36} slot={slot} />
         )}
       </div>
 

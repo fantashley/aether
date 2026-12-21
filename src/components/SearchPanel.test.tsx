@@ -17,8 +17,10 @@ function setup(search: MatrixClient["search"]) {
     name: "Lounge",
     hasEncryptionStateEvent: () => false,
     getMember: () => null,
+    getJoinedMemberCount: () => 2,
+    getInvitedMemberCount: () => 0,
   } as unknown as Room;
-  const client = { search: vi.fn(search), mxcUrlToHttp: () => null } as unknown as MatrixClient;
+  const client = { search: vi.fn(search), mxcUrlToHttp: () => null, getUserId: () => "@me:hs" } as unknown as MatrixClient;
   render(
     <ClientContext.Provider value={client}>
       <SearchPanel room={room} onClose={() => {}} />
