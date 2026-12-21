@@ -475,7 +475,14 @@ body.resizing { cursor: col-resize; user-select: none; }
   border: 0; background: none; color: var(--text); font: inherit; font-size: 14px;
   text-align: left; padding: 7px 10px; border-radius: var(--radius-sm); cursor: pointer;
 }
-.context-menu button:hover, .context-menu button:focus-visible { background: var(--surface-hover); outline: none; }
+.context-menu:focus { outline: none; }
+.context-menu button:focus-visible { background: var(--surface-hover); outline: none; }
+/* Only for a real pointer: iOS leaves the last item touched "hovered". */
+@media (hover: hover) {
+  .context-menu button:hover { background: var(--surface-hover); }
+}
+/* A finger's tap highlights the item while it's pressed. */
+.context-menu.touch button:active { background: var(--surface-hover); }
 .context-menu button.danger { color: var(--danger); }
 .context-menu button.separated { margin-top: 5px; position: relative; }
 .context-menu button.separated::before {
