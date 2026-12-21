@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type UIEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type UIEvent } from "react";
 import { eventAt, landingIndex } from "../matrix/jump";
 import { JumpDateDialog, JumpMenu } from "./JumpToDate";
 import { quoteText } from "../matrix/quote";
@@ -81,6 +81,11 @@ export function RoomView({
   // Opened at a message: jumping from the first render, so nothing is
   // marked read in the live view shown while it loads.
   const [jumping, setJumping] = useState(!!target);
+  // Scrolled more than a screen up from the bottom (#130), and the last
+  // event there was when you left the bottom: messages from others after it
+  // are new to you.
+  const [away, setAway] = useState(false);
+  const [leftAt, setLeftAt] = useState<string | null>(null);
   const [jumpError, setJumpError] = useState<string | null>(null);
   const typing = useTypingMembers(client, room);
   const [replyTo, setReplyTo] = useState<MatrixEvent | null>(null);
@@ -416,8 +421,36 @@ export function RoomView({
     };
   }, [markRead]);
 
+  // Coming back to the live timeline from history above the bottom (paging
+  // forward), what's there now isn't news: count from here.
+  const eventsNow = useRef(events);
+  eventsNow.current = events;
+  useEffect(() => {
+    const el = scroller.current;
+    setLeftAt(atPresent && el && Math.abs(el.scrollTop) > 80 ? lastDelivered(eventsNow.current) : null);
+  }, [atPresent]);
+  const unseen = useMemo(() => {
+    if (!leftAt || !atPresent) return 0;
+    const at = events.findIndex((e) => e.getId() === leftAt);
+    if (at < 0) return 0;
+    const me = client.getUserId();
+    return events.slice(at + 1).filter((e) => timelineKind(e) === "message" && e.getSender() !== me && !e.status).length;
+  }, [client, events, leftAt, atPresent]);
+
+  const jumpToBottom = useCallback(() => {
+    if (!atPresent) return jumpToLatest();
+    scroller.current?.scrollTo({ top: 0, behavior: "smooth" });
+  }, [atPresent, jumpToLatest]);
+
   function onScroll(e: UIEvent<HTMLDivElement>) {
     const el = e.currentTarget;
+    // column-reverse: scrollTop is 0 at the bottom and negative going up.
+    const up = Math.abs(el.scrollTop);
+    setAway(up > el.clientHeight);
+    // Back at the bottom (as for read receipts), what's new has been seen.
+    // Only the live timeline has news: history (after a jump) records nothing.
+    if (up <= 80 || !atPresent) setLeftAt(null);
+    else setLeftAt((at) => at ?? lastDelivered(events));
     if (el.scrollHeight + el.scrollTop - el.clientHeight < 400) void loadOlder();
     if (!atPresent && Math.abs(el.scrollTop) < 400) void loadNewer();
     noteAnchor();
@@ -642,9 +675,9 @@ export function RoomView({
           )}
         </div>
       )}
-      {!atPresent && (
-        <button className="jump-latest btn btn-sm" onClick={jumpToLatest}>
-          Jump to latest ↓
+      {(!atPresent || away) && (
+        <button className="jump-latest btn btn-sm" onClick={jumpToBottom}>
+          {!atPresent ? "Jump to latest ↓" : unseen > 0 ? `${unseen} new message${unseen === 1 ? "" : "s"} ↓` : "Jump to bottom ↓"}
         </button>
       )}
 
@@ -716,4 +749,9 @@ function describeStateSafely(room: Room, event: MatrixEvent): string | null {
   } catch {
     return null;
   }
+}
+
+/** The id of the last event the server has (not one still sending). */
+function lastDelivered(events: MatrixEvent[]): string | null {
+  return [...events].reverse().find((e) => e.getId() && !e.status)?.getId() ?? null;
 }
