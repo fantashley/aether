@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { EventStatus, MatrixEvent, type MatrixClient, type Room, type RoomMember } from "matrix-js-sdk";
 import { ClientContext } from "../matrix/hooks";
 import { Composer } from "./Composer";
@@ -60,13 +60,61 @@ function setup(opts: { replyTo?: MatrixEvent; onCancelReply?: () => void } = {})
 describe("attaching a file", () => {
   it("keeps the message box focused when + is tapped, so the keyboard stays put as the file menu opens", () => {
     const t = setup();
-    const attach = screen.getByRole("button", { name: "Attach a file" });
+    const attach = screen.getByRole("button", { name: "Attach" });
     // Not typing: nothing to keep.
     expect(fireEvent.pointerDown(attach)).toBe(true);
     t.box().focus();
     expect(fireEvent.pointerDown(attach)).toBe(false);
     expect(fireEvent.mouseDown(attach)).toBe(false);
     expect(document.activeElement).toBe(t.box());
+  });
+
+  it("opens a menu from +: tapped while typing, nothing in it takes focus, so the keyboard stays", () => {
+    const t = setup();
+    const attach = screen.getByRole("button", { name: "Attach" });
+    t.box().focus();
+    fireEvent.pointerDown(attach, { pointerType: "touch" });
+    fireEvent.click(attach);
+    const menu = screen.getByRole("menu", { name: "Attach" });
+    expect(attach.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(t.box());
+    const poll = within(menu).getByRole("menuitem", { name: "Poll" });
+    expect(fireEvent.pointerDown(poll, { pointerType: "touch" })).toBe(false);
+    expect(fireEvent.mouseDown(poll)).toBe(false);
+    expect(document.activeElement).toBe(t.box());
+  });
+
+  it("from a mouse, focuses the menu's first item; Upload a file opens the file picker, Poll the poll dialog", () => {
+    setup();
+    const attach = screen.getByRole("button", { name: "Attach" });
+    fireEvent.pointerDown(attach, { pointerType: "mouse" });
+    fireEvent.click(attach);
+    const upload = screen.getByRole("menuitem", { name: "Upload a file" });
+    expect(document.activeElement).toBe(upload);
+    const picker = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const clicked = vi.spyOn(picker, "click").mockImplementation(() => {});
+    fireEvent.click(upload);
+    expect(clicked).toHaveBeenCalled();
+    expect(screen.queryByRole("menu")).toBeNull();
+    fireEvent.click(attach);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Poll" }));
+    expect(screen.getByRole("dialog", { name: "Create a poll" })).toBeTruthy();
+  });
+
+  it("closes the menu when + is pressed again", () => {
+    setup();
+    const attach = screen.getByRole("button", { name: "Attach" });
+    fireEvent.pointerDown(attach, { pointerType: "mouse" });
+    fireEvent.click(attach);
+    expect(screen.getByRole("menu", { name: "Attach" })).toBeTruthy();
+    fireEvent.pointerDown(attach, { pointerType: "mouse" });
+    fireEvent.click(attach);
+    expect(screen.queryByRole("menu")).toBeNull();
+    // A press anywhere else still closes it.
+    fireEvent.pointerDown(attach, { pointerType: "mouse" });
+    fireEvent.click(attach);
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 });
 
