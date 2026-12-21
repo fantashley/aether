@@ -120,11 +120,17 @@ export function placeTooltip(
 ): { left: number; top: number; maxHeight: number } {
   const roomAbove = at.top - GAP - EDGE;
   const roomBelow = winHeight - EDGE - (at.bottom + GAP);
+  // Its preferred spot: above if it fits there, else below if it fits
+  // there, else the side with more room (it'll overlap the element).
   let top: number;
   if (height <= roomAbove) top = at.top - GAP - height;
-  else if (height <= roomBelow) top = at.bottom + GAP;
-  else top = roomAbove >= roomBelow ? EDGE : at.bottom + GAP;
-  const maxHeight = winHeight - EDGE - top;
+  else if (height <= roomBelow || roomBelow > roomAbove) top = at.bottom + GAP;
+  else top = at.top - GAP - height;
+  // Then moved, not cut, to fit the window whole; cut only if it's taller
+  // than the window itself.
+  const usable = Math.max(0, winHeight - 2 * EDGE);
+  top = Math.min(Math.max(top, EDGE), Math.max(EDGE, winHeight - EDGE - height));
+  const maxHeight = Math.min(usable, winHeight - EDGE - top);
   const left = Math.min(Math.max(at.center - width / 2, EDGE), Math.max(EDGE, winWidth - EDGE - width));
-  return { left, top: Math.max(EDGE, top), maxHeight: Math.max(0, maxHeight) };
+  return { left, top, maxHeight };
 }

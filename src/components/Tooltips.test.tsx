@@ -91,6 +91,23 @@ describe("placeTooltip", () => {
     expect(p.top).toBe(86);
     expect(p.top + 83).toBeLessThanOrEqual(600 - 4);
   });
+  it("moves, rather than cuts, a tooltip that fits on neither side but fits the window", () => {
+    // 300 px window, element at 120–140, a 180 px list: below has more room.
+    const p = placeTooltip(at(120, 140), 280, 180, 800, 300);
+    expect(p.top).toBeGreaterThanOrEqual(4);
+    expect(p.top + 180).toBeLessThanOrEqual(300 - 4);
+    expect(p.maxHeight).toBeGreaterThanOrEqual(180);
+    // And where above has more room.
+    const q = placeTooltip(at(160, 180), 280, 180, 800, 300);
+    expect(q.top).toBeGreaterThanOrEqual(4);
+    expect(q.top + 180).toBeLessThanOrEqual(300 - 4);
+    expect(q.maxHeight).toBeGreaterThanOrEqual(180);
+  });
+  it("cuts only a tooltip taller than the window", () => {
+    const p = placeTooltip(at(120, 140), 280, 400, 800, 300);
+    expect(p.top).toBe(4);
+    expect(p.maxHeight).toBe(292);
+  });
   it("stays inside the window when it fits on neither side, and sideways too", () => {
     const p = placeTooltip(at(100, 500, 5), 280, 300, 800, 600);
     expect(p.top).toBeGreaterThanOrEqual(4);
