@@ -41,9 +41,18 @@ export function cryptoCallbacksFor(getClient: () => MatrixClient): CryptoCallbac
 
 const settingUp = new WeakSet<MatrixClient>();
 
-/** Run `fn` with a newly created recovery key usable for storing secrets; forget it after. */
-export async function withNewRecoveryKey<T>(client: MatrixClient, fn: () => Promise<T>): Promise<T> {
-  settingUp.add(client);
+/**
+ * Run `fn` with a recovery key usable for storing secrets: `known` (an
+ * existing key's id and the key), or with none, the one the SDK is about to
+ * create. Forget it after.
+ */
+export async function withRecoveryKey<T>(
+  client: MatrixClient,
+  known: [keyId: string, key: Uint8Array] | null,
+  fn: () => Promise<T>,
+): Promise<T> {
+  if (known) unlocking.set(client, known);
+  else settingUp.add(client);
   try {
     return await fn();
   } finally {

@@ -1,15 +1,18 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import type { MatrixClient } from "matrix-js-sdk";
 import type { GeneratedSecretStorageKey } from "matrix-js-sdk/lib/crypto-api";
-import { setUpEncryption, setupStatus, type SetupStatus } from "../matrix/setup";
+import { decodeRecoveryKey } from "matrix-js-sdk/lib/crypto-api/recovery-key";
+import { setUpEncryption, setupStatus, type BackupOutcome, type SetupStatus } from "../matrix/setup";
 
 // First-time encryption setup (setup.ts): the banner offering it, and the
 // dialog that has the user save a new recovery key before anything is sent.
 
-/** Where the account stands for setup, checked again whenever `trustKind` changes. */
-export function useSetupStatus(client: MatrixClient, trustKind: string): SetupStatus {
+/** Where the account stands for setup, checked again whenever `trustKind` changes or on `refresh`. */
+export function useSetupStatus(client: MatrixClient, trustKind: string): [SetupStatus, () => void] {
   const [status, setStatus] = useState<SetupStatus>("none");
+  const [round, setRound] = useState(0);
+  const refresh = useCallback(() => setRound((r) => r + 1), []);
   useEffect(() => {
     let current = true;
     if (trustKind !== "no-identity" && trustKind !== "verified") {
@@ -23,8 +26,8 @@ export function useSetupStatus(client: MatrixClient, trustKind: string): SetupSt
     return () => {
       current = false;
     };
-  }, [client, trustKind]);
-  return status;
+  }, [client, trustKind, round]);
+  return [status, refresh];
 }
 
 export function SetupBanner({ status, onOpen, onDismiss }: { status: SetupStatus; onOpen(): void; onDismiss(): void }) {
@@ -33,7 +36,9 @@ export function SetupBanner({ status, onOpen, onDismiss }: { status: SetupStatus
     <div className="banner banner-info" role="status">
       {status === "fresh"
         ? "Encryption isn't set up for your account yet. Set it up to send and read encrypted messages."
-        : "Encryption setup didn't finish: save a recovery key to keep your encryption keys safe."}{" "}
+        : status === "finish-new"
+          ? "Encryption setup didn't finish: save a recovery key to keep your encryption keys safe."
+          : "Encryption setup didn't finish: enter the recovery key you saved to complete it."}{" "}
       <button className="btn btn-primary btn-sm" onClick={onOpen}>
         {status === "fresh" ? "Set up encryption" : "Finish setup"}
       </button>{" "}
@@ -44,11 +49,24 @@ export function SetupBanner({ status, onOpen, onDismiss }: { status: SetupStatus
   );
 }
 
-type Step = { step: "intro" } | { step: "key"; key: GeneratedSecretStorageKey } | { step: "working" } | { step: "done" };
+type Step =
+  | { step: "intro" }
+  | { step: "key"; key: GeneratedSecretStorageKey }
+  | { step: "working" }
+  | { step: "done"; backup: BackupOutcome };
 
-export function SetupDialog({ client, onClose }: { client: MatrixClient; onClose(done: boolean): void }) {
+export function SetupDialog({
+  client,
+  status,
+  onClose,
+}: {
+  client: MatrixClient;
+  status: SetupStatus;
+  onClose(done: boolean): void;
+}) {
   const [state, setState] = useState<Step>({ step: "intro" });
-  const [saved, setSaved] = useState(false);
+  const [saved, setSavedKey] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -69,12 +87,24 @@ export function SetupDialog({ client, onClose }: { client: MatrixClient; onClose
     setError(null);
     setState({ step: "working" });
     try {
-      await setUpEncryption(client, k);
-      setState({ step: "done" });
+      const backup = await setUpEncryption(client, k);
+      setState({ step: "done", backup });
     } catch (e) {
       setError((e as Error).message);
-      setState({ step: "key", key: k });
+      setState(status === "finish-saved" ? { step: "intro" } : { step: "key", key: k });
     }
+  }
+
+  function submitSaved(e: FormEvent) {
+    e.preventDefault();
+    let privateKey: Uint8Array;
+    try {
+      privateKey = decodeRecoveryKey(saved.trim());
+    } catch {
+      setError("That doesn't look like a recovery key.");
+      return;
+    }
+    void run({ privateKey, encodedPrivateKey: saved.trim(), keyInfo: {} } as GeneratedSecretStorageKey);
   }
 
   function download(text: string) {
@@ -91,7 +121,26 @@ export function SetupDialog({ client, onClose }: { client: MatrixClient; onClose
     <div className="dialog-backdrop" role="dialog" aria-modal="true" aria-label="Set up encryption">
       <div className="dialog">
         <h2>Set up encryption</h2>
-        {state.step === "intro" && (
+        {state.step === "intro" && status === "finish-saved" && (
+          <form className="dialog-form" onSubmit={submitSaved}>
+            <p>An earlier setup stopped part-way. Enter the recovery key you saved then to finish it.</p>
+            <label>
+              Recovery key
+              <input
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                value={saved}
+                onChange={(e) => setSavedKey(e.target.value)}
+                autoFocus
+              />
+            </label>
+            <button className="btn btn-primary" disabled={!saved.trim()}>
+              Finish setup
+            </button>
+          </form>
+        )}
+        {state.step === "intro" && status !== "finish-saved" && (
           <>
             <p>
               This makes your account's encryption keys on this device and keeps them in your homeserver's secret
@@ -126,16 +175,23 @@ export function SetupDialog({ client, onClose }: { client: MatrixClient; onClose
               </button>
             </div>
             <label className="dialog-check">
-              <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} /> I've saved my
-              recovery key
+              <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} /> I've
+              saved my recovery key
             </label>
-            <button className="btn btn-primary" disabled={!saved} onClick={() => void run(state.key)}>
+            <button className="btn btn-primary" disabled={!confirmed} onClick={() => void run(state.key)}>
               Set up encryption
             </button>
           </>
         )}
         {working && <p>Setting up encryption…</p>}
-        {state.step === "done" && <p>Encryption is set up, and this device is verified.</p>}
+        {state.step === "done" && (
+          <>
+            <p>Encryption is set up, and this device is verified.</p>
+            {typeof state.backup === "object" && (
+              <p className="form-error">Your message keys aren't being backed up yet: {state.backup.error}</p>
+            )}
+          </>
+        )}
         {error && (
           <p className="form-error" role="alert">
             {error}

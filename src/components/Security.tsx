@@ -19,7 +19,7 @@ export function SecurityBanner({ client }: { client: MatrixClient }) {
   const trust = useDeviceTrust(client, onRecheck);
   const [dismissed, setDismissed] = useState(false);
   const [settingUp, setSettingUp] = useState(false);
-  const setup = useSetupStatus(client, trust.kind);
+  const [setup, refreshSetup] = useSetupStatus(client, trust.kind);
 
   useEffect(() => security.setVerified(trust.kind === "verified"), [security, trust.kind]);
 
@@ -40,8 +40,10 @@ export function SecurityBanner({ client }: { client: MatrixClient }) {
       {settingUp && (
         <SetupDialog
           client={client}
+          status={setup}
           onClose={() => {
             setSettingUp(false);
+            refreshSetup();
             security.recheckTrust();
           }}
         />
