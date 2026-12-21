@@ -140,3 +140,16 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
   position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
   clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
+
+/* iOS zooms the page in on a focused field with text under 16px, and stays
+   zoomed. On touch screens fields get at least 16px text, so it doesn't
+   (pinch zoom still works, unlike turning zoom off in the viewport tag). */
+@media (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+  textarea,
+  select {
+    font-size: max(16px, 1em) !important;
+  }
+  /* The composer follows the Text size setting, never below the floor. */
+  .composer textarea { font-size: max(16px, calc(15px * var(--text-scale, 1))) !important; }
+}
