@@ -2,6 +2,7 @@ import { AutoDiscovery, ClientEvent, HttpApiEvent, SyncState, createClient, type
 import type { ValidatedAuthMetadata } from "matrix-js-sdk";
 import { disposeMedia } from "./media";
 import { OAuthSetupError, OAuthTokens, discoverOAuth, haltClient, revokeOAuthSession } from "./oauth";
+import { cryptoCallbacksFor } from "./verification";
 import { cryptoKeyFor, cryptoPrefix, deviceCryptoBlocked, markStoreOpened, setEncryptionUnavailable } from "./crypto";
 import {
   STORAGE_KEY,
@@ -156,6 +157,10 @@ export async function startClient(
     userId: session.userId,
     deviceId: session.deviceId,
     timelineSupport: true,
+    // Secret storage asks for the recovery key only while unlocking with it (verification.ts).
+    cryptoCallbacks: cryptoCallbacksFor(() => client),
+    // Only what the verification dialog can do: emoji comparison, no QR codes.
+    verificationMethods: ["m.sas.v1"],
     ...(session.oauth && tokens
       ? {
           oauthClientId: session.oauth.clientId,

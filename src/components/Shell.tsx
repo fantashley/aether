@@ -5,6 +5,7 @@ import { Splash } from "../App";
 import { Sidebar } from "./Sidebar";
 import { RoomView } from "./RoomView";
 import { AppearancePanel } from "./AppearancePanel";
+import { SecurityBanner } from "./Security";
 
 const LAST_ROOM_KEY = "aether.lastRoom";
 
@@ -33,6 +34,9 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
   const room = roomId ? client.getRoom(roomId) : null;
 
   return (
+    <div className="frame">
+      {/* Above both panes, so it shows on narrow screens whichever pane is open. */}
+      <SecurityBanner client={client} />
     <div className={`shell ${room ? "has-room" : ""} ${appearanceOpen ? "drawer-open" : ""}`}>
       <Sidebar
         rooms={rooms}
@@ -53,6 +57,7 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
         )}
       </main>
       {appearanceOpen && <AppearancePanel onClose={() => setAppearanceOpen(false)} />}
+    </div>
     </div>
   );
 }

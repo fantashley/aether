@@ -39,6 +39,8 @@
 
 /* ---- shell -------------------------------------------------------------- */
 
+.frame { height: 100%; display: flex; flex-direction: column; }
+.frame > .shell { flex: 1; min-height: 0; }
 .shell {
   height: 100%;
   display: grid;
