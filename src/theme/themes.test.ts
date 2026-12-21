@@ -90,6 +90,7 @@ describe("the stylesheets", () => {
   const fromCode = new Set([
     "--font-body", "--font-code", "--font-display", "--text-scale", // appearance.tsx
     "--sidebar-width", // Shell.tsx
+    "--app-height", // keyboard.ts
     "--sender-c", // Message.tsx
     "--avatar-c", // Avatar.tsx
     "--swipe-fade", // the image viewer's swipe to close

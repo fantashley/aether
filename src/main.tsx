@@ -20,6 +20,7 @@ import { AppearanceProvider } from "./theme/appearance";
 import { App } from "./App";
 import { captureOAuthCallback, completeOAuthSignIn } from "./matrix/oauth";
 import { purgeRetiredCryptoStores } from "./matrix/crypto";
+import { fitToKeyboard } from "./keyboard";
 
 // Returning from browser sign-in: take the result out of the URL and finish
 // it exactly once, outside React (Strict Mode runs effects twice, and the
@@ -28,6 +29,8 @@ const callback = captureOAuthCallback();
 // Finish deleting crypto stores of devices signed out earlier (see crypto.ts).
 void purgeRetiredCryptoStores();
 const finishingSignIn = callback ? completeOAuthSignIn(callback) : null;
+// The room header stays on screen while the phone keyboard is open.
+fitToKeyboard();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

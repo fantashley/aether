@@ -27,7 +27,11 @@ html, body, #root { height: 100%; margin: 0; }
 /* The document never scrolls; the app scrolls inside the safe area (its
    panes each on their own, and a screen taller than the window, such as
    the sign-in form in landscape, as a whole). */
-html { height: 100dvh; overflow: hidden; overscroll-behavior: none; }
+html { height: var(--app-height, 100dvh); overflow: hidden; overscroll-behavior: none; }
+/* While the on-screen keyboard is open (keyboard.ts), the app ends at its
+   top edge (--app-height), and the keyboard covers the home indicator, so
+   nothing keeps clear of that. */
+html.keyboard-open { --safe-bottom: 0px; }
 body { overflow: hidden; padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left); }
 #root { overflow-y: auto; overscroll-behavior: contain; }
 
