@@ -208,7 +208,7 @@ function myReaction(room: Room, eventId: string, key: string, me: string): Matri
   return byKey ? [...byKey].find((e) => e.getSender() === me && !e.isRedacted()) : undefined;
 }
 
-function Reactions({ room, eventId, onToggle }: { room: Room; eventId: string; onToggle(key: string): void }) {
+export function Reactions({ room, eventId, onToggle }: { room: Room; eventId: string; onToggle(key: string): void }) {
   const client = useClient();
   const rel = room.relations.getChildEventsForEvent(eventId, RelationType.Annotation, EventType.Reaction);
   const sorted = rel?.getSortedAnnotationsByKey();
@@ -221,9 +221,17 @@ function Reactions({ room, eventId, onToggle }: { room: Room; eventId: string; o
         const live = [...set].filter((e) => !e.isRedacted());
         if (!live.length) return null;
         const mine = live.some((e) => e.getSender() === client.getUserId());
-        const who = live.map((e) => senderName(room, e.getSender() ?? "")).join(", ");
+        const names = live.map((e) => (e.getSender() === client.getUserId() ? "You" : senderName(room, e.getSender() ?? "")));
+        const who = names.length > 12 ? `${names.slice(0, 12).join(", ")} and ${names.length - 12} others` : names.join(", ");
         return (
-          <button key={key} className={`reaction ${mine ? "mine" : ""}`} onClick={() => onToggle(key)} title={who} aria-pressed={mine}>
+          <button
+            key={key}
+            className={`reaction ${mine ? "mine" : ""}`}
+            onClick={() => onToggle(key)}
+            data-tip={`${who} reacted with ${key}`}
+            aria-label={`${key}: ${who}`}
+            aria-pressed={mine}
+          >
             <span>{key}</span>
             <span className="reaction-count">{live.length}</span>
           </button>
