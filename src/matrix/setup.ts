@@ -5,9 +5,10 @@ import type { SecretStorageKeyDescriptionAesV1 } from "matrix-js-sdk/lib/secret-
 import { withRecoveryKey } from "./verification";
 
 // First-time encryption setup (part D of #9): for an account that has no
-// cross-signing identity yet, create one on this device, keep its secrets in
-// secret storage under a new recovery key, and start a key backup if the
-// account has none.
+// cross-signing identity yet, create one on this device and keep its secrets
+// in secret storage under a new recovery key. A key backup is not started:
+// the SDK's only way to make one (resetKeyBackup) first deletes any that
+// exists, and one could appear from another device at any moment.
 //
 // Never a reset. Everything that decides what may be written is read fresh
 // from the server (the SDK answers some of it from sync, or turns a failed
@@ -51,7 +52,7 @@ interface Account {
   privateLocal: boolean;
   /** The default secret storage key's id, if any. */
   defaultKeyId: string | null;
-  /** Its description, if it's an AES one. */
+  /** Its description, if it's an AES one that a key can be checked against (has iv and mac). */
   defaultKeyInfo: SecretStorageKeyDescriptionAesV1 | null;
   /** Every cross-signing secret is stored under the default key. */
   secretsStored: boolean;
@@ -70,7 +71,10 @@ async function readAccount(client: MatrixClient): Promise<Account> {
   let secretsStored = false;
   if (defaultKeyId) {
     const info = await freshAccountData(client, `m.secret_storage.key.${defaultKeyId}`);
-    if (info?.algorithm === "m.secret_storage.v1.aes-hmac-sha2") defaultKeyInfo = info as unknown as SecretStorageKeyDescriptionAesV1;
+    // Without iv and mac the SDK's checkKey accepts any key, so such a key can't be confirmed.
+    if (info?.algorithm === "m.secret_storage.v1.aes-hmac-sha2" && typeof info.iv === "string" && typeof info.mac === "string") {
+      defaultKeyInfo = info as unknown as SecretStorageKeyDescriptionAesV1;
+    }
     const secrets = await Promise.all(CROSS_SIGNING_SECRETS.map((t) => freshAccountData(client, t)));
     secretsStored = secrets.every((s) => {
       const enc = s?.encrypted;
@@ -125,8 +129,13 @@ const uploadFirstKeys: UIAuthCallback<void> = async (makeRequest) => {
   }
 };
 
-/** How setup went for the key backup, which is apart: the rest is set up either way. */
-export type BackupOutcome = "created" | "existing" | { error: string };
+/** Whether the account has a key backup, after setup ("unknown" if that couldn't be read). */
+export type BackupOutcome = "existing" | "none" | "unknown";
+
+/** `key` is the default recovery key of `a` (checked against its iv and mac). */
+async function isDefaultKey(client: MatrixClient, a: Account, key: Uint8Array): Promise<boolean> {
+  return !!a.defaultKeyInfo && (await client.secretStorage.checkKey(key as Uint8Array<ArrayBuffer>, a.defaultKeyInfo));
+}
 
 /**
  * Set up encryption for the account, from this device: see the top of this
@@ -149,7 +158,7 @@ export async function setUpEncryption(client: MatrixClient, key: GeneratedSecret
   let keyId: string | null = null;
   if (status === "finish-saved") {
     // Only the key the account's storage is locked with, never a new one.
-    if (!(await client.secretStorage.checkKey(key.privateKey as Uint8Array<ArrayBuffer>, account.defaultKeyInfo!))) {
+    if (!(await isDefaultKey(client, account, key.privateKey))) {
       throw new SetupError("That isn't the recovery key this setup started with.");
     }
     keyId = account.defaultKeyId;
@@ -175,23 +184,22 @@ export async function setUpEncryption(client: MatrixClient, key: GeneratedSecret
       await crypto.bootstrapSecretStorage({ setupNewKeyBackup: false });
     }
 
-    // Check what the server now has, not the SDK's earlier record.
+    // Done only if the server now has all of it: the identity, this device
+    // signed by it, and every secret stored under a default key that is
+    // the one the user saved.
+    const after = await readAccount(client);
     await crypto.userHasCrossSigningKeys(me, true);
-    if (!(await crypto.getDeviceVerificationStatus(me, deviceId))?.crossSigningVerified) {
+    if (!after.identity || !(await crypto.getDeviceVerificationStatus(me, deviceId))?.crossSigningVerified) {
       throw new SetupError("Setup finished, but this device didn't come out verified. Reload and check.");
     }
-    if (statusOf(await readAccount(client)) !== "none") {
-      throw new SetupError("Your recovery key didn't take. Try again with the same key.");
+    if (!(await isDefaultKey(client, after, key.privateKey)) || !after.secretsStored) {
+      throw new SetupError("Your recovery key didn't take. Reload and check before trying again.");
     }
-
-    // The key backup: only if the server says, just now, that there's none.
-    // (resetKeyBackup deletes any existing versions first, so not on doubt.)
+  }).then(async () => {
     try {
-      if (await hasKeyBackup(client)) return "existing";
-      await crypto.resetKeyBackup();
-      return "created";
-    } catch (e) {
-      return { error: (e as Error).message };
+      return (await hasKeyBackup(client)) ? "existing" : "none";
+    } catch {
+      return "unknown";
     }
   });
 }

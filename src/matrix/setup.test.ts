@@ -23,6 +23,7 @@ interface World {
   storeFailsAfter?: number;
   /** Something to do between steps (another device acting). */
   afterCrossSigning?: () => void;
+  afterSecretStorage?: () => void;
 }
 
 function world(w: Partial<World> = {}): World {
@@ -62,7 +63,7 @@ function fake(w: World) {
       if (!def || w.data[`m.secret_storage.key.${def}`]?.algorithm !== AES) {
         if (!opts.createSecretStorageKey) throw new Error("unable to create a new secret storage key");
         const k = await opts.createSecretStorageKey();
-        w.data["m.secret_storage.key.new"] = { algorithm: AES, check: k.privateKey[0] };
+        w.data["m.secret_storage.key.new"] = { algorithm: AES, iv: "i", mac: "m", check: k.privateKey[0] };
         w.data["m.secret_storage.default_key"] = { key: "new" };
         callbacks.cacheSecretStorageKey!("new", {} as never, k.privateKey);
       }
@@ -70,6 +71,7 @@ function fake(w: World) {
         const id = w.data["m.secret_storage.default_key"].key as string;
         if (!(w.data[s]?.encrypted as Record<string, unknown> | undefined)?.[id]) await store(s);
       }
+      w.afterSecretStorage?.();
     }),
     resetKeyBackup: vi.fn(async () => {
       w.backup = true;
@@ -91,8 +93,9 @@ function fake(w: World) {
     getUserId: () => "@me:hs",
     getDeviceId: () => "DEV",
     http: { authedRequest },
+    // Like the SDK: a description without a mac accepts any key.
     secretStorage: {
-      checkKey: async (key: Uint8Array, info: { check: number }) => key[0] === info.check,
+      checkKey: async (key: Uint8Array, info: { check: number; mac?: string }) => !info.mac || key[0] === info.check,
     },
   });
   return { client, crypto, uploads, callbacks, authedRequest };
@@ -101,7 +104,7 @@ function fake(w: World) {
 /** An account a setup made up to the default key, then stopped (after `stored` secrets). */
 function interrupted(stored: number): World {
   const w = world({ identity: true, privateLocal: true });
-  w.data["m.secret_storage.key.new"] = { algorithm: AES, check: KEY.privateKey[0] };
+  w.data["m.secret_storage.key.new"] = { algorithm: AES, iv: "i", mac: "m", check: KEY.privateKey[0] };
   w.data["m.secret_storage.default_key"] = { key: "new" };
   for (const s of SECRETS.slice(0, stored)) w.data[s] = { encrypted: { new: {} } };
   return w;
@@ -131,27 +134,37 @@ describe("where the account stands", () => {
 });
 
 describe("setting up", () => {
-  it("creates an identity and a recovery key, then a backup, never asking the SDK to replace anything", async () => {
+  it("creates an identity and a recovery key, never asking the SDK to replace anything", async () => {
     const f = fake(world());
-    expect(await setUpEncryption(f.client, KEY)).toBe("created");
+    expect(await setUpEncryption(f.client, KEY)).toBe("none");
     expect(f.uploads).toEqual([null]);
     expect(f.crypto.bootstrapCrossSigning.mock.calls[0][0]).not.toHaveProperty("setupNewCrossSigning");
     const opts = f.crypto.bootstrapSecretStorage.mock.calls[0][0];
     expect(opts).toMatchObject({ setupNewKeyBackup: false });
     expect(opts).not.toHaveProperty("setupNewSecretStorage");
-    expect(f.crypto.resetKeyBackup).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps an existing backup", async () => {
-    const f = fake(world({ backup: true }));
-    expect(await setUpEncryption(f.client, KEY)).toBe("existing");
-    expect(f.crypto.resetKeyBackup).not.toHaveBeenCalled();
+  it("never makes (so never deletes) a key backup, and says whether there is one", async () => {
+    for (const [backup, outcome] of [
+      [true, "existing"],
+      [false, "none"],
+      ["fails", "unknown"],
+    ] as const) {
+      const f = fake(world({ backup }));
+      expect(await setUpEncryption(f.client, KEY)).toBe(outcome);
+      expect(f.crypto.resetKeyBackup).not.toHaveBeenCalled();
+    }
   });
 
-  it("makes no backup when it can't tell whether there is one", async () => {
-    const f = fake(world({ backup: "fails" }));
-    expect(await setUpEncryption(f.client, KEY)).toEqual({ error: expect.any(String) });
-    expect(f.crypto.resetKeyBackup).not.toHaveBeenCalled();
+  it("doesn't call it done when the default key changed underneath it", async () => {
+    const w = world();
+    // Another device moves the default to its own key, with every secret stored under it.
+    w.afterSecretStorage = () => {
+      w.data["m.secret_storage.default_key"] = { key: "theirs" };
+      w.data["m.secret_storage.key.theirs"] = { algorithm: AES, iv: "i", mac: "m", check: 99 };
+      for (const t of SECRETS) w.data[t] = { encrypted: { theirs: {} } };
+    };
+    await expect(setUpEncryption(fake(w).client, KEY)).rejects.toThrow(/didn't take/);
   });
 
   it("forgets the key afterwards, and never takes one outside setup", async () => {
@@ -211,12 +224,21 @@ describe("an interrupted setup", () => {
 
       w.storeFailsAfter = undefined;
       const again = fake(w);
-      expect(await setUpEncryption(again.client, KEY)).toBe("created");
+      expect(await setUpEncryption(again.client, KEY)).toBe("none");
       expect(w.data["m.secret_storage.default_key"]).toEqual({ key: "new" });
       expect(again.crypto.bootstrapSecretStorage.mock.calls[0][0]).not.toHaveProperty("createSecretStorageKey");
       expect(await setupStatus(again.client)).toBe("none");
     });
   }
+
+  it("won't resume when the key can't be checked (no mac)", async () => {
+    const w = interrupted(1);
+    delete w.data["m.secret_storage.key.new"].mac;
+    const f = fake(w);
+    expect(await setupStatus(f.client)).toBe("none");
+    await expect(setUpEncryption(f.client, OTHER)).rejects.toBeInstanceOf(SetupError);
+    expect(f.crypto.bootstrapSecretStorage).not.toHaveBeenCalled();
+  });
 
   it("won't resume with a different key", async () => {
     const w = interrupted(1);

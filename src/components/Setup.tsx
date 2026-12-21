@@ -144,7 +144,7 @@ export function SetupDialog({
           <>
             <p>
               This makes your account's encryption keys on this device and keeps them in your homeserver's secret
-              storage, locked with a recovery key that only you have. Your message keys are backed up the same way.
+              storage, locked with a recovery key that only you have.
             </p>
             <p>You'll need the recovery key to read your messages on a new device when no other is at hand.</p>
             <button className="btn btn-primary" onClick={() => void makeKey()}>
@@ -187,8 +187,11 @@ export function SetupDialog({
         {state.step === "done" && (
           <>
             <p>Encryption is set up, and this device is verified.</p>
-            {typeof state.backup === "object" && (
-              <p className="form-error">Your message keys aren't being backed up yet: {state.backup.error}</p>
+            {state.backup !== "existing" && (
+              <p className="muted">
+                Your message keys aren't backed up to your homeserver: on a new device you'll read only messages sent
+                after you verify it. Aether can't turn key backup on yet; Element can.
+              </p>
             )}
           </>
         )}
