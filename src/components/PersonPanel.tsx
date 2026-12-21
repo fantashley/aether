@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { RoomMemberEvent, type MatrixClient, type Room } from "matrix-js-sdk";
+import { KnownMembership, RoomMemberEvent, type MatrixClient, type Room, type RoomMember } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
 import { memberColorSlot } from "../matrix/events";
 import { startDm, StartError } from "../matrix/rooms";
@@ -20,8 +20,20 @@ async function trustOf(client: MatrixClient, userId: string): Promise<Trust> {
   return { status: "ready", verified: verification.isCrossSigningVerified(), sessions: devices.get(userId)?.size ?? 0 };
 }
 
-function roleOf(level: number): string {
-  return level >= 100 ? "Admin" : level >= 50 ? "Moderator" : "Member";
+/** Where they stand in the room: a role only while they're in it. */
+function standingOf(member: RoomMember | null): string {
+  switch (member?.membership) {
+    case KnownMembership.Join:
+      return member.powerLevel >= 100 ? "Admin" : member.powerLevel >= 50 ? "Moderator" : "Member";
+    case KnownMembership.Invite:
+      return "Invited";
+    case KnownMembership.Ban:
+      return "Banned";
+    case KnownMembership.Knock:
+      return "Asked to join";
+    default:
+      return "Not in this room";
+  }
 }
 
 /**
@@ -119,7 +131,7 @@ export function PersonPanel({ room, userId, onClose, onBack }: { room: Room; use
           </h2>
           <p className="person-id">{userId}</p>
           <p className="person-facts">
-            <span className="pill">{member ? roleOf(member.powerLevel) : "Not in this room"}</span>
+            <span className="pill">{standingOf(member)}</span>
             {trust.status === "ready" && (
               <span className={`pill ${trust.verified ? "pill-ok" : ""}`}>{trust.verified ? "Verified" : "Not verified"}</span>
             )}

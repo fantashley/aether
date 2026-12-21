@@ -22,7 +22,9 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function show(opts: { userId?: string; verified?: boolean; sessions?: number; crypto?: boolean; onBack?: () => void } = {}) {
+function show(
+  opts: { userId?: string; verified?: boolean; sessions?: number; crypto?: boolean; onBack?: () => void; membership?: string } = {},
+) {
   const userId = opts.userId ?? "@bob:hs";
   const crypto = {
     getUserVerificationStatus: vi.fn(async () => ({ isCrossSigningVerified: () => opts.verified ?? false })),
@@ -35,7 +37,8 @@ function show(opts: { userId?: string; verified?: boolean; sessions?: number; cr
   const room = {
     roomId: "!r",
     getJoinedMemberCount: () => 3,
-    getMember: (id: string) => (id === "@bob:hs" ? { name: "Bob", powerLevel: 50, getMxcAvatarUrl: () => null } : null),
+    getMember: (id: string) =>
+      id === "@bob:hs" ? { name: "Bob", powerLevel: 50, membership: opts.membership ?? "join", getMxcAvatarUrl: () => null } : null,
   } as unknown as Room;
   const navigate = vi.fn();
   const onClose = vi.fn();
@@ -81,6 +84,19 @@ describe("a person's details", () => {
     show({ userId: "@me:hs" });
     expect(screen.queryByRole("button", { name: "Message" })).toBeNull();
     expect(screen.getByText("Not in this room")).toBeTruthy();
+  });
+
+  it("gives a role only while they're in the room", () => {
+    for (const [membership, text] of [
+      ["invite", "Invited"],
+      ["leave", "Not in this room"],
+      ["ban", "Banned"],
+    ]) {
+      show({ membership });
+      expect(screen.getByText(text)).toBeTruthy();
+      expect(screen.queryByText("Moderator")).toBeNull();
+      cleanup();
+    }
   });
 
   it("copies a link to them, and goes back to People when opened from there", async () => {

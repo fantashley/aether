@@ -186,6 +186,10 @@ button.msg-file:disabled { cursor: progress; }
 /* The toolbar sits on the bubble's side: beside the avatar for others,
    at the right for your own, so it's clear which message it acts on. */
 [data-layout="bubbles"] .msg:not(.own) .msg-actions { right: auto; left: 45px; }
+/* With a header (see Message), right after the sender's name and time, so
+   the name stays clickable. */
+[data-layout="bubbles"] .msg:not(.own) .msg-head { position: relative; }
+[data-layout="bubbles"] .msg:not(.own) .msg-head .msg-actions { left: calc(100% + 4px); top: -12px; font-size: 1rem; }
 
 /* ==== Cards ============================================================== */
 
