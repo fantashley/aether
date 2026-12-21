@@ -277,7 +277,14 @@ body.resizing { cursor: col-resize; user-select: none; }
   padding: 20px 22px 32px;
   background: var(--bg-elev);
   border-left: 1px solid var(--line);
-  box-shadow: -30px 0 80px -40px rgba(0, 0, 0, 0.6);
+  /* The scroll area stays inside the safe area. Shifted copies of the box
+     paint its background over the status bar, home indicator and right
+     inset around it, so no strip of the page shows there. */
+  box-shadow:
+    0 calc(-1 * var(--safe-top)) 0 0 var(--bg-elev),
+    0 var(--safe-bottom) 0 0 var(--bg-elev),
+    var(--safe-right) 0 0 0 var(--bg-elev),
+    -30px 0 80px -40px rgba(0, 0, 0, 0.6);
   display: grid; align-content: start; gap: 28px;
   animation: slide-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }

@@ -100,8 +100,8 @@ export function SearchPanel({ room, onClose, onJump }: { room: Room; onClose(): 
           <p className="muted">{unavailable}</p>
         ) : (
           <form className="setting" onSubmit={submit}>
-            <label>
-              Search messages in {roomDisplayName(client, room)}
+            <label className="field">
+              <span>Search messages in {roomDisplayName(client, room)}</span>
               <input type="search" value={term} onChange={(e) => change(e.target.value)} autoFocus />
             </label>
           </form>
