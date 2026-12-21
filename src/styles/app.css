@@ -297,3 +297,8 @@
 .avatar-setting { display: flex; align-items: center; gap: 14px; }
 .avatar-actions { display: flex; gap: 8px; }
 .setting textarea { resize: vertical; font: inherit; }
+
+/* ---- search ------------------------------------------------------------- */
+
+.search-hit { display: flex; align-items: flex-start; gap: 10px; padding: 8px 4px; border-radius: var(--radius-sm); }
+.search-body { white-space: pre-wrap; overflow-wrap: anywhere; }

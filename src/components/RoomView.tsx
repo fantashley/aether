@@ -7,6 +7,7 @@ import { Message } from "./Message";
 import { Composer } from "./Composer";
 import { MembersPanel } from "./MembersPanel";
 import { RoomSettingsPanel } from "./RoomSettingsPanel";
+import { SearchPanel } from "./SearchPanel";
 import { encryptionUnavailable } from "../matrix/crypto";
 import { ErrorBoundary } from "./ErrorBoundary";
 
@@ -45,6 +46,8 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
   const closePeople = useCallback(() => setShowPeople(false), []);
   const [showSettings, setShowSettings] = useState(false);
   const closeSettings = useCallback(() => setShowSettings(false), []);
+  const [showSearch, setShowSearch] = useState(false);
+  const closeSearch = useCallback(() => setShowSearch(false), []);
   const scroller = useRef<HTMLDivElement>(null);
 
   const canLoadOlder = room.getLiveTimeline().getPaginationToken(Direction.Backward) !== null;
@@ -175,6 +178,11 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
           </span>
         )}
         {joined && (
+          <button className="icon-btn" onClick={() => setShowSearch(true)} title="Search" aria-label="Search">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden><circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" strokeWidth="1.8"/><path d="M15 15l5 5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
+          </button>
+        )}
+        {joined && (
         <button className="icon-btn" onClick={() => setShowPeople(true)} title="People" aria-label="People">
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden><circle cx="9" cy="8" r="3.2" fill="none" stroke="currentColor" strokeWidth="1.8"/><path d="M3.5 19c.6-3.2 2.9-5 5.5-5s4.9 1.8 5.5 5M15.5 5.2a3.1 3.1 0 010 5.6M17.5 14.4c1.6.6 2.7 2.1 3 4.6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
         </button>
@@ -186,6 +194,7 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
         )}
       </header>
       {showSettings && joined && <RoomSettingsPanel room={room} onClose={closeSettings} />}
+      {showSearch && joined && <SearchPanel room={room} onClose={closeSearch} />}
       {/* Only members may read the member list (an invite shows stripped state alone). */}
       {showPeople && joined && <MembersPanel room={room} onClose={closePeople} />}
 
