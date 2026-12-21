@@ -7,6 +7,7 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { NewChat } from "./NewChat";
 import { roomDisplayName, useRoomNames } from "../matrix/roomName";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
+import { SectionDivider, useSectionPrefs, type SectionPref } from "./RoomSections";
 import { roomsInSpace, topLevelSpaces } from "../matrix/spaces";
 import { SpaceRail, type SpaceItem } from "./SpaceRail";
 import { FAVORITE, LOW_PRIORITY, hasTag, markRead, mentionsOnly, roomLink, setMentionsOnly, setSection } from "../matrix/roomActions";
@@ -64,6 +65,7 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onSignO
     [client, current?.space.roomId, rooms],
   );
 
+  const [sectionPrefs, setSectionPref] = useSectionPrefs();
   const groups = useMemo(() => {
     const q = filter.trim().toLowerCase();
     // Invitations always show, whichever space is chosen.
@@ -103,16 +105,17 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onSignO
 
       <div className="room-list">
         {groups.map(({ group, items }) => (
-          <section key={group} className="room-group">
-            <h2 className="room-group-title">{GROUP_TITLES[group]}</h2>
-            <ul>
-              {items.map((s) => (
-                <ErrorBoundary key={s.room.roomId} fallback={<li className="room-row">{s.room.roomId}</li>}>
-                  <RoomRow summary={s} selected={s.room.roomId === selectedId} onSelect={onSelect} />
-                </ErrorBoundary>
-              ))}
-            </ul>
-          </section>
+          <RoomSection
+            key={group}
+            group={group}
+            items={items}
+            pref={sectionPrefs[group] ?? {}}
+            // While filtering, every match shows: no section is collapsed or held short.
+            filtering={!!filter.trim()}
+            onChange={(change) => setSectionPref(group, change)}
+            selectedId={selectedId}
+            onSelect={onSelect}
+          />
         ))}
         {!groups.length && (
           <p className="room-list-empty">
@@ -152,6 +155,64 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onSignO
         </button>
       </footer>
     </nav>
+  );
+}
+
+/**
+ * One section of the room list: its heading collapses it, and the handle
+ * under it holds it to a height (it then scrolls).
+ */
+export function RoomSection({
+  group,
+  items,
+  pref,
+  filtering,
+  onChange,
+  selectedId,
+  onSelect,
+}: {
+  group: RoomGroup;
+  items: RoomSummary[];
+  pref: SectionPref;
+  filtering: boolean;
+  onChange(change: SectionPref): void;
+  selectedId: string | null;
+  onSelect(id: string): void;
+}) {
+  const list = useRef<HTMLUListElement>(null);
+  const collapsed = !!pref.collapsed && !filtering;
+  const height = filtering ? undefined : pref.height;
+  const title = GROUP_TITLES[group];
+  const unread = items.reduce((n, r) => n + r.unread, 0);
+  const listId = `room-group-${group}`;
+  return (
+    <section className={`room-group ${collapsed ? "collapsed" : ""}`}>
+      <h2 className="room-group-title">
+        <button
+          type="button"
+          className="room-group-toggle"
+          aria-expanded={!collapsed}
+          aria-controls={listId}
+          onClick={() => onChange({ collapsed: !pref.collapsed })}
+        >
+          <svg className="room-group-chevron" viewBox="0 0 24 24" width="12" height="12" aria-hidden><path d="M8 10l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/></svg>
+          <span>{title}</span>
+          {collapsed && unread > 0 && <span className="room-group-unread">{unread}</span>}
+        </button>
+      </h2>
+      {!collapsed && (
+        <>
+          <ul id={listId} ref={list} className={height !== undefined ? "held" : undefined} style={height !== undefined ? { height } : undefined}>
+            {items.map((s) => (
+              <ErrorBoundary key={s.room.roomId} fallback={<li className="room-row">{s.room.roomId}</li>}>
+                <RoomRow summary={s} selected={s.room.roomId === selectedId} onSelect={onSelect} />
+              </ErrorBoundary>
+            ))}
+          </ul>
+          {!filtering && <SectionDivider label={title} list={list} height={height} onResize={(h) => onChange({ height: h })} />}
+        </>
+      )}
+    </section>
   );
 }
 
