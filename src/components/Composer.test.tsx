@@ -31,6 +31,7 @@ function setup(opts: { fail?: boolean } = {}) {
     getMember: () => null,
     hasEncryptionStateEvent: () => false,
     getEventForTxnId: (t: string) => (t === "txn1" ? echo : undefined),
+    getLiveTimeline: () => ({ getEvents: () => [] }),
   } as unknown as Room;
   const onEdit = vi.fn();
   const onEditLast = vi.fn(() => true);
@@ -142,7 +143,13 @@ describe("with a real parent", () => {
       sendTyping: vi.fn(async () => ({})),
       getCrypto: () => undefined,
     } as unknown as MatrixClient;
-    const room = { roomId: "!r", name: "Room", getMember: () => null, hasEncryptionStateEvent: () => false } as unknown as Room;
+    const room = {
+      roomId: "!r",
+      name: "Room",
+      getMember: () => null,
+      hasEncryptionStateEvent: () => false,
+      getLiveTimeline: () => ({ getEvents: () => [] }),
+    } as unknown as Room;
     const ev = original();
     let start!: (e: MatrixEvent | null) => void;
     function Parent() {
@@ -171,39 +178,90 @@ describe("with a real parent", () => {
 });
 
 describe("a failed edit on its message", () => {
-  function failed(n: number) {
-    return Array.from({ length: n }, (_, i) => {
-      const e = new MatrixEvent({
-        type: "m.room.message",
-        content: { msgtype: "m.text", body: `* v${i}`, "m.relates_to": { rel_type: "m.replace", event_id: "$orig" } },
-        sender: ME,
-        event_id: `~edit${i}`,
-        room_id: "!r",
-      });
-      e.setStatus(EventStatus.NOT_SENT);
-      return e;
+  function edit(i: number, status: EventStatus | null) {
+    const e = new MatrixEvent({
+      type: "m.room.message",
+      content: { msgtype: "m.text", body: `* v${i}`, "m.relates_to": { rel_type: "m.replace", event_id: "$orig" } },
+      sender: ME,
+      event_id: status ? `~edit${i}` : `$edit${i}`,
+      room_id: "!r",
     });
+    e.setStatus(status);
+    return e;
   }
 
-  it("retries the newest attempt, dropping older ones; or discards all", () => {
-    const edits = failed(2);
-    const client = { resendEvent: vi.fn(async () => ({})), cancelPendingEvent: vi.fn() } as unknown as MatrixClient;
+  function show(edits: MatrixEvent[], target = original()) {
+    const client = {
+      getUserId: () => ME,
+      resendEvent: vi.fn(async () => ({})),
+      cancelPendingEvent: vi.fn(),
+    } as unknown as MatrixClient;
     const room = { getLiveTimeline: () => ({ getEvents: () => edits }) } as unknown as Room;
-    const view = () =>
-      render(
-        <ClientContext.Provider value={client}>
-          <FailedEdit room={room} eventId="$orig" />
-        </ClientContext.Provider>,
-      );
-    view();
+    render(
+      <ClientContext.Provider value={client}>
+        <FailedEdit room={room} event={target} />
+      </ClientContext.Provider>,
+    );
+    return { client, room };
+  }
+
+  it("retries the newest failed attempt, dropping older ones", () => {
+    const edits = [edit(0, EventStatus.NOT_SENT), edit(1, EventStatus.NOT_SENT)];
+    const { client, room } = show(edits);
     fireEvent.click(screen.getByText("Try again"));
     expect(client.resendEvent).toHaveBeenCalledWith(edits[1], room);
-    expect(client.cancelPendingEvent).toHaveBeenCalledWith(edits[0]);
-    expect(client.cancelPendingEvent).not.toHaveBeenCalledWith(edits[1]);
-    cleanup();
-    vi.mocked(client.cancelPendingEvent).mockClear();
-    view();
+    expect(vi.mocked(client.cancelPendingEvent).mock.calls).toEqual([[edits[0]]]);
+  });
+
+  it("discards them all", () => {
+    const edits = [edit(0, EventStatus.NOT_SENT), edit(1, EventStatus.NOT_SENT)];
+    const { client } = show(edits);
     fireEvent.click(screen.getByText("discard it"));
     expect(vi.mocked(client.cancelPendingEvent).mock.calls).toEqual([[edits[0]], [edits[1]]]);
+  });
+
+  it("offers nothing for a failure a later edit superseded, even one that failed late", () => {
+    // A was sending when B was saved; A failed afterwards.
+    show([edit(0, EventStatus.NOT_SENT), edit(1, null)]);
+    expect(screen.queryByRole("alert")).toBeNull();
+    cleanup();
+    show([edit(0, EventStatus.NOT_SENT), edit(1, EventStatus.SENDING)]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("only discards once the message can't be edited", () => {
+    const target = original();
+    target.makeRedacted(
+      new MatrixEvent({ type: "m.room.redaction", redacts: "$orig", content: {}, sender: ME, event_id: "$red", room_id: "!r" }),
+      { getMember: () => null, findEventById: () => undefined } as never,
+    );
+    const edits = [edit(0, EventStatus.NOT_SENT)];
+    const { client } = show(edits, target);
+    expect(screen.queryByText("Try again")).toBeNull();
+    fireEvent.click(screen.getByText("discard it"));
+    expect(client.cancelPendingEvent).toHaveBeenCalledWith(edits[0]);
+    expect(client.resendEvent).not.toHaveBeenCalled();
+  });
+});
+
+describe("saving a new edit", () => {
+  it("drops earlier failed attempts at it", async () => {
+    const t = setup();
+    const failedAttempt = new MatrixEvent({
+      type: "m.room.message",
+      content: { msgtype: "m.text", body: "* old", "m.relates_to": { rel_type: "m.replace", event_id: "$orig" } },
+      sender: ME,
+      event_id: "~old",
+      room_id: "!r",
+    });
+    failedAttempt.setStatus(EventStatus.NOT_SENT);
+    (t.room as unknown as { getLiveTimeline: () => unknown }).getLiveTimeline = () => ({ getEvents: () => [failedAttempt] });
+    t.rerender(original());
+    fireEvent.change(t.box(), { target: { value: "newest" } });
+    await act(async () => {
+      fireEvent.keyDown(t.box(), { key: "Enter" });
+    });
+    expect(t.client.cancelPendingEvent).toHaveBeenCalledWith(failedAttempt);
+    expect(t.client.sendMessage).toHaveBeenCalledTimes(1);
   });
 });

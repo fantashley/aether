@@ -125,7 +125,7 @@ export function Message({ room, event, continuation, onReply, onEdit }: Props) {
             </button>
           </p>
         )}
-        {own && eventId && <FailedEdit room={room} eventId={eventId} />}
+        {own && eventId && !eventId.startsWith("~") && <FailedEdit room={room} event={event} />}
         {actionError && (
           <p className="msg-failed" role="alert">
             {actionError.text}{" "}
@@ -479,27 +479,36 @@ function FileBody({ content }: { content: Record<string, unknown> }) {
   );
 }
 
-/** A failed edit of this message: its newest attempt to retry, or all of them to discard. */
-export function FailedEdit({ room, eventId }: { room: Room; eventId: string }) {
+/**
+ * This message's newest edit, if it failed: retry it (while the message can
+ * still be edited) or discard it. Obsolete failures go with either.
+ */
+export function FailedEdit({ room, event }: { room: Room; event: MatrixEvent }) {
   const client = useClient();
-  const edits = failedEdits(room, eventId);
-  if (!edits.length) return null;
-  const latest = edits[edits.length - 1];
+  const { retry, stale } = failedEdits(room, event.getId()!);
+  if (!retry) return null;
+  const discard = () => [...stale, retry].forEach((e) => cancel(client, e));
+  const editable = canEdit(event, client.getUserId());
   return (
     <p className="msg-failed" role="alert">
-      Your edit wasn't saved.{" "}
-      <button
-        className="btn-link"
-        onClick={() => {
-          // Older failed attempts are superseded by the newest.
-          for (const e of edits.slice(0, -1)) cancel(client, e);
-          client.resendEvent(latest, room).catch(() => {});
-        }}
-      >
-        Try again
-      </button>{" "}
-      or{" "}
-      <button className="btn-link" onClick={() => edits.forEach((e) => cancel(client, e))}>
+      {editable ? "Your edit wasn't saved." : "Your edit wasn't saved, and this message can't be edited anymore."}{" "}
+      {editable && (
+        <>
+          <button
+            className="btn-link"
+            onClick={() => {
+              // Checked again now: it may have been deleted since this rendered.
+              if (!canEdit(event, client.getUserId())) return discard();
+              stale.forEach((e) => cancel(client, e));
+              client.resendEvent(retry, room).catch(() => {});
+            }}
+          >
+            Try again
+          </button>{" "}
+          or{" "}
+        </>
+      )}
+      <button className="btn-link" onClick={discard}>
         discard it
       </button>
     </p>

@@ -175,18 +175,29 @@ describe("editing", () => {
 });
 
 describe("failed edits", () => {
-  it("finds this message's unsent edits, and nothing else", () => {
-    const edit = (target: string, status: EventStatus | null) => {
-      const e = message({ msgtype: "m.text", body: "* x", "m.relates_to": { rel_type: "m.replace", event_id: target } });
-      e.setStatus(status);
-      return e;
-    };
+  const edit = (target: string, status: EventStatus | null) => {
+    const e = message({ msgtype: "m.text", body: "* x", "m.relates_to": { rel_type: "m.replace", event_id: target } });
+    e.setStatus(status);
+    return e;
+  };
+  const roomOf = (events: MatrixEvent[]) => ({ getLiveTimeline: () => ({ getEvents: () => events }) }) as unknown as Room;
+
+  it("retries only this message's newest edit, if it failed", () => {
     const a = edit("$e", EventStatus.NOT_SENT);
-    const sent = edit("$e", null);
     const other = edit("$other", EventStatus.NOT_SENT);
     const plain = message({ msgtype: "m.text", body: "hi" });
     plain.setStatus(EventStatus.NOT_SENT);
-    const room = { getLiveTimeline: () => ({ getEvents: () => [a, sent, other, plain] }) } as unknown as Room;
-    expect(failedEdits(room, "$e")).toEqual([a]);
+    expect(failedEdits(roomOf([a, other, plain]), "$e")).toEqual({ retry: a, stale: [] });
+    const b = edit("$e", EventStatus.NOT_SENT);
+    expect(failedEdits(roomOf([a, b]), "$e")).toEqual({ retry: b, stale: [a] });
+  });
+
+  it("calls a failure obsolete once any later edit exists", () => {
+    const a = edit("$e", EventStatus.NOT_SENT);
+    for (const later of [edit("$e", null), edit("$e", EventStatus.SENDING)]) {
+      expect(failedEdits(roomOf([a, later]), "$e")).toEqual({ retry: null, stale: [a] });
+    }
+    const cancelled = edit("$e", EventStatus.CANCELLED);
+    expect(failedEdits(roomOf([a, cancelled]), "$e")).toEqual({ retry: a, stale: [] });
   });
 });

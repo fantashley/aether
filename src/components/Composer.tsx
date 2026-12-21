@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } fro
 import { MsgType, type MatrixEvent, type Room } from "matrix-js-sdk";
 import type { RoomMessageEventContent } from "matrix-js-sdk/lib/@types/events";
 import { useClient } from "../matrix/hooks";
-import { canEdit, editContent, editableBody, previewText, senderName } from "../matrix/events";
+import { canEdit, editContent, editableBody, failedEdits, previewText, senderName } from "../matrix/events";
 import { uploadEncryptedFile, uploadFile } from "../matrix/media";
 
 interface Props {
@@ -67,6 +67,15 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
       return;
     }
     onEdit(null);
+    // Earlier failed attempts at this edit are superseded by this one.
+    const { retry, stale } = failedEdits(room, original.getId()!);
+    for (const e of retry ? [...stale, retry] : stale) {
+      try {
+        client.cancelPendingEvent(e);
+      } catch {
+        // Already gone.
+      }
+    }
     if (body === editableBody(original).trim()) return;
     // Nothing here changes after the send: a failed edit stays with the SDK
     // (NOT_SENT), and the message offers to retry or discard it, even if

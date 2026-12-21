@@ -106,20 +106,26 @@ export function editableBody(event: MatrixEvent): string {
 }
 
 /**
- * Edits of `eventId` that failed to send. Edits are hidden in the timeline,
- * so the message they edit offers to retry or discard them; the SDK keeps
- * them (in the live timeline) whatever the composer does meanwhile.
+ * The failed edits of `eventId`. Edits are hidden in the timeline, so the
+ * message they edit offers to retry or discard them; the SDK keeps them (in
+ * the live timeline, in the order they were made) whatever the composer
+ * does meanwhile. Only the newest edit of the message, if it failed, can be
+ * retried (`retry`): a failure followed by any later edit (sent, sending, or
+ * from elsewhere) is obsolete (`stale`), never to be sent over it.
  */
-export function failedEdits(room: Room, eventId: string): MatrixEvent[] {
-  return room
+export function failedEdits(room: Room, eventId: string): { retry: MatrixEvent | null; stale: MatrixEvent[] } {
+  const edits = room
     .getLiveTimeline()
     .getEvents()
     .filter(
       (e) =>
-        e.status === EventStatus.NOT_SENT &&
+        e.status !== EventStatus.CANCELLED &&
         isEdit(e) &&
         (e.getWireContent()["m.relates_to"] as { event_id?: string } | undefined)?.event_id === eventId,
     );
+  const latest = edits[edits.length - 1];
+  const retry = latest?.status === EventStatus.NOT_SENT ? latest : null;
+  return { retry, stale: edits.filter((e) => e !== retry && e.status === EventStatus.NOT_SENT) };
 }
 
 /** An edit of `original` to `body`: m.new_content, with a "* " fallback for clients without edits. */
