@@ -6,7 +6,7 @@ import { LeaveDialog } from "./LeaveDialog";
 import { hapticTap } from "./haptics";
 import { useLongPress } from "./useLongPress";
 import { useClient } from "../matrix/hooks";
-import { canAddToSpace, leaveSpace, spaceLeavePlan } from "../matrix/spaces";
+import { canAddToSpace, leaveSpace, moveSpace, spaceLeavePlan } from "../matrix/spaces";
 import { AddRooms } from "./AddRooms";
 import { RoomSettingsPanel } from "./RoomSettingsPanel";
 import { InviteForm } from "./MembersPanel";
@@ -36,6 +36,9 @@ function Badge({ unread, highlight }: { unread: number; highlight: number }) {
 
 /** Home, then one button per top-level space: choosing one narrows the room list to it. */
 export function SpaceRail({ spaces, current, homeUnread, homeHighlight, onChoose, onCreateSpace }: Props) {
+  const client = useClient();
+  // The spaces as shown, for moving one among them.
+  const rail = spaces.map((s) => s.space);
   return (
     <div className="space-rail" role="toolbar" aria-label="Spaces" aria-orientation="vertical">
       <button
@@ -49,8 +52,17 @@ export function SpaceRail({ spaces, current, homeUnread, homeHighlight, onChoose
         <Badge unread={homeUnread} highlight={homeHighlight} />
       </button>
       <span className="space-rail-rule" aria-hidden />
-      {spaces.map((s) => (
-        <SpaceButton key={s.space.roomId} item={s} active={current === s.space.roomId} onChoose={onChoose} />
+      {spaces.map((s, i) => (
+        <SpaceButton
+          key={s.space.roomId}
+          item={s}
+          active={current === s.space.roomId}
+          onChoose={onChoose}
+          move={{
+            up: i > 0 ? () => moveSpace(client, rail, i, i - 1) : undefined,
+            down: i < spaces.length - 1 ? () => moveSpace(client, rail, i, i + 1) : undefined,
+          }}
+        />
       ))}
       <button className="space-btn add" onClick={onCreateSpace} aria-label="Create a space" data-tip="Create a space">
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round"/></svg>
@@ -60,7 +72,18 @@ export function SpaceRail({ spaces, current, homeUnread, homeHighlight, onChoose
 }
 
 /** A space on the rail: choose it, or right-click (press and hold) for its menu. */
-function SpaceButton({ item, active, onChoose }: { item: SpaceItem; active: boolean; onChoose(id: string | null): void }) {
+function SpaceButton({
+  item,
+  active,
+  onChoose,
+  move,
+}: {
+  item: SpaceItem;
+  active: boolean;
+  onChoose(id: string | null): void;
+  /** Moving it up or down the rail, where it can go. */
+  move: { up?(): Promise<void>; down?(): Promise<void> };
+}) {
   const client = useClient();
   const { space, name } = item;
   const button = useRef<HTMLButtonElement>(null);
@@ -112,6 +135,12 @@ function SpaceButton({ item, active, onChoose }: { item: SpaceItem; active: bool
         ...(canAddToSpace(client, space) ? [{ label: "Add existing rooms…", onSelect: () => setAdding(true) }] : []),
       ]
     : [];
+  const moved = (work: () => Promise<void>) => () =>
+    void work().catch(() => window.alert(`Couldn't move ${name}. Try again.`));
+  const moving = [
+    ...(move.up ? [{ label: "Move up", separator: managing.length > 0, onSelect: moved(move.up) }] : []),
+    ...(move.down ? [{ label: "Move down", separator: managing.length > 0 && !move.up, onSelect: moved(move.down) }] : []),
+  ];
 
   return (
     <>
@@ -146,8 +175,9 @@ function SpaceButton({ item, active, onChoose }: { item: SpaceItem; active: bool
           returnFocus={button.current}
           items={[
             ...managing,
+            ...moving,
             // A line between what you can do in the space and the space itself, where there's both.
-            { label: "Space settings", separator: managing.length > 0, onSelect: () => setSettings(true) },
+            { label: "Space settings", separator: managing.length + moving.length > 0, onSelect: () => setSettings(true) },
             {
               label: "Leave space…",
               danger: true,

@@ -68,8 +68,11 @@ export function topLevelSpaces(client: MatrixClient): Room[] {
   const listed = new Set<number>();
   for (const [id, children] of links) for (const c of children) if (group.get(c) !== group.get(id)) listed.add(group.get(c)!);
 
+  // A cycle's place on the rail goes to its first member by name: never by
+  // saved order, so moving it (which changes its order) never swaps it for
+  // another member.
   const firstOf = new Map<number, Room>();
-  for (const s of [...spaces].sort(byOrder)) {
+  for (const s of [...spaces].sort(byName)) {
     const g = group.get(s.roomId)!;
     if (!listed.has(g) && !firstOf.has(g)) firstOf.set(g, s);
   }
@@ -81,12 +84,16 @@ function byOrder(a: Room, b: Room): number {
   const oa = spaceOrder(a);
   const ob = spaceOrder(b);
   if (oa !== ob) return oa === undefined ? 1 : ob === undefined ? -1 : oa < ob ? -1 : 1;
-  return a.name.localeCompare(b.name) || (a.roomId < b.roomId ? -1 : 1);
+  return byName(a, b);
+}
+
+function byName(a: Room, b: Room): number {
+  return a.name.localeCompare(b.name) || (a.roomId < b.roomId ? -1 : a.roomId > b.roomId ? 1 : 0);
 }
 
 /** A space's place in the rail, from its room account data, where Element stores it (MSC3230). */
 function spaceOrder(space: Room): string | undefined {
-  const order = space.getAccountData("org.matrix.msc3230.space_order")?.getContent()?.order;
+  const order = space.getAccountData(SPACE_ORDER)?.getContent()?.order;
   // MSC3230: printable ASCII, at most 50 characters; anything else is ignored.
   return typeof order === "string" && order.length <= 50 && /^[\x20-\x7E]*$/.test(order) ? order : undefined;
 }
@@ -357,5 +364,93 @@ export function isDirectChild(space: Room, roomId: string): boolean {
 /** Take a room out of a space: its link's content emptied, as the spec says. */
 export async function removeFromSpace(client: MatrixClient, spaceId: string, roomId: string): Promise<void> {
   await client.sendStateEvent(spaceId, EventType.SpaceChild, {}, roomId);
+}
+
+const SPACE_ORDER = "org.matrix.msc3230.space_order";
+
+declare module "matrix-js-sdk/lib/@types/event" {
+  interface RoomAccountDataEvents {
+    [SPACE_ORDER]: { order: string };
+  }
+}
+const LOWEST = 0x20;
+const HIGHEST = 0x7e;
+const MAX_ORDER = 50;
+
+/**
+ * The shortest order string sorting strictly between `lo` and `hi` (either
+ * may be missing: no bound), in MSC3230's alphabet (printable ASCII, at most
+ * 50 characters), as near the middle of the gap as it can be; null if
+ * there's none.
+ *
+ * Any string between them is, or begins with, some prefix of `lo` followed
+ * by one character above `lo`'s next (or any, where `lo` has ended) that
+ * keeps it below `hi`. So trying each prefix of `lo`, shortest first, finds
+ * one whenever there is one.
+ */
+export function orderBetween(lo: string | undefined, hi: string | undefined): string | null {
+  const low = lo ?? "";
+  for (let i = 0; i < MAX_ORDER && i <= low.length; i++) {
+    const prefix = low.slice(0, i);
+    const min = i < low.length ? low.charCodeAt(i) + 1 : LOWEST;
+    let max = HIGHEST;
+    if (hi !== undefined) {
+      const head = hi.slice(0, i);
+      // Past `hi` already, or equal to all of it: nothing longer is below it.
+      if (prefix > head || (prefix === head && i >= hi.length)) continue;
+      if (prefix === head) {
+        // Up to `hi`'s next character: equal to it is fine only if `hi` goes on (a proper prefix is below it).
+        max = i + 1 < hi.length ? hi.charCodeAt(i) : hi.charCodeAt(i) - 1;
+      }
+    }
+    if (min <= max) return prefix + String.fromCharCode((min + max) >> 1);
+  }
+  return null;
+}
+
+/** Orders spread evenly over the alphabet, for `n` spaces in a row. */
+export function spreadOrders(n: number): string[] {
+  const base = HIGHEST - LOWEST + 1;
+  // Wide enough that every space gets an order of its own.
+  let width = 1;
+  while (base ** width <= n) width++;
+  const span = base ** width;
+  return Array.from({ length: n }, (_, i) => {
+    let v = Math.floor(((i + 1) * span) / (n + 1));
+    let out = "";
+    for (let k = 0; k < width; k++) {
+      out = String.fromCharCode(LOWEST + (v % base)) + out;
+      v = Math.floor(v / base);
+    }
+    return out;
+  });
+}
+
+/**
+ * Move a space on the rail from `from` to `to` (indexes in `rail`, as
+ * shown), saving its order where Element does. If it doesn't fit between
+ * its new neighbours (they've no order, or no room), every space on the
+ * rail is given an order afresh.
+ */
+export async function moveSpace(client: MatrixClient, rail: Room[], from: number, to: number): Promise<void> {
+  if (from === to || !rail[from] || to < 0 || to >= rail.length) return;
+  const next = [...rail];
+  const [moved] = next.splice(from, 1);
+  next.splice(to, 0, moved);
+  const before = next[to - 1];
+  const after = next[to + 1];
+  const lo = before ? spaceOrder(before) : undefined;
+  const hi = after ? spaceOrder(after) : undefined;
+  // Neighbours without an order sort after all those with one, so they can't be gone between.
+  const fits = (!before || lo !== undefined) && (!after || hi !== undefined);
+  const order = fits ? orderBetween(lo, hi) : null;
+  if (order !== null) {
+    await client.setRoomAccountData(moved.roomId, SPACE_ORDER, { order });
+    return;
+  }
+  const orders = spreadOrders(next.length);
+  for (const [i, space] of next.entries()) {
+    if (spaceOrder(space) !== orders[i]) await client.setRoomAccountData(space.roomId, SPACE_ORDER, { order: orders[i] });
+  }
 }
 
