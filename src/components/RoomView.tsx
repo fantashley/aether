@@ -227,11 +227,13 @@ export function RoomView({
     const el = scroller.current;
     anchor.current = null;
     if (!el || ((shownView.current?.following ?? true) && Math.abs(el.scrollTop) <= 80)) return;
-    const bottom = el.getBoundingClientRect().bottom;
+    // Measured from the scroller's own top, so a move of the whole room
+    // (its opening animation) doesn't count as the row moving.
+    const box = el.getBoundingClientRect();
     const rows = el.querySelectorAll<HTMLElement>(".timeline > [id]");
     for (let i = rows.length - 1; i >= 0; i--) {
-      const top = rows[i].getBoundingClientRect().top;
-      if (top < bottom) {
+      const top = rows[i].getBoundingClientRect().top - box.top;
+      if (top < box.height) {
         anchor.current = { id: rows[i].id, top };
         return;
       }
@@ -241,7 +243,7 @@ export function RoomView({
     const el = scroller.current;
     const a = anchor.current;
     const node = a && document.getElementById(a.id);
-    if (el && a && node) el.scrollTop += node.getBoundingClientRect().top - a.top;
+    if (el && a && node) el.scrollTop += node.getBoundingClientRect().top - el.getBoundingClientRect().top - a.top;
     noteAnchor();
   }, [events, noteAnchor]);
 
