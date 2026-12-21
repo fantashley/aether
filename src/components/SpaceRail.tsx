@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Room } from "matrix-js-sdk";
 import { RoomAvatar } from "./Avatar";
 import { ContextMenu } from "./ContextMenu";
@@ -8,6 +8,8 @@ import { useLongPress } from "./useLongPress";
 import { useClient } from "../matrix/hooks";
 import { canAddToSpace, leaveSpace, spaceLeavePlan } from "../matrix/spaces";
 import { AddRooms } from "./AddRooms";
+import { InviteForm } from "./MembersPanel";
+import { createPortal } from "react-dom";
 
 export interface SpaceItem {
   space: Room;
@@ -64,6 +66,7 @@ function SpaceButton({ item, active, onChoose }: { item: SpaceItem; active: bool
   const [menu, setMenu] = useState<{ x: number; y: number; touch?: boolean } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const [adding, setAdding] = useState(false);
+  const [inviting, setInviting] = useState(false);
   const longPress = useLongPress(
     useCallback((at: { x: number; y: number }) => {
       hapticTap();
@@ -130,6 +133,7 @@ function SpaceButton({ item, active, onChoose }: { item: SpaceItem; active: bool
           onClose={closeMenu}
           returnFocus={button.current}
           items={[
+            ...(client.getUserId() && space.canInvite(client.getUserId()!) ? [{ label: "Invite people…", onSelect: () => setInviting(true) }] : []),
             ...(canAddToSpace(client, space) ? [{ label: "Add existing rooms…", onSelect: () => setAdding(true) }] : []),
             {
               label: "Leave space…",
@@ -142,6 +146,7 @@ function SpaceButton({ item, active, onChoose }: { item: SpaceItem; active: bool
         />
       )}
       {adding && <AddRooms space={space} onClose={() => setAdding(false)} />}
+      {inviting && <InviteToSpace space={space} onClose={() => setInviting(false)} />}
       {leaving && (
         <LeaveDialog
           name={name}
@@ -167,3 +172,28 @@ function SpaceButton({ item, active, onChoose }: { item: SpaceItem; active: bool
     </>
   );
 }
+
+/** Invite someone to a space: they can then join its rooms that let space members in. */
+function InviteToSpace({ space, onClose }: { space: Room; onClose(): void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return createPortal(
+    <div className="dialog-backdrop" role="dialog" aria-modal="true" aria-label={`Invite to ${space.name}`} onClick={onClose}>
+      <div className="dialog" onClick={(e) => e.stopPropagation()}>
+        <h2>Invite to {space.name}</h2>
+        <p className="muted">They'll be invited to the space. Rooms in it that let space members in, they can join from there.</p>
+        <InviteForm room={space} />
+        <div className="dialog-actions">
+          <button className="btn btn-sm" onClick={onClose}>
+            Done
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+

@@ -5,7 +5,9 @@ import { ClientContext } from "../matrix/hooks";
 
 const plan = vi.hoisted(() => ({ rooms: [] as { roomId: string }[], subspaces: [] as { roomId: string }[] }));
 const leaveSpace = vi.hoisted(() => vi.fn(async (..._: unknown[]) => ({ left: [] as string[], failed: [] as string[], spaceLeft: true })));
-const may = vi.hoisted(() => ({ add: false }));
+const may = vi.hoisted(() => ({ add: false, invite: false }));
+const inviteToRoom = vi.hoisted(() => vi.fn(async (..._: unknown[]) => "@friend:hs"));
+vi.mock("../matrix/members", async (actual) => ({ ...(await actual<object>()), inviteToRoom }));
 const addToSpace = vi.hoisted(() => vi.fn(async (..._: unknown[]) => {}));
 const addable = vi.hoisted(() => ({ rooms: [] as { roomId: string; name: string }[] }));
 vi.mock("../matrix/spaces", () => ({
@@ -25,14 +27,16 @@ afterEach(() => {
   plan.rooms = [];
   plan.subspaces = [];
   may.add = false;
+  may.invite = false;
+  inviteToRoom.mockClear();
   addToSpace.mockReset().mockImplementation(async () => {});
   addable.rooms = [];
 });
 
 function show(current: string | null = "!work") {
   const onChoose = vi.fn();
-  const client = {} as MatrixClient;
-  const space = { roomId: "!work", name: "Work" } as unknown as Room;
+  const client = { getUserId: () => "@me:hs" } as unknown as MatrixClient;
+  const space = { roomId: "!work", name: "Work", canInvite: () => may.invite } as unknown as Room;
   render(
     <ClientContext.Provider value={client}>
       <SpaceRail spaces={[{ space, name: "Work", unread: 0, highlight: 0 }]} current={current} homeUnread={0} homeHighlight={0} onChoose={onChoose} onCreateSpace={() => {}} />
@@ -180,3 +184,26 @@ describe("adding rooms to a space from the rail", () => {
     expect((screen.getByLabelText("Beta") as HTMLInputElement).checked).toBe(true);
   });
 });
+
+describe("inviting people to a space from the rail", () => {
+  const menu = () => fireEvent.contextMenu(screen.getByRole("button", { name: "Work" }), { clientX: 30, clientY: 40 });
+
+  it("invites them to the space itself", async () => {
+    may.invite = true;
+    show();
+    menu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Invite people…" }));
+    const dialog = screen.getByRole("dialog", { name: "Invite to Work" });
+    fireEvent.change(dialog.querySelector("input")!, { target: { value: "@friend:hs" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Invite" })));
+    expect((inviteToRoom.mock.calls[0][1] as Room).roomId).toBe("!work");
+    expect(screen.getByRole("status").textContent).toBe("Invited @friend:hs.");
+  });
+
+  it("isn't offered where you may not invite", () => {
+    show();
+    menu();
+    expect(screen.queryByRole("menuitem", { name: "Invite people…" })).toBeNull();
+  });
+});
+

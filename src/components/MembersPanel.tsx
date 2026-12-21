@@ -93,7 +93,7 @@ function MemberList({
   );
 }
 
-function InviteForm({ room }: { room: Room }) {
+export function InviteForm({ room }: { room: Room }) {
   const client = useClient();
   const [who, setWho] = useState("");
   const [busy, setBusy] = useState(false);
