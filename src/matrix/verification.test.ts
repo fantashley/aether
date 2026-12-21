@@ -28,7 +28,9 @@ function fakeClient(
   let client!: MatrixClient;
   const callbacks = cryptoCallbacksFor(() => client);
   const seenKeys: unknown[] = [];
+  // Uploaded signatures show in the SDK's record of this device only after a keys query.
   let signed = false;
+  let visible = false;
   const crypto = {
     // Like the SDK: signs this device, unless the keys were already here (then does nothing).
     bootstrapCrossSigning: vi.fn(async () => {
@@ -40,8 +42,11 @@ function fakeClient(
     loadSessionBackupPrivateKeyFromSecretStorage: vi.fn(async () => {
       if (opts.backupLoadFails) throw new Error("backup version gone");
     }),
-    userHasCrossSigningKeys: vi.fn(async () => true),
-    getDeviceVerificationStatus: vi.fn(async () => ({ crossSigningVerified: signed })),
+    userHasCrossSigningKeys: vi.fn(async (_u?: string, download?: boolean) => {
+      if (download) visible = signed;
+      return true;
+    }),
+    getDeviceVerificationStatus: vi.fn(async () => ({ crossSigningVerified: visible })),
   };
   const secretStorage = {
     getDefaultKeyId: async () => "kid",
@@ -89,6 +94,12 @@ describe("unlocking with the recovery key", () => {
     const { client, crypto } = fakeClient({ decryptable: ALL.slice(1) });
     await expect(unlockWithRecovery(client, RECOVERY)).rejects.toBeInstanceOf(RecoveryError);
     expect(crypto.bootstrapCrossSigning).not.toHaveBeenCalled();
+  });
+
+  it("sees its own upload after querying keys again, and doesn't sign twice", async () => {
+    const { client, crypto } = fakeClient();
+    await unlockWithRecovery(client, RECOVERY);
+    expect(crypto.crossSignDevice).not.toHaveBeenCalled();
   });
 
   it("signs the device itself when an earlier attempt left the keys here unsigned", async () => {

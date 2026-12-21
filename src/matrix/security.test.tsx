@@ -115,6 +115,30 @@ describe("verifying with another device", () => {
     expect(s.get().dialog).toBeNull();
   });
 
+  it("declines an incoming request while asking, then follows its own when sent", async () => {
+    let send!: (r: unknown) => void;
+    const mine = fakeRequest({ initiatedByMe: true });
+    const client = fakeClient(() => new Promise((r) => (send = r)));
+    const s = new Security(client);
+    const asking = s.verifyWithDevice();
+    const theirs = fakeRequest({ initiatedByMe: false });
+    client.emit(CryptoEvent.VerificationRequestReceived, theirs.r);
+    expect(theirs.raw.cancel).toHaveBeenCalled();
+    send(mine.r);
+    await asking;
+    expect(s.get().dialog).toEqual({ step: "waiting", incoming: false });
+    expect(mine.raw.cancel).not.toHaveBeenCalled();
+  });
+
+  it("shows a failed ask on the chooser", async () => {
+    const client = fakeClient(async () => {
+      throw new Error("no network");
+    });
+    const s = new Security(client);
+    await s.verifyWithDevice();
+    expect(s.get()).toMatchObject({ dialog: { step: "choose" }, error: expect.stringMatching(/no network/) });
+  });
+
   it("declines a second incoming request while one is under way", async () => {
     const client = fakeClient();
     new Security(client);
@@ -175,6 +199,30 @@ describe("recovering with the recovery key", () => {
 });
 
 describe("restoring the backup", () => {
+  it("settles after one restore when its own key write announces the key", async () => {
+    const real = await vi.importActual<typeof import("./verification")>("./verification");
+    const client = fakeClient();
+    const restoreKeyBackup = vi.fn(async () => ({ total: 0, imported: 0 }));
+    client.getCrypto = (() => ({
+      checkKeyBackupAndEnable: async () => ({ backupInfo: { version: "7" }, trustInfo: { matchesDecryptionKey: true } }),
+      getSessionBackupPrivateKey: async () => new Uint8Array(32),
+      // Like the SDK: re-filing the key announces it, before resolving.
+      storeSessionBackupPrivateKey: async () => void client.emit(CryptoEvent.KeyBackupDecryptionKeyCached, "7"),
+      restoreKeyBackup,
+    })) as never;
+    restore.fn.mockImplementation(real.restoreBackup);
+    const s = new Security(client);
+    s.setVerified(true);
+    for (let i = 0; i < 5; i++) await tick();
+    expect(restoreKeyBackup).toHaveBeenCalledTimes(1);
+    expect(s.get().restore).toBeNull();
+
+    // A key arriving from elsewhere still runs it again.
+    client.emit(CryptoEvent.KeyBackupDecryptionKeyCached, "7");
+    for (let i = 0; i < 5; i++) await tick();
+    expect(restoreKeyBackup).toHaveBeenCalledTimes(2);
+  });
+
   it("runs again when a key arrives during a restore", async () => {
     const runs: Array<() => void> = [];
     restore.fn.mockImplementation(() => new Promise<void>((r) => runs.push(r)));

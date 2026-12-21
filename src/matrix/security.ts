@@ -111,11 +111,15 @@ export class Security {
     if (!request.isSelfVerification || request.initiatedByMe) return;
     // Busy with another verification, or recovering: decline this one.
     const d = this.state.dialog;
-    const busy = this.recovering || (this.request && d && d.step !== "done" && d.step !== "cancelled");
+    const busy =
+      this.recovering ||
+      d?.step === "asking" ||
+      (this.request && d && d.step !== "done" && d.step !== "cancelled");
     if (busy) {
       void request.cancel({ reason: "Already verifying", code: "m.user" }).catch(() => {});
       return;
     }
+    this.generation++; // Anything this side started earlier is superseded.
     this.dropRequest(true);
     this.follow(request);
   };
@@ -285,8 +289,21 @@ export class Security {
     if (verified) void this.restore();
   }
 
+  /** Writes of the backup key by restore itself, whose announcements aren't new keys. */
+  private ownWrites = 0;
+  private readonly ownWrite = {
+    during: async <T>(fn: () => Promise<T>): Promise<T> => {
+      this.ownWrites++;
+      try {
+        return await fn();
+      } finally {
+        this.ownWrites--;
+      }
+    },
+  };
+
   private onBackupKey = () => {
-    if (this.verified) void this.restore();
+    if (this.verified && this.ownWrites === 0) void this.restore();
   };
 
   /** Restore the backup; a request while one runs (a key arriving) runs it again afterwards. */
@@ -301,7 +318,11 @@ export class Security {
         this.restoreAgain = false;
         this.set({ restore: { state: "running", progress: null } });
         try {
-          await restoreBackup(this.client, (progress) => this.set({ restore: { state: "running", progress } }));
+          await restoreBackup(
+            this.client,
+            (progress) => this.set({ restore: { state: "running", progress } }),
+            this.ownWrite,
+          );
           this.set({ restore: null });
         } catch (err) {
           this.set({ restore: { state: "failed", error: message(err) } });

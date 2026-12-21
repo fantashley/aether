@@ -158,14 +158,19 @@ export async function unlockWithRecovery(client: MatrixClient, input: string): P
         throw new RecoveryError("Aether doesn't replace your encryption identity.");
       },
     });
+    // Whether this device is signed, as the server now has it: the SDK's
+    // record of our own device only shows an uploaded signature once it has
+    // queried our keys again (userHasCrossSigningKeys with download forces that).
+    const signed = async () => {
+      await crypto.userHasCrossSigningKeys(me, true);
+      return !!(await crypto.getDeviceVerificationStatus(me, deviceId))?.crossSigningVerified;
+    };
     // bootstrapCrossSigning does nothing when the keys are already here (an
     // earlier attempt imported them, then failed to upload the signature):
     // sign this device then, and check that it took.
-    if (!(await crypto.getDeviceVerificationStatus(me, deviceId))?.crossSigningVerified) {
+    if (!(await signed())) {
       await crypto.crossSignDevice(deviceId);
-    }
-    if (!(await crypto.getDeviceVerificationStatus(me, deviceId))?.crossSigningVerified) {
-      throw new RecoveryError("This device couldn't be signed. Try again.");
+      if (!(await signed())) throw new RecoveryError("This device couldn't be signed. Try again.");
     }
 
     // The backup's key, apart: the device is verified whatever happens here.
@@ -195,6 +200,8 @@ export type RestoreProgress = { done: number; total: number } | null;
 export async function restoreBackup(
   client: MatrixClient,
   onProgress: (p: RestoreProgress) => void,
+  /** Around re-filing the key, which makes the SDK announce it as newly cached: not a new key. */
+  ownWrite: { during<T>(fn: () => Promise<T>): Promise<T> } = { during: (fn) => fn() },
 ): Promise<KeyBackupRestoreResult | null> {
   const crypto = client.getCrypto();
   if (!crypto) return null;
@@ -207,7 +214,7 @@ export async function restoreBackup(
   if (!check || !version || !check.trustInfo.matchesDecryptionKey) return null;
   const key = await crypto.getSessionBackupPrivateKey();
   if (!key) return null;
-  await crypto.storeSessionBackupPrivateKey(key, version);
+  await ownWrite.during(() => crypto.storeSessionBackupPrivateKey(key, version));
   return crypto.restoreKeyBackup({
     progressCallback: (p: ImportRoomKeyProgressData) => {
       if (p.stage === ImportRoomKeyStage.LoadKeys) onProgress({ done: p.successes + p.failures, total: p.total });
