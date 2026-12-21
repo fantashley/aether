@@ -1,5 +1,5 @@
 import DOMPurify from "dompurify";
-import { EventType, MsgType, RelationType, type MatrixEvent, type Room } from "matrix-js-sdk";
+import { EventStatus, EventType, MsgType, RelationType, type MatrixEvent, type Room } from "matrix-js-sdk";
 
 /**
  * Event content is untrusted (anyone in a room can send any JSON): read a
@@ -80,6 +80,69 @@ export function previewText(event: MatrixEvent | undefined): string {
 
 export function isEdit(event: MatrixEvent): boolean {
   return (event.getWireContent()["m.relates_to"] as { rel_type?: string } | undefined)?.rel_type === RelationType.Replace;
+}
+
+const EDITABLE = new Set<string>([MsgType.Text, MsgType.Emote, MsgType.Notice]);
+
+/** Whether `userId` can edit `event`: their own sent text message, not deleted and not itself an edit. */
+export function canEdit(event: MatrixEvent, userId: string | null): boolean {
+  const id = event.getId();
+  return (
+    !!userId &&
+    event.getSender() === userId &&
+    event.getType() === EventType.RoomMessage &&
+    !!id &&
+    !id.startsWith("~") &&
+    !event.status &&
+    !event.isRedacted() &&
+    !isEdit(event) &&
+    EDITABLE.has(event.getContent().msgtype as string)
+  );
+}
+
+/** The text to edit: the message as now shown (after earlier edits), without any reply quote. */
+export function editableBody(event: MatrixEvent): string {
+  return stripReplyFallback(text(event.getContent().body), !!replyTargetId(event));
+}
+
+/**
+ * The failed edits of `eventId`. Edits are hidden in the timeline, so the
+ * message they edit offers to retry or discard them; the SDK keeps them (in
+ * the live timeline, in the order they were made) whatever the composer
+ * does meanwhile. Only the newest edit of the message, if it failed, can be
+ * retried (`retry`): a failure followed by any later edit (sent, sending, or
+ * from elsewhere) is obsolete (`stale`), never to be sent over it.
+ */
+export function failedEdits(room: Room, original: MatrixEvent): { retry: MatrixEvent | null; stale: MatrixEvent[] } {
+  const eventId = original.getId();
+  const sender = original.getSender();
+  // Only the sender's own edits count: anyone can relate an m.replace to
+  // a message, but only the sender's can edit it.
+  const edits = room
+    .getLiveTimeline()
+    .getEvents()
+    .filter(
+      (e) =>
+        e.status !== EventStatus.CANCELLED &&
+        e.getSender() === sender &&
+        (e.getType() === EventType.RoomMessage || e.getType() === EventType.RoomMessageEncrypted) &&
+        isEdit(e) &&
+        (e.getWireContent()["m.relates_to"] as { event_id?: string } | undefined)?.event_id === eventId,
+    );
+  const latest = edits[edits.length - 1];
+  const retry = latest?.status === EventStatus.NOT_SENT ? latest : null;
+  return { retry, stale: edits.filter((e) => e !== retry && e.status === EventStatus.NOT_SENT) };
+}
+
+/** An edit of `original` to `body`: m.new_content, with a "* " fallback for clients without edits. */
+export function editContent(original: MatrixEvent, body: string): Record<string, unknown> {
+  const msgtype = original.getContent().msgtype as string;
+  return {
+    msgtype,
+    body: `* ${body}`,
+    "m.new_content": { msgtype, body },
+    "m.relates_to": { rel_type: RelationType.Replace, event_id: original.getId() },
+  };
 }
 
 export type TimelineKind = "message" | "state" | "hidden";

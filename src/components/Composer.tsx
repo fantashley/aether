@@ -2,16 +2,21 @@ import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } fro
 import { MsgType, type MatrixEvent, type Room } from "matrix-js-sdk";
 import type { RoomMessageEventContent } from "matrix-js-sdk/lib/@types/events";
 import { useClient } from "../matrix/hooks";
-import { previewText, senderName } from "../matrix/events";
+import { canEdit, editContent, editableBody, failedEdits, previewText, senderName } from "../matrix/events";
 import { uploadEncryptedFile, uploadFile } from "../matrix/media";
 
 interface Props {
   room: Room;
   replyTo: MatrixEvent | null;
   onCancelReply(): void;
+  /** The message being edited, if any: the composer holds its text until saved or cancelled. */
+  editing: MatrixEvent | null;
+  onEdit(event: MatrixEvent | null): void;
+  /** Start editing your last message (Up in an empty composer); false if there's none. */
+  onEditLast(): boolean;
 }
 
-export function Composer({ room, replyTo, onCancelReply }: Props) {
+export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEditLast }: Props) {
   const client = useClient();
   const [text, setText] = useState("");
   const [uploading, setUploading] = useState<string | null>(null);
@@ -23,6 +28,65 @@ export function Composer({ room, replyTo, onCancelReply }: Props) {
   useEffect(() => {
     if (replyTo) input.current?.focus();
   }, [replyTo]);
+
+  // Entering edit mode puts the message's text in the composer, keeping any
+  // draft to give back when the edit ends.
+  const draft = useRef<string | null>(null);
+  const editingId = editing?.getId();
+  useEffect(() => {
+    if (!editing) {
+      if (draft.current !== null) {
+        setText(draft.current);
+        draft.current = null;
+      }
+      return;
+    }
+    setText((t) => {
+      if (draft.current === null) draft.current = t;
+      return editableBody(editing);
+    });
+    setError(null);
+    const el = input.current;
+    if (el) {
+      el.focus();
+      requestAnimationFrame(() => el.setSelectionRange(el.value.length, el.value.length));
+    }
+    // Only a different message re-fills it, not a re-render of the same one.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editingId]);
+
+  async function saveEdit(original: MatrixEvent) {
+    const body = text.trim();
+    if (!body) {
+      setError("An edit can't be empty. To remove the message, delete it instead.");
+      return;
+    }
+    // It may have been deleted (or otherwise changed) since editing began.
+    if (!canEdit(original, client.getUserId())) {
+      setError("This message can't be edited anymore. Your text is still here to copy.");
+      return;
+    }
+    onEdit(null);
+    // Unchanged: nothing to send, and any failed attempt stays to retry.
+    if (body === editableBody(original).trim()) return;
+    // Earlier failed attempts at this edit are superseded by this one.
+    const { retry, stale } = failedEdits(room, original);
+    for (const e of retry ? [...stale, retry] : stale) {
+      try {
+        client.cancelPendingEvent(e);
+      } catch {
+        // Already gone.
+      }
+    }
+    // Nothing here changes after the send: a failed edit stays with the SDK
+    // (NOT_SENT), and the message offers to retry or discard it, even if
+    // this composer is gone or busy with something else by then.
+    try {
+      await client.sendMessage(room.roomId, editContent(original, body) as unknown as RoomMessageEventContent);
+    } catch {
+      // Shown on the message (failedEdits).
+    }
+  }
 
   // Autosize the textarea up to a cap.
   useEffect(() => {
@@ -71,9 +135,15 @@ export function Composer({ room, replyTo, onCancelReply }: Props) {
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      void send();
+      if (editing) void saveEdit(editing);
+      else void send();
+    } else if (e.key === "Escape" && editing) {
+      e.preventDefault();
+      onEdit(null);
     } else if (e.key === "Escape" && replyTo) {
       onCancelReply();
+    } else if (e.key === "ArrowUp" && !text && !editing && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
+      if (onEditLast()) e.preventDefault();
     }
   }
 
@@ -116,7 +186,17 @@ export function Composer({ room, replyTo, onCancelReply }: Props) {
 
   return (
     <div className="composer-wrap">
-      {replyTo && (
+      {editing && (
+        <div className="composer-reply">
+          <span>
+            Editing <em>{previewText(editing)}</em>
+          </span>
+          <button className="icon-btn" onClick={() => onEdit(null)} aria-label="Cancel editing">
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
+          </button>
+        </div>
+      )}
+      {replyTo && !editing && (
         <div className="composer-reply">
           <span>
             Replying to <strong>{senderName(room, replyTo.getSender() ?? "")}</strong>
@@ -130,7 +210,7 @@ export function Composer({ room, replyTo, onCancelReply }: Props) {
       {uploading && <div className="composer-status">Uploading {uploading}…</div>}
       {error && <div className="composer-status form-error" role="alert">{error}</div>}
       <div className="composer">
-        <button className="icon-btn" onClick={() => file.current?.click()} aria-label="Attach a file" title="Attach a file" disabled={!!uploading}>
+        <button className="icon-btn" onClick={() => file.current?.click()} aria-label="Attach a file" title="Attach a file" disabled={!!uploading || !!editing}>
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden><path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round"/></svg>
         </button>
         <input ref={file} type="file" hidden onChange={onFile} />
@@ -144,7 +224,12 @@ export function Composer({ room, replyTo, onCancelReply }: Props) {
           placeholder={`Message ${room.name}`}
           aria-label={`Message ${room.name}`}
         />
-        <button className="send-btn" onClick={send} disabled={!text.trim()} aria-label="Send">
+        <button
+          className="send-btn"
+          onClick={() => void (editing ? saveEdit(editing) : send())}
+          disabled={!text.trim()}
+          aria-label={editing ? "Save edit" : "Send"}
+        >
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d="M5 12h13M13 6l6 6-6 6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
         </button>
       </div>

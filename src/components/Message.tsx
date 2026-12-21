@@ -3,7 +3,9 @@ import { EventStatus, EventType, MsgType, RelationType, type MatrixEvent, type R
 import { useClient } from "../matrix/hooks";
 import { downloadMxc, encryptedFileOf, useMxcMedia, type MediaSource } from "../matrix/media";
 import {
+  canEdit,
   colourSlot,
+  failedEdits,
   formatTime,
   formattedHtml,
   previewText,
@@ -22,9 +24,10 @@ interface Props {
   event: MatrixEvent;
   continuation: boolean;
   onReply(event: MatrixEvent): void;
+  onEdit(event: MatrixEvent): void;
 }
 
-export function Message({ room, event, continuation, onReply }: Props) {
+export function Message({ room, event, continuation, onReply, onEdit }: Props) {
   const client = useClient();
   const [picking, setPicking] = useState(false);
   const sender = event.getSender() ?? "";
@@ -122,6 +125,7 @@ export function Message({ room, event, continuation, onReply }: Props) {
             </button>
           </p>
         )}
+        {own && eventId && !eventId.startsWith("~") && <FailedEdit room={room} event={event} />}
         {actionError && (
           <p className="msg-failed" role="alert">
             {actionError.text}{" "}
@@ -145,6 +149,11 @@ export function Message({ room, event, continuation, onReply }: Props) {
           <button className="icon-btn" onClick={() => onReply(event)} aria-label="Reply" title="Reply">
             <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M10 7L5 12l5 5M5.5 12H14a5 5 0 0 1 5 5v1" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
           </button>
+          {canEdit(event, client.getUserId()) && (
+            <button className="icon-btn" onClick={() => onEdit(event)} aria-label="Edit" title="Edit">
+              <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M5 19l1-4L15.5 5.5a2.1 2.1 0 0 1 3 3L9 18l-4 1zM13.5 7.5l3 3" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
+            </button>
+          )}
           {own && (
             <button
               className="icon-btn danger"
@@ -468,4 +477,48 @@ function FileBody({ content }: { content: Record<string, unknown> }) {
       </span>
     </button>
   );
+}
+
+/**
+ * This message's newest edit, if it failed: retry it (while the message can
+ * still be edited) or discard it. Obsolete failures go with either.
+ */
+export function FailedEdit({ room, event }: { room: Room; event: MatrixEvent }) {
+  const client = useClient();
+  const { retry, stale } = failedEdits(room, event);
+  if (!retry) return null;
+  const discard = () => [...stale, retry].forEach((e) => cancel(client, e));
+  const editable = canEdit(event, client.getUserId());
+  return (
+    <p className="msg-failed" role="alert">
+      {editable ? "Your edit wasn't saved." : "Your edit wasn't saved, and this message can't be edited anymore."}{" "}
+      {editable && (
+        <>
+          <button
+            className="btn-link"
+            onClick={() => {
+              // Checked again now: it may have been deleted since this rendered.
+              if (!canEdit(event, client.getUserId())) return discard();
+              stale.forEach((e) => cancel(client, e));
+              client.resendEvent(retry, room).catch(() => {});
+            }}
+          >
+            Try again
+          </button>{" "}
+          or{" "}
+        </>
+      )}
+      <button className="btn-link" onClick={discard}>
+        discard it
+      </button>
+    </p>
+  );
+}
+
+function cancel(client: ReturnType<typeof useClient>, event: MatrixEvent) {
+  try {
+    client.cancelPendingEvent(event);
+  } catch {
+    // Already sent or gone.
+  }
 }

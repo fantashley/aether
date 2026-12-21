@@ -1,6 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { MatrixEvent, type Room } from "matrix-js-sdk";
-import { describeState, formattedHtml, previewText, replyTargetId, stripReplyFallback, text, timelineKind } from "./events";
+import { EventStatus, MatrixEvent, type Room } from "matrix-js-sdk";
+import {
+  canEdit,
+  describeState,
+  failedEdits,
+  editContent,
+  editableBody,
+  formattedHtml,
+  previewText,
+  replyTargetId,
+  stripReplyFallback,
+  text,
+  timelineKind,
+} from "./events";
 
 /** A room stub with no members: names fall back to user IDs. */
 const room = { getMember: () => null } as unknown as Room;
@@ -123,5 +135,79 @@ describe("describeState", () => {
     expect(
       describeState(room, state("m.room.member", { membership: "join", displayname: evil }, {}, "@bob:example.org")),
     ).toBe("@bob:example.org joined");
+  });
+});
+
+describe("editing", () => {
+  const ME = "@alice:example.org";
+
+  it("lets you edit only your own sent text messages", () => {
+    expect(canEdit(message({ msgtype: "m.text", body: "hi" }), ME)).toBe(true);
+    expect(canEdit(message({ msgtype: "m.emote", body: "waves" }), ME)).toBe(true);
+    expect(canEdit(message({ msgtype: "m.text", body: "hi" }), "@bob:example.org")).toBe(false);
+    expect(canEdit(message({ msgtype: "m.text", body: "hi" }), null)).toBe(false);
+    expect(canEdit(message({ msgtype: "m.image", body: "a.png", url: "mxc://a/b" }), ME)).toBe(false);
+    expect(canEdit(message({ body: "x" }, "m.sticker"), ME)).toBe(false);
+    const edit = message({ msgtype: "m.text", body: "* hi", "m.relates_to": { rel_type: "m.replace", event_id: "$x" } });
+    expect(canEdit(edit, ME)).toBe(false);
+    const local = new MatrixEvent({ type: "m.room.message", content: { msgtype: "m.text", body: "hi" }, sender: ME, event_id: "~local", room_id: "!r" });
+    expect(canEdit(local, ME)).toBe(false);
+  });
+
+  it("edits the text as shown, without a reply's quote", () => {
+    const reply = message({
+      msgtype: "m.text",
+      body: "> <@bob:example.org> question\n\nanswer",
+      "m.relates_to": { "m.in_reply_to": { event_id: "$q" } },
+    });
+    expect(editableBody(reply)).toBe("answer");
+  });
+
+  it("makes an m.replace with new content and a fallback", () => {
+    const original = message({ msgtype: "m.emote", body: "waves" });
+    expect(editContent(original, "waves back")).toEqual({
+      msgtype: "m.emote",
+      body: "* waves back",
+      "m.new_content": { msgtype: "m.emote", body: "waves back" },
+      "m.relates_to": { rel_type: "m.replace", event_id: "$e" },
+    });
+  });
+});
+
+describe("failed edits", () => {
+  const edit = (target: string, status: EventStatus | null) => {
+    const e = message({ msgtype: "m.text", body: "* x", "m.relates_to": { rel_type: "m.replace", event_id: target } });
+    e.setStatus(status);
+    return e;
+  };
+  const roomOf = (events: MatrixEvent[]) => ({ getLiveTimeline: () => ({ getEvents: () => events }) }) as unknown as Room;
+  const target = message({ msgtype: "m.text", body: "hi" });
+
+  it("retries only this message's newest edit, if it failed", () => {
+    const a = edit("$e", EventStatus.NOT_SENT);
+    const other = edit("$other", EventStatus.NOT_SENT);
+    const plain = message({ msgtype: "m.text", body: "hi" });
+    plain.setStatus(EventStatus.NOT_SENT);
+    expect(failedEdits(roomOf([a, other, plain]), target)).toEqual({ retry: a, stale: [] });
+    const b = edit("$e", EventStatus.NOT_SENT);
+    expect(failedEdits(roomOf([a, b]), target)).toEqual({ retry: b, stale: [a] });
+  });
+
+  it("calls a failure obsolete once any later edit exists", () => {
+    const a = edit("$e", EventStatus.NOT_SENT);
+    for (const later of [edit("$e", null), edit("$e", EventStatus.SENDING)]) {
+      expect(failedEdits(roomOf([a, later]), target)).toEqual({ retry: null, stale: [a] });
+    }
+    // Someone else's m.replace against the message isn't an edit of it.
+    const theirs = new MatrixEvent({
+      type: "m.room.message",
+      content: { msgtype: "m.text", body: "* hijack", "m.relates_to": { rel_type: "m.replace", event_id: "$e" } },
+      sender: "@mallory:example.org",
+      event_id: "$m",
+      room_id: "!r:example.org",
+    });
+    expect(failedEdits(roomOf([a, theirs]), target)).toEqual({ retry: a, stale: [] });
+    const cancelled = edit("$e", EventStatus.CANCELLED);
+    expect(failedEdits(roomOf([a, cancelled]), target)).toEqual({ retry: a, stale: [] });
   });
 });
