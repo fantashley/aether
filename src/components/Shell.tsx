@@ -9,6 +9,7 @@ import { Sidebar } from "./Sidebar";
 import { RoomView } from "./RoomView";
 import { NavigateContext, type Target } from "./navigate";
 import { AppearancePanel } from "./AppearancePanel";
+import { NotificationsPanel } from "./NotificationsPanel";
 import { SecurityBanner } from "./Security";
 import { SidebarResizer, useSidebarWidth } from "./SidebarResizer";
 import { watchNotifications } from "../matrix/notify";
@@ -21,7 +22,8 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
   const sync = useSyncState(client);
   const rooms = useRoomList(client);
   const { roomId, setRoomId, room, space, chooseSpace } = useSelection(client);
-  const [appearanceOpen, setAppearanceOpen] = useState(false);
+  // The drawer open over the app, if any.
+  const [drawer, setDrawer] = useState<"appearance" | "notifications" | null>(null);
   const [sidebarWidth, setSidebarWidth, sidebarMax] = useSidebarWidth();
   // On a narrow screen, swiping a room right brings back the room list.
   const narrow = useMedia(NARROW);
@@ -68,7 +70,7 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
       <SecurityBanner client={client} />
       <Tooltips />
     <div
-      className={`shell ${room ? "has-room" : ""} ${appearanceOpen ? "drawer-open" : ""} ${swipe.offset !== null ? "swiping" : ""}`}
+      className={`shell ${room ? "has-room" : ""} ${drawer ? "drawer-open" : ""} ${swipe.offset !== null ? "swiping" : ""}`}
       style={{ ["--sidebar-width" as string]: `${sidebarWidth}px` }}
     >
       <Sidebar
@@ -77,7 +79,8 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
         onSelect={setRoomId}
         space={space}
         onChooseSpace={chooseSpace}
-        onOpenAppearance={() => setAppearanceOpen(true)}
+        onOpenAppearance={() => setDrawer("appearance")}
+        onOpenNotifications={() => setDrawer("notifications")}
         onSignOut={onSignOut}
         accountUrl={accountUrl}
       />
@@ -100,7 +103,8 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
           </div>
         )}
       </main>
-      {appearanceOpen && <AppearancePanel onClose={() => setAppearanceOpen(false)} />}
+      {drawer === "appearance" && <AppearancePanel onClose={() => setDrawer(null)} />}
+      {drawer === "notifications" && <NotificationsPanel onClose={() => setDrawer(null)} />}
     </div>
     </div>
   );

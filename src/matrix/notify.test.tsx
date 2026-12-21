@@ -4,7 +4,7 @@ import { EventEmitter } from "events";
 import { ClientEvent, MatrixEvent, MatrixEventEvent, RoomEvent, SyncState, type MatrixClient, type Room } from "matrix-js-sdk";
 import { setNotifications, shouldNotify, watchNotifications } from "./notify";
 import { showingThread } from "./threads";
-import { NotificationSetting } from "../components/AppearancePanel";
+import { NotificationSetting } from "../components/NotificationsPanel";
 
 const ME = "@me:hs";
 const NOW = 1_800_000_000_000;
