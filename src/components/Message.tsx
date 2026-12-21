@@ -155,10 +155,6 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
     ...(own ? [{ label: "Delete", onSelect: deleteMessage, danger: true, separator: true }] : []),
   ];
 
-  // Another person's message with a header carries its toolbar in the
-  // header, after the time: in Bubbles it then sits beside the sender's
-  // name instead of over it (elsewhere it's placed as before).
-  const toolbarInHead = !own && !continuation;
   const toolbar = canAct && (
     <div className="msg-actions" role="toolbar" aria-label="Message actions">
       {/* One React button: the picker it opens has the quick reactions along its top. */}
@@ -238,7 +234,6 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
             <time className="msg-time" dateTime={new Date(event.getTs()).toISOString()}>
               {formatTime(event.getTs())}
             </time>
-            {toolbarInHead && toolbar}
           </header>
         )}
         <time className="msg-compact-time">{formatTime(event.getTs())}</time>
@@ -275,7 +270,7 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
         {eventId && <Reactions room={room} eventId={eventId} onToggle={react} />}
       </div>
 
-      {!toolbarInHead && toolbar}
+      {toolbar}
       {touchMenu && (
         <ContextMenu
           x={touchMenu.x}
