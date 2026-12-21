@@ -1,6 +1,17 @@
 *, *::before, *::after { box-sizing: border-box; }
 
 html, body, #root { height: 100%; margin: 0; }
+/* The page itself never scrolls (each pane scrolls on its own): on iOS,
+   page content that can move under the status bar is blurred there. */
+html, body { height: 100dvh; overflow: hidden; overscroll-behavior: none; }
+/* The app runs edge to edge (viewport-fit=cover) and keeps its content
+   clear of the status bar, notch and home indicator itself, so nothing
+   sits in the system's blurred edge. */
+#root {
+  box-sizing: border-box;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: var(--bg);
+}
 
 body {
   background: var(--bg);
