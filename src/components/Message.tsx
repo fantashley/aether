@@ -662,14 +662,7 @@ export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string;
   function onPointerDown(e: ReactPointerEvent<HTMLDivElement>) {
     const el = scroller.current;
     if (!el || e.button !== 0) return;
-    const d = drag.current;
-    if (d && d.id !== e.pointerId) {
-      // Another finger: a pinch, not a swipe. Put the image back.
-      d.pinch = true;
-      d.moved = true;
-      if (swipe.settling !== "away" && swipe.dy) setSwipe({ dy: 0, settling: "back" });
-      return;
-    }
+    if (drag.current && drag.current.id !== e.pointerId) return; // Another finger: see onAnyPointerDown.
     drag.current = {
       id: e.pointerId,
       x: e.clientX,
@@ -680,6 +673,15 @@ export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string;
       touch: e.pointerType === "touch",
       at: Date.now(),
     };
+  }
+  // Another finger landing anywhere in the viewer (the backdrop a swipe has
+  // uncovered too): a pinch, not a swipe. Put the image back.
+  function onAnyPointerDown(e: ReactPointerEvent<HTMLElement>) {
+    const d = drag.current;
+    if (!d || d.id === e.pointerId) return;
+    d.pinch = true;
+    d.moved = true;
+    if (swipe.settling !== "away" && swipe.dy) setSwipe({ dy: 0, settling: "back" });
   }
   function onPointerMove(e: ReactPointerEvent<HTMLElement>) {
     const d = drag.current;
@@ -734,6 +736,7 @@ export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string;
       aria-modal="true"
       aria-label={alt}
       onClick={() => !drag.current?.moved && onClose()}
+      onPointerDownCapture={onAnyPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}

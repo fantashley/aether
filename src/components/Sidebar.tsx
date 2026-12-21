@@ -508,7 +508,8 @@ function RoomRow({
     const removable = !!space && isDirectChild(space, room.roomId) && canAddToSpace(client, space);
     if (space && removable) {
       list.push({
-        label: `Remove from ${space.name}`,
+        // Named as a space, so it's never taken for Remove from favorites.
+        label: `Remove from space “${space.name}”`,
         separator: true,
         onSelect: () => void run(() => removeFromSpace(client, space.roomId, room.roomId), `Couldn't remove it from ${space.name}. Try again.`),
       });
