@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
 import type { RoomGroup } from "../matrix/hooks";
 
 const KEY = "aether.sections";
@@ -10,8 +10,8 @@ const STEP = 24;
 export interface SectionPref {
   collapsed?: boolean;
   height?: number;
-  /** How its rooms are sorted: by name, or (unset) by latest activity. */
-  sort?: "name";
+  /** How its rooms are sorted: by name, in your own order (favorites), or (unset) by latest activity. */
+  sort?: "name" | "manual";
 }
 type Prefs = Partial<Record<RoomGroup, SectionPref>>;
 
@@ -33,7 +33,7 @@ export function parsePrefs(raw: string | null): Prefs {
     const { collapsed, height, sort } = p as Record<string, unknown>;
     const pref: SectionPref = {};
     if (collapsed === true) pref.collapsed = true;
-    if (sort === "name") pref.sort = "name";
+    if (sort === "name" || (sort === "manual" && g === "favorites")) pref.sort = sort;
     if (typeof height === "number" && Number.isFinite(height) && height >= MIN_SECTION_HEIGHT) pref.height = Math.round(height);
     if (Object.keys(pref).length) prefs[g] = pref;
   }
@@ -59,7 +59,7 @@ export function useSectionPrefs(): [Prefs, (group: RoomGroup, change: SectionPre
       // An unset height is dropped, not stored as undefined.
       if (merged.height === undefined) delete merged.height;
       if (!merged.collapsed) delete merged.collapsed;
-      if (merged.sort !== "name") delete merged.sort;
+      if (merged.sort !== "name" && merged.sort !== "manual") delete merged.sort;
       const next: Prefs = { ...p, [group]: merged };
       if (!Object.keys(merged).length) delete next[group];
       return next;
@@ -207,7 +207,8 @@ export function useSectionOrder(): [RoomGroup[], (group: RoomGroup, by: -1 | 1) 
       // Blocked or full: not remembered.
     }
   }, [order]);
-  return [["invites", ...order], move];
+  const all = useMemo<RoomGroup[]>(() => ["invites", ...order], [order]);
+  return [all, move];
 }
 
 /**

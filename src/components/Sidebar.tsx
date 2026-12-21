@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { KnownMembership } from "matrix-js-sdk";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type LiHTMLAttributes } from "react";
+import { KnownMembership, type Room } from "matrix-js-sdk";
 import { useClient, type RoomGroup, type RoomSummary } from "../matrix/hooks";
 import { previewText, timelineKind } from "../matrix/events";
 import { Avatar, RoomAvatar } from "./Avatar";
@@ -10,7 +10,7 @@ import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { SectionDivider, stepsPast, useSectionOrder, useSectionPrefs, type SectionPref } from "./RoomSections";
 import { roomsInSpace, topLevelSpaces } from "../matrix/spaces";
 import { SpaceRail, type SpaceItem } from "./SpaceRail";
-import { FAVORITE, LOW_PRIORITY, hasTag, markRead, mentionsOnly, roomLink, setMentionsOnly, setSection } from "../matrix/roomActions";
+import { FAVORITE, LOW_PRIORITY, byFavoriteOrder, favoriteOrder, favoriteOrderVersion, hasTag, markRead, mentionsOnly, moveFavorite, roomLink, setMentionsOnly, setSection, subscribeFavoriteOrder } from "../matrix/roomActions";
 
 const GROUP_TITLES: Record<RoomGroup, string> = {
   invites: "Invites",
@@ -67,6 +67,14 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onSignO
 
   const [sectionPrefs, setSectionPref] = useSectionPrefs();
   const [sectionOrder, moveSection] = useSectionOrder();
+  // Orders of favorites being saved count at once.
+  const ordersVersion = useSyncExternalStore(subscribeFavoriteOrder, favoriteOrderVersion);
+  // Every favorite in your order, wherever you are: moves are planned against all of them.
+  const allFavorites = useMemo(
+    () => byFavoriteOrder(rooms.filter((r) => r.group === "favorites").map((r) => r.room), favoriteOrder),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rooms, ordersVersion],
+  );
   const groups = useMemo(() => {
     const q = filter.trim().toLowerCase();
     // Invitations always show, whichever space is chosen.
@@ -76,15 +84,18 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onSignO
       .map((g) => {
         const items = visible.filter((r) => r.group === g);
         // By activity (as they come), or A to Z by the name shown.
-        if (sectionPrefs[g]?.sort === "name") {
+        const sort = sectionPrefs[g]?.sort;
+        if (sort === "name") {
           const name = new Map(items.map((r) => [r, roomDisplayName(client, r.room)]));
           items.sort((a, b) => byName.compare(name.get(a)!, name.get(b)!));
+        } else if (sort === "manual" && g === "favorites") {
+          return { group: g, items: byFavoriteOrder(items, (r) => favoriteOrder(r.room)) };
         }
         return { group: g, items };
       })
       .filter((g) => g.items.length);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rooms, filter, client, namesVersion, inSpace, sectionOrder, sectionPrefs]);
+  }, [rooms, filter, client, namesVersion, inSpace, sectionOrder, sectionPrefs, ordersVersion]);
   // Moving among the sections shown: up past the one above, down past the one below.
   const shown: RoomGroup[] = groups.map((g) => g.group).filter((g) => g !== "invites");
   const moveShown = (group: RoomGroup, by: -1 | 1) => {
@@ -130,6 +141,7 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onSignO
             // While filtering, every match shows: no section is collapsed or held short.
             filtering={!!filter.trim()}
             onChange={(change) => setSectionPref(group, change)}
+            allFavorites={group === "favorites" ? allFavorites : undefined}
             onMove={group === "invites" ? undefined : (by) => moveShown(group, by)}
             canMoveUp={group !== "invites" && shown.indexOf(group) > 0}
             canMoveDown={group !== "invites" && shown.indexOf(group) < shown.length - 1}
@@ -188,6 +200,7 @@ export function RoomSection({
   pref,
   filtering,
   onChange,
+  allFavorites,
   onMove,
   canMoveUp = false,
   canMoveDown = false,
@@ -199,6 +212,8 @@ export function RoomSection({
   pref: SectionPref;
   filtering: boolean;
   onChange(change: SectionPref): void;
+  /** Every favorite in your order, also those not shown here (Favorites only). */
+  allFavorites?: Room[];
   /** Move the section up (-1) or down (1) among those shown; none for Invites. */
   onMove?(by: -1 | 1): void;
   canMoveUp?: boolean;
@@ -212,13 +227,58 @@ export function RoomSection({
   const title = GROUP_TITLES[group];
   const unread = items.reduce((n, r) => n + r.unread, 0);
   const listId = `room-group-${group}`;
+  const client = useClient();
+  // Favorites can be put in your own order (saved in their tags, so it syncs).
+  const arrangeable = group === "favorites" && !filtering;
+  const moveRoom = (id: string, to: number) => {
+    if (pref.sort !== "manual") onChange({ sort: "manual" });
+    const shownRooms = items.map((s) => s.room);
+    return moveFavorite(client, allFavorites ?? shownRooms, shownRooms, id, to);
+  };
+  // Dragging: the room being dragged, and where it would land (before the item at this index).
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [dropAt, setDropAt] = useState<number | null>(null);
+  function dragProps(id: string, i: number): LiHTMLAttributes<HTMLLIElement> {
+    return {
+      draggable: true,
+      onDragStart: (e) => {
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", id);
+        setDragging(id);
+      },
+      onDragEnd: () => {
+        setDragging(null);
+        setDropAt(null);
+      },
+      onDragOver: (e) => {
+        if (!dragging) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+        const r = e.currentTarget.getBoundingClientRect();
+        setDropAt(e.clientY < r.top + r.height / 2 ? i : i + 1);
+      },
+      onDrop: (e) => {
+        if (!dragging || dropAt === null) return;
+        e.preventDefault();
+        const from = items.findIndex((s) => s.room.roomId === dragging);
+        const moved = dragging;
+        // Its place among the others, once it's taken out.
+        const to = dropAt > from ? dropAt - 1 : dropAt;
+        setDragging(null);
+        setDropAt(null);
+        if (from < 0 || to === from) return;
+        moveRoom(moved, to).catch(() => setRoomNote(moved, { text: "Couldn't move it. Try again.", error: true }));
+      },
+    };
+  }
   // Its options: sorting, and moving the section.
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const menuItems: MenuItem[] = [
-    { label: "Sort by activity", checked: pref.sort !== "name", onSelect: () => onChange({ sort: undefined }) },
+    { label: "Sort by activity", checked: !pref.sort, onSelect: () => onChange({ sort: undefined }) },
     { label: "Sort A to Z", checked: pref.sort === "name", onSelect: () => onChange({ sort: "name" }) },
+    ...(group === "favorites" ? [{ label: "Sort in your order", checked: pref.sort === "manual", onSelect: () => onChange({ sort: "manual" }) }] : []),
     ...(canMoveUp ? [{ label: "Move section up", separator: true, onSelect: () => onMove?.(-1) }] : []),
     ...(canMoveDown ? [{ label: "Move section down", separator: !canMoveUp, onSelect: () => onMove?.(1) }] : []),
   ];
@@ -263,9 +323,24 @@ export function RoomSection({
       {!collapsed && (
         <>
           <ul id={listId} ref={list} className={height !== undefined ? "held" : undefined} style={height !== undefined ? { height } : undefined}>
-            {items.map((s) => (
+            {items.map((s, i) => (
               <ErrorBoundary key={s.room.roomId} fallback={<li className="room-row">{s.room.roomId}</li>}>
-                <RoomRow summary={s} selected={s.room.roomId === selectedId} onSelect={onSelect} />
+                <RoomRow
+                  summary={s}
+                  selected={s.room.roomId === selectedId}
+                  onSelect={onSelect}
+                  move={
+                    arrangeable
+                      ? {
+                          up: i > 0 ? () => moveRoom(s.room.roomId, i - 1) : undefined,
+                          down: i < items.length - 1 ? () => moveRoom(s.room.roomId, i + 1) : undefined,
+                        }
+                      : undefined
+                  }
+                  drag={arrangeable ? dragProps(s.room.roomId, i) : undefined}
+                  dropMark={dragging && dropAt === i ? "before" : dragging && dropAt === i + 1 && i === items.length - 1 ? "after" : undefined}
+                  dragged={dragging === s.room.roomId}
+                />
               </ErrorBoundary>
             ))}
           </ul>
@@ -301,7 +376,25 @@ function useRoomNote(roomId: string): Note | null {
   );
 }
 
-function RoomRow({ summary, selected, onSelect }: { summary: RoomSummary; selected: boolean; onSelect(id: string): void }) {
+function RoomRow({
+  summary,
+  selected,
+  onSelect,
+  move,
+  drag,
+  dropMark,
+  dragged,
+}: {
+  summary: RoomSummary;
+  selected: boolean;
+  onSelect(id: string): void;
+  /** Moving it within your own order of favorites. */
+  move?: { up?(): Promise<void>; down?(): Promise<void> };
+  drag?: LiHTMLAttributes<HTMLLIElement>;
+  /** Where a dragged room would land: a line above or below this one. */
+  dropMark?: "before" | "after";
+  dragged?: boolean;
+}) {
   const client = useClient();
   const { room, unread, highlight } = summary;
   useRoomNames();
@@ -339,6 +432,8 @@ function RoomRow({ summary, selected, onSelect }: { summary: RoomSummary; select
       { label: fav ? "Remove from favorites" : "Favorite", onSelect: () => void run(() => setSection(client, room, FAVORITE, !fav), "Couldn't change favorites. Try again.") },
       { label: low ? "Remove from low priority" : "Low priority", onSelect: () => void run(() => setSection(client, room, LOW_PRIORITY, !low), "Couldn't change low priority. Try again.") },
     ];
+    if (move?.up) list.push({ label: "Move up", separator: true, onSelect: () => void run(move.up!, "Couldn't move it. Try again.") });
+    if (move?.down) list.push({ label: "Move down", separator: !move.up, onSelect: () => void run(move.down!, "Couldn't move it. Try again.") });
     if (unread > 0) list.push({ label: "Mark as read", onSelect: () => void run(() => markRead(client, room), "Couldn't mark it read. Try again.") });
     list.push(
       {
@@ -355,11 +450,18 @@ function RoomRow({ summary, selected, onSelect }: { summary: RoomSummary; select
   }
 
   return (
-    <li>
+    <li {...drag} className={[dropMark && `drop-${dropMark}`, dragged && "dragging"].filter(Boolean).join(" ") || undefined}>
       <button
         ref={row}
         className={`room-row ${selected ? "selected" : ""} ${unread ? "unread" : ""}`}
         onClick={() => onSelect(room.roomId)}
+        onKeyDown={(e) => {
+          // Alt+Up / Alt+Down: move a favorite within your order.
+          const go = e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "ArrowUp" ? move?.up : e.key === "ArrowDown" ? move?.down : undefined);
+          if (!go) return;
+          e.preventDefault();
+          void run(go, "Couldn't move it. Try again.");
+        }}
         onContextMenu={(e) => {
           e.preventDefault();
           // From the keyboard (the menu key, Shift+F10) there's no pointer: open at the row.

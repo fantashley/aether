@@ -530,3 +530,13 @@ body.resizing { cursor: col-resize; user-select: none; }
   position: absolute; z-index: 5; right: 24px; bottom: 96px;
   box-shadow: 0 6px 20px color-mix(in srgb, black 25%, transparent);
 }
+
+/* Dragging a favorite into place: the room being dragged, and a line where it would land. */
+.room-group li.dragging { opacity: 0.45; }
+.room-group li.drop-before, .room-group li.drop-after { position: relative; }
+.room-group li.drop-before::before, .room-group li.drop-after::after {
+  content: ""; position: absolute; left: 8px; right: 8px; height: 2px; border-radius: 1px;
+  background: var(--accent); pointer-events: none;
+}
+.room-group li.drop-before::before { top: -1px; }
+.room-group li.drop-after::after { bottom: -1px; }
