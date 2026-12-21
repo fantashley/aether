@@ -28,7 +28,7 @@ export function secureUrl(raw: string, what: string, { allowQuery = false } = {}
 
 /**
  * Check a homeserver base URL before any credential goes near it, and return
- * it normalised, without a trailing slash.
+ * it normalized, without a trailing slash.
  */
 export function secureBaseUrl(raw: string): string {
   return secureUrl(raw, "homeserver").toString().replace(/\/+$/, "");

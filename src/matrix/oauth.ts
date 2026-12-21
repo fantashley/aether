@@ -318,7 +318,7 @@ export async function completeOAuthSignIn(callback: OAuthCallback): Promise<Sess
   if (p.has("code") && p.has("error")) throw new Error("The sign-in response was malformed. Sign in again.");
   const error = p.get("error");
   if (error) {
-    if (error === "access_denied") throw new Error("Sign-in was cancelled.");
+    if (error === "access_denied") throw new Error("Sign-in was canceled.");
     throw new Error(`The sign-in server refused: ${p.get("error_description") ?? error}`);
   }
   const code = p.get("code");

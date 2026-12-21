@@ -85,7 +85,7 @@ describe("replyTargetId", () => {
 });
 
 describe("previewText", () => {
-  it("summarises media and text", () => {
+  it("summarizes media and text", () => {
     expect(previewText(message({ msgtype: "m.image", body: "a.png" }))).toBe("Image");
     expect(previewText(message({ msgtype: "m.file", body: "a.pdf" }))).toBe("File: a.pdf");
     expect(previewText(message({ msgtype: "m.text", body: "line one\nline two" }))).toBe("line one");
@@ -207,7 +207,7 @@ describe("failed edits", () => {
       room_id: "!r:example.org",
     });
     expect(failedEdits(roomOf([a, theirs]), target)).toEqual({ retry: a, stale: [] });
-    const cancelled = edit("$e", EventStatus.CANCELLED);
-    expect(failedEdits(roomOf([a, cancelled]), target)).toEqual({ retry: a, stale: [] });
+    const canceled = edit("$e", EventStatus.CANCELLED);
+    expect(failedEdits(roomOf([a, canceled]), target)).toEqual({ retry: a, stale: [] });
   });
 });

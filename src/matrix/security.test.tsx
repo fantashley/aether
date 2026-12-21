@@ -150,7 +150,7 @@ describe("verifying with another device", () => {
     expect(first.raw.cancel).not.toHaveBeenCalled();
   });
 
-  it("isn't cancelled by the UI remounting (StrictMode); only by dismissing", async () => {
+  it("isn't canceled by the UI remounting (StrictMode); only by dismissing", async () => {
     const { SecurityBanner } = await import("../components/Security");
     const client = fakeClient();
     Object.assign(client, {

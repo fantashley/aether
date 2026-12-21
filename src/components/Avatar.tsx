@@ -1,7 +1,7 @@
 import type { Room } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
 import { useMxcUrl } from "../matrix/media";
-import { colourSlot } from "../matrix/events";
+import { colorSlot } from "../matrix/events";
 
 interface Props {
   id: string;
@@ -19,7 +19,7 @@ export function Avatar({ id, name, mxc, size = 36, shape = "circle" }: Props) {
   return (
     <span
       className={`avatar avatar-${shape}`}
-      style={{ width: size, height: size, fontSize: size * 0.44, ["--avatar-c" as string]: `var(--avatar-${colourSlot(id)})` }}
+      style={{ width: size, height: size, fontSize: size * 0.44, ["--avatar-c" as string]: `var(--avatar-${colorSlot(id)})` }}
       aria-hidden
     >
       {url ? <img src={url} alt="" /> : initial}

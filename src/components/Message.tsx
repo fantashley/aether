@@ -4,7 +4,7 @@ import { useClient } from "../matrix/hooks";
 import { downloadMxc, encryptedFileOf, useMxcMedia, type MediaSource } from "../matrix/media";
 import {
   canEdit,
-  colourSlot,
+  colorSlot,
   failedEdits,
   formatTime,
   formattedHtml,
@@ -88,7 +88,7 @@ export function Message({ room, event, continuation, onReply, onEdit }: Props) {
     <article
       id={eventId ? `evt-${eventId}` : undefined}
       className={`msg ${own ? "own" : "other"} ${continuation ? "cont" : ""} ${sending ? "sending" : ""} ${failed ? "failed" : ""}`}
-      style={{ ["--sender-c" as string]: `var(--avatar-${colourSlot(sender)})` }}
+      style={{ ["--sender-c" as string]: `var(--avatar-${colorSlot(sender)})` }}
     >
       <div className="msg-gutter">
         {continuation ? (
@@ -325,7 +325,7 @@ function originalOf(content: Record<string, unknown>): MediaSource | undefined {
 function previewOf(content: Record<string, unknown>, original: MediaSource): MediaSource | null {
   const info = infoOf(content);
   if (typeof original === "string") {
-    // A thumbnail that isn't a valid mxc:// URI is ignored in favour of the original's thumbnail.
+    // A thumbnail that isn't a valid mxc:// URI is ignored in favor of the original's thumbnail.
     return typeof info.thumbnail_url === "string" && info.thumbnail_url.startsWith("mxc://") ? info.thumbnail_url : original;
   }
   const thumbFile = encryptedFileOf(info.thumbnail_file);

@@ -18,7 +18,7 @@ export function isServerName(s: string): boolean {
     port = s.slice(end + 1);
     if (!/^\[[0-9A-Fa-f:.]+\]$/.test(host)) return false;
     try {
-      // The URL parser takes only a valid IPv6 address in brackets (it may normalise it).
+      // The URL parser takes only a valid IPv6 address in brackets (it may normalize it).
       if (!new URL(`http://${host}/`).hostname.startsWith("[")) return false;
     } catch {
       return false;
