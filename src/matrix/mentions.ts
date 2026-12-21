@@ -206,6 +206,10 @@ export function mentionsHtml(body: string, mentions: Mention[]): { html: string 
 }
 
 /** Whether a text node shows as plain text: not in a link or in code. */
+function linkCount(doc: Document): number {
+  return doc.querySelectorAll("a[href]").length;
+}
+
 function plainText(node: Node): boolean {
   return !node.parentElement?.closest("a, code, pre");
 }
@@ -216,8 +220,15 @@ function plainText(node: Node): boolean {
  */
 function plainAppearances(body: string, name: string): number[] {
   const out: number[] = [];
+  const links = linkCount(new DOMParser().parseFromString(renderMarkdown(body), "text/html"));
+  // A name that's a link in itself (\`<alice@example.org>\`) takes its own
+  // link away with it; that's fine.
+  const own = linkCount(new DOMParser().parseFromString(renderMarkdown(name), "text/html"));
   for (let at = body.indexOf(name); at >= 0; at = body.indexOf(name, at + 1)) {
     const doc = new DOMParser().parseFromString(renderMarkdown(body.slice(0, at) + CARET + body.slice(at + name.length)), "text/html");
+    // Taking the name away there undoes more of the body's links than its
+    // own (it was a reference link's label, \`[Bob]\`): it belongs to that link.
+    if (links - linkCount(doc) > own) continue;
     const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
       if (n.nodeValue?.includes(CARET)) {
@@ -227,6 +238,24 @@ function plainAppearances(body: string, name: string): number[] {
     }
   }
   return out;
+}
+
+/**
+ * Whether `name` at `at` in the body comes before the body's `link`th
+ * rendered link.
+ */
+function comesBefore(body: string, at: number, link: number): boolean {
+  // Marked just before the name, which leaves every link as it is.
+  const doc = new DOMParser().parseFromString(renderMarkdown(body.slice(0, at) + CARET + body.slice(at)), "text/html");
+  const target = doc.querySelectorAll("a[href]")[link];
+  // Not a place the name could be taken from without undoing a link.
+  if (!target) return false;
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (!(n.nodeValue ?? "").includes(CARET)) continue;
+    return !!(n.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING);
+  }
+  return false;
 }
 
 /**
@@ -244,9 +273,11 @@ export function mentionsInMessage(body: string, formattedBody: string | undefine
   if (formattedBody) {
     const doc = new DOMParser().parseFromString(formattedBody, "text/html");
     // Links the body itself makes (written in Markdown): they stay as
-    // written, and their labels aren't plain text in the body.
+    // written, and their labels aren't plain text in the body. Each is
+    // known by its address and label, and by its place among the body's
+    // rendered links, to tell it from a mention of the same name (#123).
     const written = [...new DOMParser().parseFromString(renderMarkdown(body), "text/html").querySelectorAll("a[href]")].map(
-      (a) => `${a.getAttribute("href")}\n${a.textContent}`,
+      (a, index) => ({ key: `${a.getAttribute("href")}\n${a.textContent}`, index }),
     );
     // The HTML's plain text so far, as each link is reached.
     let seen = "";
@@ -262,14 +293,18 @@ export function mentionsInMessage(body: string, formattedBody: string | undefine
       const userId = mentionedUser(a.getAttribute("href")!);
       const name = a.textContent ?? "";
       if (!userId || !name) continue;
-      const own = written.indexOf(`${a.getAttribute("href")}\n${name}`);
-      if (own >= 0) {
-        written.splice(own, 1);
-        continue;
-      }
       const nth = seen.split(name).length - 1;
       if (!places.has(name)) places.set(name, plainAppearances(body, name));
       const at = places.get(name)![nth];
+      // The next written link like this one is it, unless the name's next
+      // plain appearance comes first in the body: then this is a mention of
+      // that. (Both from the body as it renders, so Markdown in any name,
+      // as sent literally, can't throw this off.)
+      const own = written.findIndex((w) => w.key === `${a.getAttribute("href")}\n${name}`);
+      if (own >= 0 && (at === undefined || !comesBefore(body, at, written[own].index))) {
+        written.splice(own, 1);
+        continue;
+      }
       // Counted among the plain text from here on, as it is in the body.
       seen += name;
       if (at === undefined || mentions.some((m) => m.start < at + name.length && at < m.end)) continue;

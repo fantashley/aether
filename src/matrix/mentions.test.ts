@@ -138,6 +138,42 @@ describe("mentions in a message being edited", () => {
     const body2 = `[Bob](${mentionLink("@bob:hs")}) Bob Bob`;
     const html2 = `${link("@bob:hs", "Bob")} Bob ${link("@bob:hs", "Bob")}`;
     expect(mentionsInMessage(body2, html2, ["@bob:hs"]).mentions).toEqual([{ userId: "@bob:hs", name: "Bob", start: body2.lastIndexOf("Bob"), end: body2.length }]);
+    // A written link after a mention of the same person (#123): the mention
+    // stays on the first name, not moved to the middle one.
+    const body3 = `Bob Bob [Bob](${mentionLink("@bob:hs")})`;
+    const html3 = `<p>${link("@bob:hs", "Bob")} Bob ${link("@bob:hs", "Bob")}</p>`;
+    expect(mentionsInMessage(body3, html3, ["@bob:hs"]).mentions).toEqual([{ userId: "@bob:hs", name: "Bob", start: 0, end: 3 }]);
+    // Markdown in an earlier mention's name, sent literally, doesn't throw
+    // off where the written link is.
+    const body4 = `*Alice* [Bob](${mentionLink("@bob:hs")}) Bob Bob`;
+    const picked: Mention[] = [
+      { userId: "@alice:hs", name: "*Alice*", start: 0, end: 7 },
+      { userId: "@bob:hs", name: "Bob", start: body4.lastIndexOf("Bob"), end: body4.length },
+    ];
+    const sent = mentionsHtml(body4, picked);
+    expect(mentionsInMessage(body4, sent.html ?? undefined, sent.userIds).mentions).toEqual(picked);
+    // The same with a name in code, and with an emoji-only name.
+    const body5 = `\`Alice\` [Bob](${mentionLink("@bob:hs")}) Bob Bob`;
+    const picked5: Mention[] = [
+      { userId: "@alice:hs", name: "`Alice`", start: 0, end: 7 },
+      { userId: "@bob:hs", name: "Bob", start: body5.lastIndexOf("Bob"), end: body5.length },
+    ];
+    const sent5 = mentionsHtml(body5, picked5);
+    expect(mentionsInMessage(body5, sent5.html ?? undefined, sent5.userIds).mentions).toEqual(picked5);
+    const body6 = `🐱 🐱 [🐱](${mentionLink("@bob:hs")})`;
+    const picked6: Mention[] = [{ userId: "@bob:hs", name: "🐱", start: 0, end: "🐱".length }];
+    const sent6 = mentionsHtml(body6, picked6);
+    expect(mentionsInMessage(body6, sent6.html ?? undefined, sent6.userIds).mentions).toEqual(picked6);
+    // A shortcut reference link written to them: its label isn't a plain Bob.
+    const body7 = `[Bob] Bob Bob\n\n[Bob]: ${mentionLink("@bob:hs")}`;
+    const picked7: Mention[] = [{ userId: "@bob:hs", name: "Bob", start: 10, end: 13 }];
+    const sent7 = mentionsHtml(body7, picked7);
+    expect(mentionsInMessage(body7, sent7.html ?? undefined, sent7.userIds).mentions).toEqual(picked7);
+    // A name that's a link in itself (an email autolink) stays a mention.
+    const body8 = "hello <alice@example.org>";
+    const picked8: Mention[] = [{ userId: "@alice:hs", name: "<alice@example.org>", start: 6, end: body8.length }];
+    const sent8 = mentionsHtml(body8, picked8);
+    expect(mentionsInMessage(body8, sent8.html ?? undefined, sent8.userIds).mentions).toEqual(picked8);
     // Sent again: one link as written, one as a mention; neither nested.
     expect(mentionsHtml(body, mentions).html).toBe(`<p>${link("@bob:hs", "Bob")} and ${link("@bob:hs", "Bob")}</p>`);
   });
