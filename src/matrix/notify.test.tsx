@@ -119,6 +119,31 @@ describe("watching", () => {
     stop();
   });
 
+  it("never lets an older message's notification, still waiting for the name, replace a newer one's", async () => {
+    let answer!: (p: { displayname: string }) => void;
+    const w = oneToOne(new Promise((ok) => (answer = ok)));
+    const stop = watchNotifications(w.client, { isViewing: () => false, onOpen: () => {} });
+    w.live(msg({ sender: "@friend:hs", id: "$old", body: "older", ts: NOW - 2000 }));
+    // Their member event loads: the next message's name is ready at once.
+    Object.assign(w.room, { getMember: () => ({ rawDisplayName: "Friend", name: "Friend" }) });
+    w.live(msg({ sender: "@friend:hs", id: "$new", body: "newer", ts: NOW - 1000 }));
+    expect(FakeNotification.shown.map((n) => n.opts.body)).toEqual(["newer"]);
+    answer({ displayname: "Friend" });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(FakeNotification.shown.map((n) => n.opts.body)).toEqual(["newer"]);
+    stop();
+  });
+
+  it("never shows an older message after a newer one in the same room", () => {
+    const w = world();
+    const stop = watchNotifications(w.client, { isViewing: () => false, onOpen: () => {} });
+    w.live(msg({ id: "$new", body: "newer", ts: NOW - 1000 }));
+    // An older one arriving late (it decrypted late, say).
+    w.live(msg({ id: "$old", body: "older", ts: NOW - 5000 }));
+    expect(FakeNotification.shown.map((n) => n.opts.body)).toEqual(["Bob: newer"]);
+    stop();
+  });
+
   it("shows one, named for the room and sender, and opens the room when clicked", () => {
     const w = world();
     const onOpen = vi.fn();
