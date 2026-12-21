@@ -85,6 +85,18 @@ describe("image viewer", () => {
     expect(s.classList).toContain("fit");
   });
 
+  it("treats a drag that ends over the toolbar as no click", () => {
+    const { img, stage, onClose } = open();
+    const tools = document.querySelector(".lightbox-tools")!;
+    fireEvent.pointerDown(img, { button: 0, clientX: 300, clientY: 300 });
+    fireEvent.pointerMove(tools, { clientX: 900, clientY: 20 });
+    fireEvent.pointerUp(tools);
+    // The browser sends the click to the common ancestor, the viewer itself.
+    fireEvent.click(screen.getByRole("dialog"));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(stage().classList).toContain("fit");
+  });
+
   it("closes on the backdrop, the close button, or Escape", () => {
     const { onClose } = open();
     fireEvent.click(screen.getByRole("dialog"));

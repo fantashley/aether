@@ -507,14 +507,14 @@ export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string;
     if (!el || e.button !== 0) return;
     drag.current = { x: e.clientX, y: e.clientY, left: el.scrollLeft, top: el.scrollTop, moved: false };
   }
-  function onPointerMove(e: ReactPointerEvent<HTMLDivElement>) {
+  function onPointerMove(e: ReactPointerEvent<HTMLElement>) {
     const d = drag.current;
     const el = scroller.current;
     if (!d || !el) return;
     const dx = e.clientX - d.x;
     const dy = e.clientY - d.y;
     if (!d.moved && Math.hypot(dx, dy) < 4) return;
-    if (!d.moved && actual) {
+    if (!d.moved) {
       try {
         el.setPointerCapture(e.pointerId);
       } catch {
@@ -532,17 +532,24 @@ export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string;
   }
 
   return (
-    <div className="lightbox" role="dialog" aria-modal="true" aria-label={alt} onClick={onClose}>
+    // Drags are followed on the whole viewer, so one that ends anywhere
+    // (the backdrop, the toolbar) is never taken for a click.
+    <div
+      className="lightbox"
+      role="dialog"
+      aria-modal="true"
+      aria-label={alt}
+      onClick={() => !drag.current?.moved && onClose()}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
+    >
       {full.status === "ready" ? (
         <>
           <div
             ref={scroller}
             className={`lightbox-stage ${actual ? "actual" : "fit"}`}
             onPointerDown={onPointerDown}
-            onPointerMove={onPointerMove}
-            onPointerUp={onPointerUp}
-            onPointerCancel={onPointerUp}
-            onClick={(e) => drag.current?.moved && e.stopPropagation()}
           >
             <div className="lightbox-canvas">
             <img
@@ -557,7 +564,7 @@ export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string;
             />
             </div>
           </div>
-          <div className="lightbox-tools" onClick={(e) => e.stopPropagation()}>
+          <div className="lightbox-tools" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
             {zoomable && (
               <button className="icon-btn" onClick={() => (actual ? setActual(false) : zoomIn())} data-tip={actual ? "Fit to screen (−)" : "Actual size (+)"} aria-label={actual ? "Fit to screen" : "Actual size"} aria-pressed={actual}>
                 {actual ? (
