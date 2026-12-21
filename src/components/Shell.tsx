@@ -6,6 +6,7 @@ import { Sidebar } from "./Sidebar";
 import { RoomView } from "./RoomView";
 import { AppearancePanel } from "./AppearancePanel";
 import { SecurityBanner } from "./Security";
+import { SidebarResizer, useSidebarWidth } from "./SidebarResizer";
 import { watchNotifications } from "../matrix/notify";
 
 const LAST_ROOM_KEY = "aether.lastRoom";
@@ -16,6 +17,7 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
   const rooms = useRoomList(client);
   const [roomId, setRoomId] = useState<string | null>(() => localStorage.getItem(LAST_ROOM_KEY));
   const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [sidebarWidth, setSidebarWidth, sidebarMax] = useSidebarWidth();
 
   useEffect(() => {
     if (roomId) localStorage.setItem(LAST_ROOM_KEY, roomId);
@@ -46,7 +48,10 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
     <div className="frame">
       {/* Above both panes, so it shows on narrow screens whichever pane is open. */}
       <SecurityBanner client={client} />
-    <div className={`shell ${room ? "has-room" : ""} ${appearanceOpen ? "drawer-open" : ""}`}>
+    <div
+      className={`shell ${room ? "has-room" : ""} ${appearanceOpen ? "drawer-open" : ""}`}
+      style={{ ["--sidebar-width" as string]: `${sidebarWidth}px` }}
+    >
       <Sidebar
         rooms={rooms}
         selectedId={room?.roomId ?? null}
@@ -55,6 +60,7 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
         onSignOut={onSignOut}
         accountUrl={accountUrl}
       />
+      <SidebarResizer width={sidebarWidth} max={sidebarMax} onResize={setSidebarWidth} />
       <main className="stage">
         {sync === SyncState.Reconnecting && <div className="banner">Connection lost. Reconnecting…</div>}
         {room ? (
