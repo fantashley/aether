@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import type { MatrixClient } from "matrix-js-sdk";
+import { MediaPrefix, Method, type MatrixClient, type UploadResponse } from "matrix-js-sdk";
 
 // ---------------------------------------------------------------------------
 // Media. Servers on Matrix 1.11+ require authenticated media, so <img src>
@@ -124,6 +124,23 @@ function storeFor(client: MatrixClient): MediaStore {
     stores.set(client, store);
   }
   return store;
+}
+
+/**
+ * Upload a file, returning its mxc:// URI. Not client.uploadContent: in a
+ * browser that sends with XMLHttpRequest, past the client's fetchFn, so an
+ * OAuth session's token handling (oauth.ts) wouldn't see it. This is the
+ * SDK's own fetch-based upload, with its token refresh and retry.
+ */
+export async function uploadFile(client: MatrixClient, file: File): Promise<string> {
+  const { content_uri } = await client.http.authedRequest<UploadResponse>(
+    Method.Post,
+    "/upload",
+    file.name ? { filename: file.name } : {},
+    file,
+    { prefix: MediaPrefix.V3, headers: { "Content-Type": file.type || "application/octet-stream" } },
+  );
+  return content_uri;
 }
 
 /** Revoke every blob fetched for this client and stop in-flight requests. Call on sign-out. */

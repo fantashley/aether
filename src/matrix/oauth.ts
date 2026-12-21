@@ -423,26 +423,32 @@ function urlOf(input: RequestInfo | URL): URL {
 }
 
 /**
- * Stop everything a client has going out: uploads (the SDK sends them with
- * XMLHttpRequest, past fetchFn; one waiting on a token refresh checks for
- * this before sending), syncing and other requests.
+ * Stop everything a client has going out: syncing and other requests
+ * (uploads included: Aether sends them with fetch, see media.ts uploadFile).
  */
 export function haltClient(client: MatrixClient) {
-  for (const upload of client.getCurrentUploads()) client.cancelUpload(upload.promise);
   client.stopClient();
   client.http.abort();
 }
 
+/** How many refused requests to remember, for the retry bound. */
+const MAX_REFUSALS_TRACKED = 64;
+
 export class OAuthTokens {
   private ended = false;
   /**
-   * The last token we gave the SDK, and what the homeserver has made of it.
-   * One refused before it was ever accepted ends the session at the next
-   * grant: that bounds the SDK's retries, which have no limit of their own.
+   * The bound on the SDK's retries, which have no limit of their own. Each
+   * token we hand the SDK starts a new generation (the saved one is 0). A
+   * request refused with one generation's token and then again with the
+   * next's (the SDK's retry after refreshing) ends the session: a fresh
+   * token didn't help. Per request, so other requests succeeding meanwhile
+   * don't hide it, and not time-based, so slow responses don't either.
    */
   private handedOut: string | null = null;
-  private handedOutAccepted = false;
-  private handedOutRefused = false;
+  private generation = 0;
+  private readonly generations = new Map<string, number>();
+  /** Requests ("METHOD url") last refused, with that token's generation. */
+  private readonly refused = new Map<string, number>();
   private client: MatrixClient | null = null;
   private readonly id: string;
   private readonly grant: OAuthGrant;
@@ -454,6 +460,7 @@ export class OAuthTokens {
   ) {
     if (!session.oauth) throw new Error("not an OAuth session");
     this.id = session.id;
+    this.generations.set(session.accessToken, 0);
     this.grant = session.oauth;
     this.homeserver = new URL(session.baseUrl);
   }
@@ -499,26 +506,51 @@ export class OAuthTokens {
       // didn't get from a grant through us (one loaded after a reload, or
       // from another tab): those came with their expiry, so it refreshes
       // them ahead of time itself.
+      this.refusedWith(`${method} ${url.href}`, bearer);
       return unknownToken();
     }
     const res = await fetch(input, init);
-    if (bearer && bearer === this.handedOut) {
-      if (res.status !== 401) this.handedOutAccepted = true;
-      else {
-        try {
-          if ((await res.clone().json())?.errcode === "M_UNKNOWN_TOKEN") this.handedOutRefused = true;
-        } catch {
-          // Not a Matrix error.
-        }
-      }
-    }
+    if (bearer) await this.track(`${method} ${url.href}`, bearer, res);
     return res;
   };
 
-  /** Whether `token` is the saved one and expires within the margin. */
+  /** Record what the homeserver made of a request, ending the session at a refused retry (see `generation`). */
+  private async track(request: string, token: string, res: Response) {
+    let unknown = false;
+    if (res.status === 401) {
+      try {
+        unknown = (await res.clone().json())?.errcode === "M_UNKNOWN_TOKEN";
+      } catch {
+        // Not a Matrix error.
+      }
+    }
+    this.refusedWith(request, unknown ? token : null);
+  }
+
+  private refusedWith(request: string, token: string | null) {
+    const generation = token === null ? undefined : this.generations.get(token);
+    if (generation === undefined) {
+      // Accepted, or refused with a token we can't place (one adopted from another tab).
+      this.refused.delete(request);
+      return;
+    }
+    if (this.refused.get(request) === generation - 1) {
+      this.end();
+      return;
+    }
+    this.refused.delete(request);
+    this.refused.set(request, generation);
+    if (this.refused.size > MAX_REFUSALS_TRACKED) this.refused.delete(this.refused.keys().next().value!);
+  }
+
+  /**
+   * Whether `token` is the saved one, expires within the margin, and can be
+   * refreshed (without a refresh token, it is used until the homeserver
+   * refuses it).
+   */
   private expiring(token: string): boolean {
     const stored = readSession();
-    if (!stored || stored.id !== this.id || stored.accessToken !== token) return false;
+    if (!stored || stored.id !== this.id || stored.accessToken !== token || !stored.oauth?.refreshToken) return false;
     const expiresAt = stored.oauth?.expiresAt;
     return expiresAt !== undefined && expiresAt - Date.now() < EXPIRY_MARGIN_MS;
   }
@@ -526,8 +558,11 @@ export class OAuthTokens {
   /** Give the SDK these tokens, remembering which, to bound its retries. */
   private handOut(stored: Session): Response {
     this.handedOut = stored.accessToken;
-    this.handedOutAccepted = false;
-    this.handedOutRefused = false;
+    this.generations.set(stored.accessToken, ++this.generation);
+    // Only the latest two generations matter to the bound.
+    for (const [token, generation] of this.generations) {
+      if (generation < this.generation - 1) this.generations.delete(token);
+    }
     return tokenResponse(stored);
   }
 
@@ -541,13 +576,6 @@ export class OAuthTokens {
       const stored = readSession();
       if (!stored || stored.id !== this.id || !stored.oauth) {
         // Signed out, or replaced by another sign-in: never write this session back.
-        this.end();
-        return refused();
-      }
-      if (this.handedOutRefused && !this.handedOutAccepted) {
-        // The homeserver refused the token we last handed out, never having
-        // accepted it: one retry is all the SDK gets. Not time-based, so a
-        // slow or unreachable homeserver never trips it.
         this.end();
         return refused();
       }

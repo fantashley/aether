@@ -11,7 +11,7 @@ import {
   type SignInAdapter,
 } from "./oauth";
 import { readSession, saveSession, withSessionLock, type Session } from "./storage";
-import { disposeMedia, downloadMxc } from "./media";
+import { disposeMedia, downloadMxc, uploadFile } from "./media";
 import { installLocks } from "../test/locks";
 
 const metadata: ValidatedAuthMetadata = {
@@ -249,6 +249,8 @@ interface Server {
   sent: string[];
   /** Called as each homeserver request arrives (to simulate slow responses). */
   onRequest?: () => void;
+  /** Refuse every upload as M_UNKNOWN_TOKEN, whatever the token. */
+  refuseUploads?: boolean;
 }
 
 function startServer(overrides: Partial<Server> = {}): Server {
@@ -265,7 +267,15 @@ function startServer(overrides: Partial<Server> = {}): Server {
       const token = new Headers(init.headers).get("Authorization")?.replace("Bearer ", "") ?? "";
       server.sent.push(token);
       server.onRequest?.();
-      if (!server.valid.has(token)) return json(401, { errcode: "M_UNKNOWN_TOKEN", error: "Unknown token" });
+      const isUpload = url.pathname === "/_matrix/media/v3/upload";
+      if (isUpload && server.refuseUploads) {
+        // Slowly, so other requests complete in between.
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      if (!server.valid.has(token) || (isUpload && server.refuseUploads)) {
+        return json(401, { errcode: "M_UNKNOWN_TOKEN", error: "Unknown token" });
+      }
+      if (isUpload) return json(200, { content_uri: "mxc://example.org/up" });
       if (url.pathname === "/_matrix/client/v3/account/whoami") {
         return json(200, { user_id: "@alice:example.org", device_id: "DEV" });
       }
@@ -312,51 +322,41 @@ describe("OAuthTokens", () => {
     expect(ended).not.toHaveBeenCalled();
   });
 
-  it("refreshes uploads too (the SDK sends them with XMLHttpRequest)", async () => {
+  it("refreshes uploads too, before anything is sent with a stale token", async () => {
     saveSession(oauthSession());
     const server = startServer({ valid: new Set(["at-2"]), grant: grantOf("at-2", "rt-2", 300) });
-    const sentWith: string[] = [];
-    class FakeXhr {
-      static DONE = 4;
-      readyState = 0;
-      status = 0;
-      statusText = "";
-      responseText = "";
-      responseURL = "";
-      upload = { onprogress: null };
-      onreadystatechange: (() => void) | null = null;
-      private headers: Record<string, string> = {};
-      open() {}
-      abort() {}
-      setRequestHeader(k: string, v: string) {
-        this.headers[k] = v;
-      }
-      getResponseHeader() {
-        return "application/json";
-      }
-      getAllResponseHeaders() {
-        return "content-type: application/json";
-      }
-      send() {
-        const token = this.headers.Authorization?.replace("Bearer ", "") ?? "";
-        sentWith.push(token);
-        setTimeout(() => {
-          const ok = server.valid.has(token);
-          this.status = ok ? 200 : 401;
-          this.responseText = JSON.stringify(ok ? { content_uri: "mxc://example.org/abc" } : { errcode: "M_UNKNOWN_TOKEN" });
-          this.readyState = 4;
-          this.onreadystatechange?.();
-        });
-      }
-    }
-    vi.stubGlobal("XMLHttpRequest", FakeXhr);
     const { client } = clientFor();
-    await expect(client.uploadContent(new Blob(["hi"]), { name: "a.txt", type: "text/plain" })).resolves.toMatchObject({
-      content_uri: "mxc://example.org/abc",
-    });
-    expect(sentWith).toEqual(["at-1", "at-2"]);
+    await expect(uploadFile(client, new File(["hi"], "a.txt", { type: "text/plain" }))).resolves.toBe("mxc://example.org/up");
+    expect(server.sent).toEqual(["at-1", "at-2"]);
     expect(server.grants).toEqual(["rt-1"]);
   });
+
+  it("refreshes a restored, expiring token before the first upload sends it", async () => {
+    saveSession(oauthSession({ oauth: { ...oauthSession().oauth!, expiresAt: Date.now() + 5_000 } }));
+    const server = startServer({ valid: new Set(["at-1", "at-2"]), grant: grantOf("at-2", "rt-2", 300) });
+    const { client } = clientFor(readSession()!);
+    await uploadFile(client, new File(["hi"], "a.txt", { type: "text/plain" }));
+    expect(server.sent).toEqual(["at-2"]);
+  });
+
+  it("bounds an upload's retries when the homeserver keeps refusing, while other requests succeed", async () => {
+    saveSession(oauthSession());
+    let n = 1;
+    // Every token works except on uploads; the issuer rotates and gives no expiry.
+    const server = startServer({ grant: () => grantOf(`at-${++n}`, `rt-${n}`)(), refuseUploads: true });
+    server.valid = { has: () => true } as unknown as Set<string>;
+    const { client, ended } = clientFor();
+    let succeeded = 0;
+    const others = setInterval(() => void client.whoami().then(() => succeeded++, () => {}), 20);
+    try {
+      await expect(uploadFile(client, new File(["hi"], "a.txt"))).rejects.toThrow();
+    } finally {
+      clearInterval(others);
+    }
+    expect(server.grants).toEqual(["rt-1"]);
+    expect(ended).toHaveBeenCalledOnce();
+    expect(succeeded).toBeGreaterThan(3);
+  }, 15_000);
 
   it("spends a refresh token once when requests fail together", async () => {
     saveSession(oauthSession());
@@ -521,22 +521,21 @@ describe("OAuthTokens", () => {
     await client.whoami();
     await new Promise((r) => setTimeout(r, 700));
     server.grant = () => json(400, { error: "invalid_grant" });
-    const send = vi.fn();
-    vi.stubGlobal(
-      "XMLHttpRequest",
-      class {
-        static DONE = 4;
-        upload = {};
-        open() {}
-        setRequestHeader() {}
-        abort() {}
-        send = send;
-      },
-    );
-    await expect(client.uploadContent(new Blob(["secret"]), { name: "a.txt", type: "text/plain" })).rejects.toThrow();
+    server.sent = [];
+    await expect(uploadFile(client, new File(["secret"], "a.txt"))).rejects.toThrow();
     expect(server.grants).toEqual(["rt-1", "rt-2"]);
     expect(ended).toHaveBeenCalled();
-    expect(send).not.toHaveBeenCalled();
+    expect(server.sent).toEqual([]);
+  });
+
+  it("uses an expiring token it can't refresh until the homeserver refuses it", async () => {
+    saveSession(oauthSession({ oauth: { ...oauthSession().oauth!, refreshToken: undefined, expiresAt: Date.now() + 5_000 } }));
+    const server = startServer({ valid: new Set(["at-1"]) });
+    const { client, ended } = clientFor(readSession()!);
+    await expect(client.whoami()).resolves.toBeTruthy();
+    expect(server.sent).toEqual(["at-1"]);
+    expect(server.grants).toEqual([]);
+    expect(ended).not.toHaveBeenCalled();
   });
 
   it("gives the SDK the endpoints saved at sign-in, not whatever the homeserver says now", async () => {
