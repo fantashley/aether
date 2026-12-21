@@ -536,3 +536,106 @@ describe("links to messages", () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 });
+
+describe("jumping to the bottom (#130)", () => {
+  const scrollTo = (top: number) => {
+    const el = document.querySelector(".timeline-scroller") as HTMLElement;
+    Object.defineProperty(el, "clientHeight", { configurable: true, value: 500 });
+    Object.defineProperty(el, "scrollHeight", { configurable: true, value: 10_000 });
+    el.scrollTop = top;
+    fireEvent.scroll(el);
+    return el;
+  };
+  const bottomButton = () => screen.queryByRole("button", { name: /Jump to bottom|new message/ });
+
+  it("shows once you're more than a screen up, scrolls to the bottom, and hides there", () => {
+    show();
+    expect(bottomButton()).toBeNull();
+    scrollTo(-300);
+    expect(bottomButton()).toBeNull();
+    const el = scrollTo(-2000);
+    expect(bottomButton()!.textContent).toBe("Jump to bottom ↓");
+    fireEvent.click(bottomButton()!);
+    expect(el.scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
+    scrollTo(0);
+    expect(bottomButton()).toBeNull();
+  });
+
+  it("counts others' messages that arrive while you're away", async () => {
+    show();
+    scrollTo(-2000);
+    next.live = [msg("$live1"), msg("$live2"), msg("$new1")];
+    await act(async () => {
+      (client as unknown as EventEmitter).emit("Room.timelineReset", room);
+    });
+    expect(bottomButton()!.textContent).toBe("1 new message ↓");
+    next.live = [msg("$live1"), msg("$live2"), msg("$new1"), msg("$new2")];
+    await act(async () => {
+      (client as unknown as EventEmitter).emit("Room.timelineReset", room);
+    });
+    expect(bottomButton()!.textContent).toBe("2 new messages ↓");
+    // Your own (sent from another device, say) aren't news to you.
+    const mine = msg("$mine");
+    (mine as unknown as { getSender(): string }).getSender = () => "@me:hs";
+    next.live = [msg("$live1"), msg("$live2"), msg("$new1"), msg("$new2"), mine];
+    await act(async () => {
+      (client as unknown as EventEmitter).emit("Room.timelineReset", room);
+    });
+    expect(bottomButton()!.textContent).toBe("2 new messages ↓");
+    // Back at the bottom the count starts over.
+    scrollTo(0);
+    scrollTo(-2000);
+    expect(bottomButton()!.textContent).toBe("Jump to bottom ↓");
+  });
+
+  it("counts every message in a batch, even one ending in yours, and nothing that isn't a message", async () => {
+    show();
+    scrollTo(-2000);
+    const mine = msg("$mine");
+    (mine as unknown as { getSender(): string }).getSender = () => "@me:hs";
+    const topic = msg("$topic");
+    Object.assign(topic, { getType: () => "m.room.topic", isState: () => true, getContent: () => ({ topic: "t" }) });
+    next.live = [msg("$live1"), msg("$live2"), msg("$a"), topic, msg("$b"), mine];
+    await act(async () => {
+      (client as unknown as EventEmitter).emit("Room.timelineReset", room);
+    });
+    expect(bottomButton()!.textContent).toBe("2 new messages ↓");
+  });
+
+  it("counts nothing paged in from history on the way back to the present", async () => {
+    next.forward = [[msg("$more1"), msg("$more2")]];
+    show();
+    await jumpVia("Last week");
+    // Far from the bottom of what loads, so nothing more loads by itself
+    // (set quietly: you didn't scroll the live timeline).
+    const el = document.querySelector(".timeline-scroller") as HTMLElement;
+    Object.defineProperty(el, "clientHeight", { configurable: true, value: 500 });
+    Object.defineProperty(el, "scrollHeight", { configurable: true, value: 10_000 });
+    el.scrollTop = -2000;
+    await act(async () => lookups[0].resolve("$found"));
+    await flush();
+    expect(screen.queryByText("$more2")).toBeNull();
+    scrollTo(-2000);
+    // Near the bottom: the rest loads, and that's the present.
+    scrollTo(-200);
+    await flush();
+    await flush();
+    expect(screen.getByText("$more2")).toBeTruthy();
+    expect(latestButton()).toBeNull();
+    scrollTo(-2000);
+    expect(bottomButton()!.textContent).toBe("Jump to bottom ↓");
+  });
+
+  it("keeps the count until you reach the bottom, not just come near it", async () => {
+    show();
+    scrollTo(-2000);
+    next.live = [msg("$live1"), msg("$live2"), msg("$a")];
+    await act(async () => {
+      (client as unknown as EventEmitter).emit("Room.timelineReset", room);
+    });
+    scrollTo(-300);
+    scrollTo(-2000);
+    expect(bottomButton()!.textContent).toBe("1 new message ↓");
+  });
+});
+
