@@ -281,6 +281,10 @@ export class Security {
   private recheck() {
     for (const fn of this.checks) fn();
   }
+  /** Something outside the controller (setup) may have changed this device's trust. */
+  recheckTrust() {
+    this.recheck();
+  }
 
   /** Tell whether this device is verified: restoring starts when it becomes so. */
   setVerified(verified: boolean) {
@@ -289,7 +293,6 @@ export class Security {
     if (verified) void this.restore();
   }
 
-  /** Writes of the backup key by restore itself, whose announcements aren't new keys. */
   /** Per backup version, how many of restore's own writes of its key are in flight. */
   private readonly ownWrites = new Map<string, number>();
   private readonly ownWrite = {

@@ -30,7 +30,26 @@ export function cryptoCallbacksFor(getClient: () => MatrixClient): CryptoCallbac
       const k = unlocking.get(getClient());
       return k && keys[k[0]] ? [k[0], k[1] as Uint8Array<ArrayBuffer>] : null;
     },
+    // The SDK hands over a recovery key it has just created; it's kept (in
+    // memory) only while setting up, to store the secrets under it.
+    cacheSecretStorageKey: (keyId, _info, key) => {
+      const client = getClient();
+      if (settingUp.has(client)) unlocking.set(client, [keyId, key]);
+    },
   };
+}
+
+const settingUp = new WeakSet<MatrixClient>();
+
+/** Run `fn` with a newly created recovery key usable for storing secrets; forget it after. */
+export async function withNewRecoveryKey<T>(client: MatrixClient, fn: () => Promise<T>): Promise<T> {
+  settingUp.add(client);
+  try {
+    return await fn();
+  } finally {
+    settingUp.delete(client);
+    unlocking.delete(client);
+  }
 }
 
 const CROSS_SIGNING_SECRETS = ["m.cross_signing.master", "m.cross_signing.self_signing", "m.cross_signing.user_signing"];
