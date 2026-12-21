@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { KnownMembership } from "matrix-js-sdk";
 import { useClient, type RoomGroup, type RoomSummary } from "../matrix/hooks";
 import { previewText, timelineKind } from "../matrix/events";
@@ -106,6 +106,31 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onSignO
   );
 }
 
+// A row's message (a failure, "Link copied") lives outside the row, by room:
+// a section change moves the room to another list, remounting its row,
+// and the message must still show there.
+type Note = { text: string; error?: boolean };
+const notes = new Map<string, Note>();
+const noteListeners = new Set<() => void>();
+const noteTimers = new Map<string, ReturnType<typeof setTimeout>>();
+function setRoomNote(roomId: string, note: Note | null) {
+  clearTimeout(noteTimers.get(roomId));
+  noteTimers.delete(roomId);
+  if (note) notes.set(roomId, note);
+  else notes.delete(roomId);
+  if (note && !note.error) noteTimers.set(roomId, setTimeout(() => setRoomNote(roomId, null), 2500));
+  for (const l of noteListeners) l();
+}
+function useRoomNote(roomId: string): Note | null {
+  return useSyncExternalStore(
+    (l) => {
+      noteListeners.add(l);
+      return () => noteListeners.delete(l);
+    },
+    () => notes.get(roomId) ?? null,
+  );
+}
+
 function RoomRow({ summary, selected, onSelect }: { summary: RoomSummary; selected: boolean; onSelect(id: string): void }) {
   const client = useClient();
   const { room, unread, highlight } = summary;
@@ -114,7 +139,8 @@ function RoomRow({ summary, selected, onSelect }: { summary: RoomSummary; select
   const row = useRef<HTMLButtonElement>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [leaving, setLeaving] = useState(false);
-  const [note, setNote] = useState<{ text: string; error?: boolean } | null>(null);
+  const note = useRoomNote(room.roomId);
+  const setNote = (n: Note | null) => setRoomNote(room.roomId, n);
   const closeMenu = useCallback(() => setMenu(null), []);
 
   async function run(work: () => Promise<unknown>, failure: string, done?: string) {
@@ -155,12 +181,6 @@ function RoomRow({ summary, selected, onSelect }: { summary: RoomSummary; select
     );
     return list;
   }
-
-  useEffect(() => {
-    if (!note || note.error) return;
-    const t = setTimeout(() => setNote(null), 2500);
-    return () => clearTimeout(t);
-  }, [note]);
 
   return (
     <li>
