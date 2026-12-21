@@ -126,6 +126,12 @@ button.msg-file:disabled { cursor: progress; }
   box-shadow: 0 8px 24px -12px rgba(0, 0, 0, 0.45);
 }
 .msg:hover .msg-actions, .msg:focus-within .msg-actions { display: flex; }
+/* On a touchscreen, press and hold a message for its actions instead (no
+   hover there); the system's own long-press callout gives way to it. */
+@media (hover: none) {
+  .msg:hover .msg-actions, .msg:focus-within .msg-actions { display: none; }
+  .msg { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+}
 .msg-actions .icon-btn { width: 28px; height: 28px; }
 
 
