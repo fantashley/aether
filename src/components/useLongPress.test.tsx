@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
+import { createPortal } from "react-dom";
 import { LONG_PRESS_MS, useLongPress } from "./useLongPress";
+import { ContextMenu } from "./ContextMenu";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
@@ -66,6 +69,47 @@ describe("press and hold", () => {
   it("is for touch only: a mouse has hover and right-click", () => {
     const { onLongPress, msg } = setup();
     fireEvent.pointerDown(msg, { ...touch, pointerType: "mouse" });
+    act(() => vi.advanceTimersByTime(LONG_PRESS_MS * 2));
+    expect(onLongPress).not.toHaveBeenCalled();
+  });
+
+  it("the browser's own long-press menu event, arriving after ours opened, neither closes ours nor shows", () => {
+    function Msg() {
+      const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+      const handlers = useLongPress(setMenu);
+      return (
+        <div {...handlers} data-testid="msg">
+          <a href="#x">link</a>
+          {menu && <ContextMenu x={menu.x} y={menu.y} label="Message actions" items={[{ label: "Reply", onSelect: () => {} }]} onClose={() => setMenu(null)} />}
+        </div>
+      );
+    }
+    render(<Msg />);
+    const link = screen.getByText("link");
+    fireEvent.pointerDown(link, touch);
+    act(() => vi.advanceTimersByTime(LONG_PRESS_MS + 10));
+    expect(screen.getByRole("menu", { name: "Message actions" })).toBeTruthy();
+    const native = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    act(() => {
+      link.dispatchEvent(native);
+    });
+    expect(native.defaultPrevented).toBe(true);
+    expect(screen.getByRole("menu", { name: "Message actions" })).toBeTruthy();
+    // Once the touch is over, a right-click elsewhere closes it as usual.
+    fireEvent.pointerUp(link, touch);
+    act(() => vi.advanceTimersByTime(1000));
+    fireEvent.contextMenu(document.body);
+    expect(screen.queryByRole("menu", { name: "Message actions" })).toBeNull();
+  });
+
+  it("doesn't start on an overlay rendered elsewhere (a picker) though its events pass through", () => {
+    const onLongPress = vi.fn();
+    function Msg() {
+      const handlers = useLongPress(onLongPress);
+      return <div {...handlers}>{createPortal(<input aria-label="Search emoji" />, document.body)}</div>;
+    }
+    render(<Msg />);
+    fireEvent.pointerDown(screen.getByRole("textbox", { name: "Search emoji" }), touch);
     act(() => vi.advanceTimersByTime(LONG_PRESS_MS * 2));
     expect(onLongPress).not.toHaveBeenCalled();
   });

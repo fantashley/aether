@@ -18,13 +18,59 @@ export function useLongPress(onLongPress: (at: { x: number; y: number }) => void
     if (press.current) window.clearTimeout(press.current.timer);
     press.current = null;
   }, []);
-  useEffect(() => cancel, [cancel]);
+  // During a touch on the element (and a moment after), the browser's own
+  // long-press menu event is taken first, before anything else sees it: so
+  // it neither shows the system menu nor reads to our menu, open by then,
+  // as a press outside it.
+  const swallow = useRef<{ el: Element; off(): void; timer?: number } | null>(null);
+  const stopSwallowing = useCallback(() => {
+    swallow.current?.off();
+    swallow.current = null;
+  }, []);
+  const swallowFor = useCallback(
+    (el: Element) => {
+      stopSwallowing();
+      const onMenu = (e: Event) => {
+        if (!el.contains(e.target as Node)) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      };
+      document.addEventListener("contextmenu", onMenu, true);
+      const s: NonNullable<typeof swallow.current> = {
+        el,
+        off: () => {
+          window.clearTimeout(s.timer);
+          document.removeEventListener("contextmenu", onMenu, true);
+        },
+      };
+      swallow.current = s;
+    },
+    [stopSwallowing],
+  );
+  const release = useCallback(() => {
+    cancel();
+    const s = swallow.current;
+    if (s && s.timer === undefined) s.timer = window.setTimeout(stopSwallowing, 400);
+  }, [cancel, stopSwallowing]);
+  useEffect(
+    () => () => {
+      cancel();
+      stopSwallowing();
+    },
+    [cancel, stopSwallowing],
+  );
 
   const onPointerDown = useCallback(
     (e: ReactPointerEvent) => {
       fired.current = false;
       if (e.pointerType !== "touch" || !e.isPrimary) return;
+      // Only on the element's own content: not on overlays (a picker, a
+      // viewer) that React renders elsewhere in the page but that still
+      // pass their events up through it.
+      const el = e.currentTarget as Element;
+      if (!el.contains(e.target as Node)) return;
       cancel();
+      swallowFor(el);
       const x = e.clientX;
       const y = e.clientY;
       const timer = window.setTimeout(() => {
@@ -34,7 +80,7 @@ export function useLongPress(onLongPress: (at: { x: number; y: number }) => void
       }, LONG_PRESS_MS);
       press.current = { x, y, timer };
     },
-    [cancel, onLongPress],
+    [cancel, swallowFor, onLongPress],
   );
   const onPointerMove = useCallback(
     (e: ReactPointerEvent) => {
@@ -44,24 +90,18 @@ export function useLongPress(onLongPress: (at: { x: number; y: number }) => void
     [cancel],
   );
   // The tap that ends a hold isn't also a click on what's under it.
-  const onClickCapture = useCallback((e: { preventDefault(): void; stopPropagation(): void }) => {
-    if (!fired.current) return;
+  const onClickCapture = useCallback((e: { preventDefault(): void; stopPropagation(): void; target: EventTarget; currentTarget: EventTarget }) => {
+    if (!fired.current || !(e.currentTarget as Element).contains(e.target as Node)) return;
     fired.current = false;
     e.preventDefault();
     e.stopPropagation();
   }, []);
-  // The browser's own long-press menu (Android) gives way to ours.
-  const onContextMenu = useCallback((e: { preventDefault(): void; nativeEvent: Event }) => {
-    if ((e.nativeEvent as PointerEvent).pointerType === "touch" || press.current || fired.current) e.preventDefault();
-  }, []);
-
   return {
     onPointerDown,
     onPointerMove,
-    onPointerUp: cancel,
-    onPointerCancel: cancel,
-    onPointerLeave: cancel,
+    onPointerUp: release,
+    onPointerCancel: release,
+    onPointerLeave: release,
     onClickCapture,
-    onContextMenu,
   };
 }
