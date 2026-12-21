@@ -1,4 +1,5 @@
 import { ExploreSpace } from "./ExploreSpace";
+import { ExploreDirectory } from "./ExploreDirectory";
 import { createContext, useCallback, useContext, useMemo, useRef, useState, useSyncExternalStore, type LiHTMLAttributes } from "react";
 import { KnownMembership, type Room } from "matrix-js-sdk";
 import { useClient, type RoomGroup, type RoomSummary } from "../matrix/hooks";
@@ -130,12 +131,16 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onOpenP
       <header className="sidebar-head">
         <div className="sidebar-title">
           {current ? <span className="wordmark space-title" title={current.name}>{current.name}</span> : <span className="wordmark">Aether</span>}
-          {current && (
-            <button className="icon-btn" onClick={() => setExploring(true)} title="Explore rooms" aria-label="Explore rooms">
-              {/* A compass. */}
-              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" strokeWidth="1.8"/><path d="M15.5 8.5l-2 5-5 2 2-5z" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round"/></svg>
-            </button>
-          )}
+          {/* In a space, its rooms; at Home, your server's public rooms. */}
+          <button
+            className="icon-btn"
+            onClick={() => setExploring(true)}
+            title={current ? "Explore rooms" : "Explore public rooms"}
+            aria-label={current ? "Explore rooms" : "Explore public rooms"}
+          >
+            {/* A compass. */}
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" strokeWidth="1.8"/><path d="M15.5 8.5l-2 5-5 2 2-5z" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round"/></svg>
+          </button>
           <button className="icon-btn" onClick={() => setStarting("dm")} title="New conversation" aria-label="New conversation">
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round"/></svg>
           </button>
@@ -174,9 +179,9 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onOpenP
             {filter ? "No conversations match that filter." : current ? "You haven't joined any of this space's rooms yet." : "You're not in any rooms yet."}
           </p>
         )}
-        {!groups.length && !filter && current && (
+        {!groups.length && !filter && (
           <button className="btn btn-sm room-list-explore" onClick={() => setExploring(true)}>
-            Explore rooms
+            {current ? "Explore rooms" : "Explore public rooms"}
           </button>
         )}
       </div>
@@ -187,6 +192,15 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onOpenP
           // Another space chosen meanwhile gets a directory of its own.
           key={current.space.roomId}
           space={current.space}
+          onClose={() => setExploring(false)}
+          onOpen={(id) => {
+            setExploring(false);
+            onSelect(id);
+          }}
+        />
+      )}
+      {exploring && !current && (
+        <ExploreDirectory
           onClose={() => setExploring(false)}
           onOpen={(id) => {
             setExploring(false);
