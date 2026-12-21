@@ -79,6 +79,46 @@ describe("what notifies", () => {
 });
 
 describe("watching", () => {
+  function oneToOne(profile: Promise<{ displayname?: string }>) {
+    const w = world({ members: 2 });
+    Object.assign(w.client, { getProfileInfo: vi.fn(() => profile) });
+    Object.assign(w.room, {
+      name: "@friend:hs",
+      myUserId: ME,
+      currentState: { getStateEvents: () => null },
+      getCanonicalAlias: () => null,
+      getInvitedAndJoinedMemberCount: () => 2,
+      guessDMUserId: () => "@friend:hs",
+      getMember: () => null,
+    });
+    return w;
+  }
+
+  it("names a 1:1 for the person, waiting for their name to be looked up", async () => {
+    let answer!: (p: { displayname: string }) => void;
+    const w = oneToOne(new Promise((ok) => (answer = ok)));
+    const stop = watchNotifications(w.client, { isViewing: () => false, onOpen: () => {} });
+    w.live(msg({ sender: "@friend:hs" }));
+    expect(FakeNotification.shown).toHaveLength(0);
+    answer({ displayname: "Friend" });
+    await waitFor(() => expect(FakeNotification.shown).toHaveLength(1));
+    expect(FakeNotification.shown[0].title).toBe("Friend");
+    stop();
+  });
+
+  it("drops it if you open the room while the name is being looked up", async () => {
+    let answer!: (p: { displayname: string }) => void;
+    const w = oneToOne(new Promise((ok) => (answer = ok)));
+    let viewing = false;
+    const stop = watchNotifications(w.client, { isViewing: () => viewing, onOpen: () => {} });
+    w.live(msg({ sender: "@friend:hs", id: "$x" }));
+    viewing = true;
+    answer({ displayname: "Friend" });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(FakeNotification.shown).toHaveLength(0);
+    stop();
+  });
+
   it("shows one, named for the room and sender, and opens the room when clicked", () => {
     const w = world();
     const onOpen = vi.fn();

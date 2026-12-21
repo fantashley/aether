@@ -8,7 +8,7 @@ import {
   type MatrixEvent,
   type Room,
 } from "matrix-js-sdk";
-import { roomDisplayName } from "./roomName";
+import { settledRoomName } from "./roomName";
 import { previewText, senderName, timelineKind } from "./events";
 
 // Desktop notifications, as Element shows them: for new messages your push
@@ -75,26 +75,43 @@ export function watchNotifications(
   const waiting = new Map<MatrixEvent, () => void>();
   let stopped = false;
 
+  // Never let a notification problem reach the SDK's sync handling.
+  const report = (err: unknown) => console.warn("Couldn't show a notification", err);
   const show = (event: MatrixEvent, room: Room) => {
     try {
       display(event, room);
     } catch (err) {
-      // Never let a notification problem reach the SDK's sync handling.
-      console.warn("Couldn't show a notification", err);
+      report(err);
     }
   };
+
+  const viewing = (room: Room) => isViewing(room.roomId) && document.visibilityState === "visible" && document.hasFocus();
 
   const display = (event: MatrixEvent, room: Room) => {
     const id = event.getId();
     if (stopped || !id || seen.has(id) || !notificationsOn()) return;
     if (!shouldNotify(client, event, room)) return;
-    if (isViewing(room.roomId) && document.visibilityState === "visible" && document.hasFocus()) return;
+    if (viewing(room)) return;
     seen.add(id);
+    // A notification's title can't change once shown: while a 1:1's
+    // display name is being looked up, wait briefly for it, then check
+    // again that the notification is still wanted.
+    const title = settledRoomName(client, room);
+    if (typeof title === "string") return present(event, room, title);
+    title
+      .then((t) => {
+        if (stopped || !notificationsOn() || viewing(room)) return;
+        present(event, room, t);
+      })
+      .catch(report);
+  };
+
+  const present = (event: MatrixEvent, room: Room, title: string) => {
     const sender = senderName(room, event.getSender() ?? "");
     const direct = room.getJoinedMemberCount() <= 2;
     let n: Notification;
     try {
-      n = new Notification(roomDisplayName(client, room), {
+      n = new Notification(title, {
         body: direct ? previewText(event) : `${sender}: ${previewText(event)}`,
         tag: room.roomId, // One per room: a newer message replaces the older one.
       });
