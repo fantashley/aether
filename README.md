@@ -22,7 +22,7 @@ Aether only talks to homeservers over HTTPS. The one exception is a homeserver o
 
 `flake.nix` builds the static site as `packages.<system>.aether` (`nix build`), typechecking and running the tests on the way. You can serve its output with any static file server; it also has an overlay (`overlays.default`) and a dev shell with Node (`nix develop`).
 
-After changing `package-lock.json`, update `npmDepsHash` in `flake.nix` with `nix run nixpkgs#prefetch-npm-deps -- package-lock.json`. CI fails until you do.
+After changing `package-lock.json`, update `npmDepsHash` in `flake.nix` with `nix run nixpkgs#prefetch-npm-deps -- package-lock.json`. CI fails until you do. Renovate (see `renovate.json5`) updates the hash itself in its own pull requests.
 
 ## Tests
 
