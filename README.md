@@ -2,7 +2,11 @@
 
 A Matrix chat client with a focus on looks: five theme presets (Aether, Daylight, Moss, Rosewater, Graphite) and three message layouts (Bubbles, Cards, Compact), all switchable from **Appearance** in the bottom-left corner.
 
-Built with React, TypeScript, Vite and [matrix-js-sdk](https://github.com/matrix-org/matrix-js-sdk). A Tauri desktop wrapper is planned.
+Built with React, TypeScript, Vite and [matrix-js-sdk](https://github.com/matrix-org/matrix-js-sdk).
+
+## Install it as an app
+
+Aether is an installable web app. On a Mac, open it in Safari and choose **File → Add to Dock**. In Chrome or Edge, use **Install** in the address bar. It then opens in its own window, with its own icon. (Firefox doesn't install web apps on macOS.)
 
 ## Run it
 
@@ -37,13 +41,27 @@ CI runs the typecheck, tests and build on every pull request and on main.
 
 ## What works
 
-- Browser sign-in through the homeserver's OAuth 2.0 API (Matrix Authentication Service, matrix.org), with password and access-token sign-in as fallbacks; homeserver discovery
-- Room list grouped into invites, favorites, people, rooms and low priority, with unread badges and a filter
-- Timeline with day dividers, grouping, membership and room changes, scrolling back through history
-- Sending text, images and files; replies, reactions, deleting your own messages; typing notices and read receipts
-- Sanitized rich text, big emoji, authenticated media
+- **Signing in:** through the homeserver's OAuth 2.0 API (Matrix Authentication Service, matrix.org), with password and access-token sign-in as fallbacks; homeserver discovery
+- **Encryption:** end-to-end encrypted rooms; verifying this device with another session or the recovery key; setting up encryption and key backup for a new account; restoring message history from backup
+- **Room list:** grouped into invites, favorites, people, rooms and low priority, with unread badges and a filter. Right-click a room to favorite it, move it to low priority, mark it read, get notified for mentions only, copy its link or leave it. Drag the edge to resize the sidebar.
+- **Timeline:** day dividers, grouping, membership and room changes, scrolling back through history; each person in a 1:1 gets their own color
+- **Messages:**
+  - Sending text in Markdown, with code blocks and quotes, plus images and files
+  - Replies, quoting, editing and deleting your own messages
+  - Reactions with any emoji, with search, skin tones and recently used
+  - Typing notices and read receipts
+- **Images:** a viewer that fits them to the screen, with zoom to actual size and dragging to move around
+- **Rooms:** starting a chat or a room, members, room settings, searching messages
+- **Notifications:** desktop notifications for new messages
+- **Looks:** sanitized rich text, big emoji, authenticated media, five themes, three layouts
 
 ## Not yet
 
-- End-to-end encryption: encrypted rooms show placeholders and the composer is disabled
-- Editing, threads, spaces, notifications, the Tauri app
+See the [open issues](https://github.com/fantashley/aether/issues) and the [roadmap](https://github.com/fantashley/aether/issues/19). Among them:
+
+- Threads (modeled on Slack's)
+- Spaces
+- Linking to a message
+- Seeing a person's details
+- Reordering and resizing the room list's sections
+- Searching as you type
