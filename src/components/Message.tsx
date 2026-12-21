@@ -330,8 +330,10 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
         )}
         {eventId && <Reactions room={room} eventId={eventId} onToggle={react} />}
         {thread && <ThreadSummaryLine room={room} thread={thread} onOpen={() => onOpenThread!(thread.id)} />}
-        {readers && readers.length > 0 && <ReadReceipts room={room} readers={readers} />}
       </div>
+      {/* Its own row across the message, not in the text column: there it
+          sat at the column's edge, which in bubbles is mid-screen. */}
+      {readers && readers.length > 0 && <ReadReceipts room={room} readers={readers} />}
 
       {toolbar}
       {touchMenu && (

@@ -210,6 +210,9 @@ button.msg-file:disabled { cursor: progress; }
 /* ==== Bubbles ============================================================ */
 
 [data-layout="bubbles"] .msg { display: flex; align-items: flex-end; gap: 9px; margin-top: 12px; }
+/* Read receipts: a row of their own at the timeline's right edge (#212). */
+[data-layout="bubbles"] .msg { flex-wrap: wrap; row-gap: 2px; }
+[data-layout="bubbles"] .msg > .read-receipts { flex: 1 0 100%; margin-top: 0; }
 [data-layout="bubbles"] .msg.cont { margin-top: 3px; }
 [data-layout="bubbles"] .msg-gutter { width: 36px; flex: none; }
 [data-layout="bubbles"] .msg.cont .msg-gutter-time { display: none; }
@@ -264,6 +267,7 @@ button.msg-file:disabled { cursor: progress; }
 [data-layout="cards"] .msg-gutter { padding-top: 2px; }
 [data-layout="cards"] .msg-gutter-time { display: block; text-align: right; padding-top: 0.25em; font-size: 0.7em; }
 [data-layout="cards"] .msg-main { min-width: 0; }
+[data-layout="cards"] .msg > .read-receipts { grid-column: 1 / -1; }
 [data-layout="cards"] .msg-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 1px; }
 [data-layout="cards"] .msg-head .msg-sender { font-size: 1em; }
 [data-layout="cards"] .msg-image { max-width: min(100%, 420px); }
