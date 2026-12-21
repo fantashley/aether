@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { SyncState } from "matrix-js-sdk";
 import { useClient, useRoomList, useSyncState } from "../matrix/hooks";
 import { Splash } from "../App";
@@ -6,6 +6,7 @@ import { Sidebar } from "./Sidebar";
 import { RoomView } from "./RoomView";
 import { AppearancePanel } from "./AppearancePanel";
 import { SecurityBanner } from "./Security";
+import { watchNotifications } from "../matrix/notify";
 
 const LAST_ROOM_KEY = "aether.lastRoom";
 
@@ -19,6 +20,14 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
   useEffect(() => {
     if (roomId) localStorage.setItem(LAST_ROOM_KEY, roomId);
   }, [roomId]);
+
+  // Notifications skip the room on screen; clicking one opens its room.
+  const viewing = useRef(roomId);
+  viewing.current = roomId;
+  useEffect(
+    () => watchNotifications(client, { isViewing: (id) => viewing.current === id, onOpen: setRoomId }),
+    [client],
+  );
 
   if (sync === null || (sync !== SyncState.Prepared && sync !== SyncState.Syncing && sync !== SyncState.Catchup && sync !== SyncState.Reconnecting)) {
     // Sign-out stays reachable here: the sidebar's button isn't shown until the first sync.

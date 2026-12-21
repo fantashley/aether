@@ -1,6 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { LAYOUTS, THEMES, type Layout } from "../theme/themes";
 import { useAppearance } from "../theme/appearance";
+import { notificationsOn, notificationsSupported, setNotifications } from "../matrix/notify";
 
 export function AppearancePanel({ onClose }: { onClose(): void }) {
   const { theme, layout, textScale, update } = useAppearance();
@@ -23,6 +24,8 @@ export function AppearancePanel({ onClose }: { onClose(): void }) {
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
           </button>
         </header>
+
+        <NotificationSetting />
 
         <fieldset className="setting">
           <legend>Theme</legend>
@@ -124,5 +127,39 @@ function LayoutSketch({ id }: { id: Layout }) {
         </g>
       ))}
     </svg>
+  );
+}
+
+/** Whether the browser refuses notifications for this site. */
+const refused = () => typeof Notification !== "undefined" && Notification.permission === "denied";
+
+export function NotificationSetting() {
+  const supported = notificationsSupported();
+  const [on, setOn] = useState(notificationsOn);
+  // Shown after a refused attempt, and again later while it stays refused.
+  const [blocked, setBlocked] = useState(() => supported && refused() && localStorage.getItem("aether.notifications") !== null);
+  return (
+    <fieldset className="setting">
+      <legend>Notifications</legend>
+      {supported ? (
+        <label className="dialog-check">
+          <input
+            type="checkbox"
+            checked={on}
+            onChange={async (e) => {
+              // Read before awaiting: React puts a controlled checkbox back once this returns.
+              const wanted = e.target.checked;
+              const now = await setNotifications(wanted);
+              setOn(now);
+              setBlocked(wanted && !now && refused());
+            }}
+          />{" "}
+          Desktop notifications for messages your notification settings cover (direct messages and mentions, by default)
+        </label>
+      ) : (
+        <p className="muted">This browser can't show notifications from Aether.</p>
+      )}
+      {blocked && <p className="muted">Your browser blocks notifications for this site. Allow them in its site settings.</p>}
+    </fieldset>
   );
 }
