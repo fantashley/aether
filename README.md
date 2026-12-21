@@ -6,7 +6,7 @@ Built with React, TypeScript, Vite and [matrix-js-sdk](https://github.com/matrix
 
 ## Run it
 
-Needs Node 22 or newer (`.nvmrc` pins 24).
+Needs Node 22.22.2+ or 24.15+ (the test tools require it; `.nvmrc` pins 24, so `nvm use` gets a recent enough one).
 
 ```bash
 nvm use
@@ -17,6 +17,15 @@ npm run dev
 Then open http://localhost:5173 and sign in with a homeserver, username and password, or an access token.
 
 Aether only talks to homeservers over HTTPS. The one exception is a homeserver on your own machine (`localhost`, `127.0.0.1` or `[::1]`), which may use plain HTTP for development. If a domain's `.well-known/matrix/client` can't be fetched or is invalid, sign-in stops rather than guessing; enter the homeserver's full `https://` address instead.
+
+## Tests
+
+```bash
+npm test             # once
+npm run test:watch   # while working
+```
+
+CI runs the typecheck, tests and build on every pull request and on main.
 
 ## What works
 
