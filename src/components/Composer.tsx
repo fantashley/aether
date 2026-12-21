@@ -440,7 +440,22 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
       {uploading && <div className="composer-status">Uploading {uploading}…</div>}
       {error && <div className="composer-status form-error" role="alert">{error}</div>}
       <div className="composer">
-        <button className="icon-btn" onClick={() => file.current?.click()} aria-label="Attach a file" title="Attach a file" disabled={!!uploading || !!editing}>
+        <button
+          className="icon-btn"
+          onClick={() => file.current?.click()}
+          // Tapping it keeps the message box focused: on a phone, the keyboard
+          // closing (and the page moving) as the file menu opens would leave
+          // the menu where the button was, far up the screen (#120).
+          onPointerDown={(e) => {
+            if (document.activeElement === input.current) e.preventDefault();
+          }}
+          onMouseDown={(e) => {
+            if (document.activeElement === input.current) e.preventDefault();
+          }}
+          aria-label="Attach a file"
+          title="Attach a file"
+          disabled={!!uploading || !!editing}
+        >
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden><path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round"/></svg>
         </button>
         <input ref={file} type="file" hidden onChange={onFile} />
