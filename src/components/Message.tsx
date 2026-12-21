@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { EventStatus, EventType, MsgType, RelationType, type MatrixEvent, type Room } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
-import { downloadMxc, useMxcMedia } from "../matrix/media";
+import { downloadMxc, encryptedFileOf, useMxcMedia, type MediaSource } from "../matrix/media";
 import {
   colourSlot,
   formatTime,
@@ -293,14 +293,47 @@ function infoOf(content: Record<string, unknown>): Record<string, unknown> {
   return content.info && typeof content.info === "object" ? (content.info as Record<string, unknown>) : {};
 }
 
+/** The most of an encrypted image (thumbnail or original) fetched for an inline preview; more only when opened. */
+const MAX_ENCRYPTED_PREVIEW = 4 * 1024 * 1024;
+
+/**
+ * Where an attachment's original is: an mxc:// URI, or an encrypted file
+ * (with the type its event gives it). Undefined if the content has neither
+ * usable one.
+ */
+function originalOf(content: Record<string, unknown>): MediaSource | undefined {
+  if (typeof content.url === "string") return content.url;
+  const file = encryptedFileOf(content.file);
+  const mimetype = infoOf(content).mimetype;
+  return file ? { file, mimetype: typeof mimetype === "string" ? mimetype : undefined } : undefined;
+}
+
+/**
+ * What to show inline for an image: its thumbnail when it has a usable one,
+ * else the original; for an encrypted original, only when it's small enough
+ * (the server can't make thumbnails of ciphertext).
+ */
+function previewOf(content: Record<string, unknown>, original: MediaSource): MediaSource | null {
+  const info = infoOf(content);
+  if (typeof original === "string") {
+    // A thumbnail that isn't a valid mxc:// URI is ignored in favour of the original's thumbnail.
+    return typeof info.thumbnail_url === "string" && info.thumbnail_url.startsWith("mxc://") ? info.thumbnail_url : original;
+  }
+  const thumbFile = encryptedFileOf(info.thumbnail_file);
+  const thumbInfo = info.thumbnail_info && typeof info.thumbnail_info === "object" ? (info.thumbnail_info as Record<string, unknown>) : {};
+  if (thumbFile) {
+    return { file: thumbFile, mimetype: typeof thumbInfo.mimetype === "string" ? thumbInfo.mimetype : undefined };
+  }
+  const size = num(info.size);
+  return size !== undefined && size <= MAX_ENCRYPTED_PREVIEW ? original : null;
+}
+
 function ImageBody({ content }: { content: Record<string, unknown> }) {
   const client = useClient();
   const [viewing, setViewing] = useState(false);
   const info = infoOf(content);
-  const url = typeof content.url === "string" ? content.url : undefined;
-  // A thumbnail that isn't a valid mxc:// URI is ignored in favour of the original's thumbnail.
-  const thumbMxc =
-    typeof info.thumbnail_url === "string" && info.thumbnail_url.startsWith("mxc://") ? info.thumbnail_url : url;
+  const url = originalOf(content);
+  const preview = url ? previewOf(content, url) : null;
   const iw = num(info.w);
   const ih = num(info.h);
   const maxW = 360;
@@ -309,9 +342,16 @@ function ImageBody({ content }: { content: Record<string, unknown> }) {
   const w = iw ? Math.round(iw * scale) : undefined;
   const h = ih ? Math.round(ih * scale) : undefined;
   const alt = text(content.body, "Image");
-  const thumb = useMxcMedia(client, thumbMxc, "image", { width: 720, height: 640, method: "scale" });
+  // An encrypted preview is fetched only up to the limit, whatever the event claims its size is.
+  const thumb = useMxcMedia(
+    client,
+    preview,
+    "image",
+    { width: 720, height: 640, method: "scale" },
+    typeof preview === "string" ? undefined : MAX_ENCRYPTED_PREVIEW,
+  );
 
-  if (!url && content.file) return <p className="msg-muted">Encrypted image. Aether can't decrypt media yet.</p>;
+  if (!url && content.file) return <p className="msg-muted">This encrypted image's details are damaged, so it can't be shown.</p>;
   if (!url) return <p className="msg-muted">This image is missing its address, so it can't be shown.</p>;
   return (
     <>
@@ -322,7 +362,9 @@ function ImageBody({ content }: { content: Record<string, unknown> }) {
         aria-label={`View ${alt} full size`}
         style={{ width: w, aspectRatio: w && h ? `${w} / ${h}` : undefined }}
       >
-        {thumb.status === "ready" ? (
+        {!preview ? (
+          <span className="msg-image-failed">{alt}: large encrypted image. Open to view.</span>
+        ) : thumb.status === "ready" ? (
           <img src={thumb.url} alt={alt} onError={thumb.broken} />
         ) : thumb.status === "failed" ? (
           // Still clickable: the lightbox explains and offers a retry or download.
@@ -337,7 +379,7 @@ function ImageBody({ content }: { content: Record<string, unknown> }) {
 }
 
 /** The original image, fetched only once someone asks to see it, shown in place (never a new tab). */
-function Lightbox({ mxc, alt, onClose }: { mxc: string; alt: string; onClose(): void }) {
+function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string; onClose(): void }) {
   const client = useClient();
   const full = useMxcMedia(client, mxc, "image");
   const [download, setDownload] = useState<"idle" | "busy" | "failed">("idle");
@@ -408,7 +450,9 @@ function FileBody({ content }: { content: Record<string, unknown> }) {
     setState("busy");
     try {
       // Fetched on click only, and always as an inert download.
-      await downloadMxc(client, content.url, name);
+      const source = originalOf(content);
+      if (!source) throw new Error("no usable address");
+      await downloadMxc(client, source, name);
       setState("idle");
     } catch {
       setState("failed");

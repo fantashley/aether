@@ -15,6 +15,7 @@
     "@fontsource-variable/bricolage-grotesque": "^5.3.2",
     "@fontsource/atkinson-hyperlegible": "^5.3.1",
     "dompurify": "^3.5.2",
+    "matrix-encrypt-attachment": "^1.0.3",
     "matrix-js-sdk": "^45.4.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

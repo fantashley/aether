@@ -3,7 +3,7 @@ import { MsgType, type MatrixEvent, type Room } from "matrix-js-sdk";
 import type { RoomMessageEventContent } from "matrix-js-sdk/lib/@types/events";
 import { useClient } from "../matrix/hooks";
 import { previewText, senderName } from "../matrix/events";
-import { uploadFile } from "../matrix/media";
+import { uploadEncryptedFile, uploadFile } from "../matrix/media";
 
 interface Props {
   room: Room;
@@ -19,7 +19,6 @@ export function Composer({ room, replyTo, onCancelReply }: Props) {
   const input = useRef<HTMLTextAreaElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const typingSent = useRef(0);
-  const encrypted = room.hasEncryptionStateEvent();
 
   useEffect(() => {
     if (replyTo) input.current?.focus();
@@ -86,26 +85,25 @@ export function Composer({ room, replyTo, onCancelReply }: Props) {
     setUploading(f.name);
     try {
       // Nothing goes to the media repository in the clear from an encrypted
-      // room: by what the SDK knows of it, and by the room's state checked
-      // again right before uploading (it may have changed meanwhile). A
-      // failed check fails closed.
-      const sdkSays = await client.getCrypto()?.isEncryptionEnabledInRoom(room.roomId);
-      if (sdkSays || room.hasEncryptionStateEvent()) {
-        setError("Aether can't send attachments in encrypted rooms yet.");
-        return;
-      }
-      const content_uri = await uploadFile(client, f);
+      // room: by what the SDK knows of it, or by the room's state, checked
+      // again right before uploading (it may have changed meanwhile), the
+      // file is encrypted first. A failed check fails closed.
+      const crypto = client.getCrypto();
+      const sdkSays = await crypto?.isEncryptionEnabledInRoom(room.roomId);
+      const encrypt = !!sdkSays || room.hasEncryptionStateEvent();
+      if (encrypt && !crypto) throw new Error("encryption isn't running on this device");
+      const where = encrypt ? { file: await uploadEncryptedFile(client, f) } : { url: await uploadFile(client, f) };
       let content: RoomMessageEventContent;
       if (f.type.startsWith("image/")) {
         const dims = await imageSize(f).catch(() => null);
         content = {
           msgtype: MsgType.Image,
           body: f.name,
-          url: content_uri,
+          ...where,
           info: { mimetype: f.type, size: f.size, ...(dims ?? {}) },
-        };
+        } as RoomMessageEventContent;
       } else {
-        content = { msgtype: MsgType.File, body: f.name, url: content_uri, info: { mimetype: f.type, size: f.size } };
+        content = { msgtype: MsgType.File, body: f.name, ...where, info: { mimetype: f.type, size: f.size } } as RoomMessageEventContent;
       }
       await client.sendMessage(room.roomId, withReply(content));
       onCancelReply();
@@ -132,7 +130,7 @@ export function Composer({ room, replyTo, onCancelReply }: Props) {
       {uploading && <div className="composer-status">Uploading {uploading}…</div>}
       {error && <div className="composer-status form-error" role="alert">{error}</div>}
       <div className="composer">
-        <button className="icon-btn" onClick={() => file.current?.click()} aria-label="Attach a file" title={encrypted ? "Attachments in encrypted rooms aren't supported yet" : "Attach a file"} disabled={!!uploading || encrypted}>
+        <button className="icon-btn" onClick={() => file.current?.click()} aria-label="Attach a file" title="Attach a file" disabled={!!uploading}>
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden><path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round"/></svg>
         </button>
         <input ref={file} type="file" hidden onChange={onFile} />
