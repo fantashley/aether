@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { JoinRule, RoomStateEvent, type MatrixEvent, type Room, type RoomState } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
+import { encryptionUnavailable } from "../matrix/crypto";
 import {
   currentSettings,
   enableEncryption,
@@ -127,13 +128,17 @@ function NameAndTopic({ room }: { room: Room }) {
   const client = useClient();
   const now = currentSettings(room);
   const may = settingsPermissions(client, room);
-  // Edits start from the current values, and keep what you've typed if the
-  // room changes underneath.
-  const [name, setName] = useState(now.name);
-  const [topic, setTopic] = useState(now.topic);
+  // A field shows the room's current value until you edit it (null: not
+  // edited), so changes others make show up, and only what you edited is saved.
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
+  const [topicDraft, setTopicDraft] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
-  const changed = name.trim() !== now.name || topic.trim() !== now.topic;
+  const edits = {
+    ...(nameDraft !== null && nameDraft.trim() !== now.name ? { name: nameDraft } : {}),
+    ...(topicDraft !== null && topicDraft.trim() !== now.topic ? { topic: topicDraft } : {}),
+  };
+  const changed = Object.keys(edits).length > 0;
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -141,7 +146,9 @@ function NameAndTopic({ room }: { room: Room }) {
     setBusy(true);
     setMessage(null);
     try {
-      await saveNameAndTopic(client, room, { name, topic });
+      const sent = await saveNameAndTopic(client, room, edits);
+      if (sent.includes("name")) setNameDraft(null);
+      if (sent.includes("topic")) setTopicDraft(null);
       setMessage({ error: false, text: "Saved." });
     } catch (err) {
       setMessage({ error: true, text: describe(err, "save") });
@@ -163,11 +170,17 @@ function NameAndTopic({ room }: { room: Room }) {
     <form className="setting dialog-form" onSubmit={submit}>
       <label>
         Name
-        <input value={name} maxLength={MAX_NAME} onChange={(e) => setName(e.target.value)} disabled={!may.name || busy} />
+        <input value={nameDraft ?? now.name} maxLength={MAX_NAME} onChange={(e) => setNameDraft(e.target.value)} disabled={!may.name || busy} />
       </label>
       <label>
         Topic
-        <textarea value={topic} maxLength={MAX_TOPIC} rows={3} onChange={(e) => setTopic(e.target.value)} disabled={!may.topic || busy} />
+        <textarea
+          value={topicDraft ?? now.topic}
+          rows={3}
+          maxLength={MAX_TOPIC}
+          onChange={(e) => setTopicDraft(e.target.value)}
+          disabled={!may.topic || busy}
+        />
       </label>
       <div className="dialog-actions">
         <button className="btn btn-primary btn-sm" disabled={!changed || busy}>
@@ -188,6 +201,7 @@ function EncryptionSetting({ room }: { room: Room }) {
   const { encrypted } = currentSettings(room);
   const may = settingsPermissions(client, room).encryption;
   const isPublic = room.getJoinRule() === JoinRule.Public;
+  const cantEncrypt = encryptionUnavailable(client);
   const [sure, setSure] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -202,10 +216,15 @@ function EncryptionSetting({ room }: { room: Room }) {
       ) : (
         <>
           <p className="muted">
-            Messages here aren't encrypted. Once on, encryption can't be turned off, and people who join later
-            can't read what was sent before.
+            Messages here aren't encrypted. Encryption covers messages sent from then on; what's already been sent
+            stays unencrypted, visible as before. Once on, it can't be turned off.
             {isPublic && " Anyone can join this room, so encrypting it isn't recommended: it slows things down without keeping much private."}
           </p>
+          {cantEncrypt && (
+            <p className="form-error">
+              {cantEncrypt} Once encryption is on, you won't be able to send messages here from this device.
+            </p>
+          )}
           <label className="dialog-check">
             <input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} disabled={busy} /> I understand it
             can't be undone

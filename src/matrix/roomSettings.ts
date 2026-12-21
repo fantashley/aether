@@ -40,30 +40,45 @@ export const MAX_NAME = 255;
 export const MAX_TOPIC = 1000;
 
 /**
- * Save the name and topic, sending only what changed (and only what you
- * may change). Returns what was sent.
+ * Save the fields the person edited (others are left as they are), sending
+ * only those that differ from the room's. Every check (length, permission)
+ * runs for all of them before the first is sent, and permission is checked
+ * again before each send. Returns what was sent.
  */
 export async function saveNameAndTopic(
   client: MatrixClient,
   room: Room,
-  next: { name: string; topic: string },
+  edits: { name?: string; topic?: string },
 ): Promise<("name" | "topic")[]> {
   const now = currentSettings(room);
-  const may = settingsPermissions(client, room);
-  const name = next.name.trim();
-  const topic = next.topic.trim();
-  if (name.length > MAX_NAME) throw new SettingsError(`Names can be at most ${MAX_NAME} characters.`);
-  if (topic.length > MAX_TOPIC) throw new SettingsError(`Topics can be at most ${MAX_TOPIC} characters.`);
-  const sent: ("name" | "topic")[] = [];
-  if (name !== now.name) {
-    if (!may.name) throw new SettingsError("You can't change this room's name.");
-    await client.sendStateEvent(room.roomId, EventType.RoomName, { name }, "");
-    sent.push("name");
+  const changes: (
+    | { field: "name"; type: EventType.RoomName; content: { name: string } }
+    | { field: "topic"; type: EventType.RoomTopic; content: { topic: string } }
+  )[] = [];
+  if (edits.name !== undefined) {
+    const name = edits.name.trim();
+    if (name.length > MAX_NAME) throw new SettingsError(`Names can be at most ${MAX_NAME} characters.`);
+    if (name !== now.name) changes.push({ field: "name", type: EventType.RoomName, content: { name } });
   }
-  if (topic !== now.topic) {
-    if (!may.topic) throw new SettingsError("You can't change this room's topic.");
-    await client.sendStateEvent(room.roomId, EventType.RoomTopic, { topic }, "");
-    sent.push("topic");
+  if (edits.topic !== undefined) {
+    const topic = edits.topic.trim();
+    if (topic.length > MAX_TOPIC) throw new SettingsError(`Topics can be at most ${MAX_TOPIC} characters.`);
+    if (topic !== now.topic) changes.push({ field: "topic", type: EventType.RoomTopic, content: { topic } });
+  }
+  const refused = (field: "name" | "topic") => new SettingsError(`You can't change this room's ${field}.`);
+  const may = settingsPermissions(client, room);
+  for (const c of changes) if (!may[c.field]) throw refused(c.field);
+  const sent: ("name" | "topic")[] = [];
+  for (const c of changes) {
+    // Power can change while an earlier send is under way.
+    if (!settingsPermissions(client, room)[c.field]) {
+      throw new SettingsError(
+        sent.length ? `Saved the ${sent.join(" and ")}, but you can no longer change the ${c.field}.` : refused(c.field).message,
+      );
+    }
+    if (c.field === "name") await client.sendStateEvent(room.roomId, c.type, c.content, "");
+    else await client.sendStateEvent(room.roomId, c.type, c.content, "");
+    sent.push(c.field);
   }
   return sent;
 }
@@ -79,6 +94,7 @@ export async function setRoomAvatar(client: MatrixClient, room: Room, file: File
   if (!isSafeImageType(file.type)) throw new SettingsError("Pick a PNG, JPEG, GIF, WebP, AVIF or BMP image.");
   if (file.size > MAX_AVATAR_BYTES) throw new SettingsError("Pick an image of 10 MB or less.");
   const url = await uploadFile(client, file);
+  if (!settingsPermissions(client, room).avatar) throw new SettingsError("You can no longer change this room's picture.");
   await client.sendStateEvent(room.roomId, EventType.RoomAvatar, { url, info: { mimetype: file.type, size: file.size } }, "");
 }
 

@@ -10,7 +10,7 @@ import {
   SettingsError,
 } from "./roomSettings";
 
-function world(opts: { state?: Record<string, Record<string, unknown>>; may?: string[]; encrypted?: boolean } = {}) {
+export function world(opts: { state?: Record<string, Record<string, unknown>>; may?: string[]; encrypted?: boolean } = {}) {
   const state = opts.state ?? { "m.room.name": { name: "Old" }, "m.room.topic": { topic: "Old topic" } };
   const may = new Set(opts.may ?? ["m.room.name", "m.room.topic", "m.room.avatar", "m.room.encryption"]);
   const room = {
@@ -25,7 +25,7 @@ function world(opts: { state?: Record<string, Record<string, unknown>>; may?: st
     sendStateEvent: vi.fn(async () => ({ event_id: "$s" })),
     http: { authedRequest: vi.fn(async () => ({ content_uri: "mxc://hs/pic" })) },
   } as unknown as MatrixClient;
-  return { room, client };
+  return { room, client, state, may };
 }
 
 describe("reading", () => {
@@ -41,6 +41,30 @@ describe("name and topic", () => {
     expect(await saveNameAndTopic(client, room, { name: " Old ", topic: "New topic " })).toEqual(["topic"]);
     expect(client.sendStateEvent).toHaveBeenCalledTimes(1);
     expect(client.sendStateEvent).toHaveBeenCalledWith("!r", "m.room.topic", { topic: "New topic" }, "");
+  });
+
+  it("leaves fields you didn't edit alone, even ones it couldn't save", async () => {
+    const { room, client } = world({ state: { "m.room.name": { name: "Old" }, "m.room.topic": { topic: "x".repeat(5000) } }, may: ["m.room.name"] });
+    expect(await saveNameAndTopic(client, room, { name: "New" })).toEqual(["name"]);
+    expect(client.sendStateEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks every change before sending the first", async () => {
+    const { room, client } = world({ may: ["m.room.name"] });
+    await expect(saveNameAndTopic(client, room, { name: "New", topic: "New topic" })).rejects.toThrow("topic");
+    expect(client.sendStateEvent).not.toHaveBeenCalled();
+  });
+
+  it("checks permission again before each send, saying what was saved", async () => {
+    const w = world();
+    vi.mocked(w.client.sendStateEvent).mockImplementationOnce(async () => {
+      w.may.delete("m.room.topic"); // Demoted meanwhile.
+      return { event_id: "$n" };
+    });
+    await expect(saveNameAndTopic(w.client, w.room, { name: "New", topic: "New topic" })).rejects.toThrow(
+      "Saved the name, but you can no longer change the topic.",
+    );
+    expect(w.client.sendStateEvent).toHaveBeenCalledTimes(1);
   });
 
   it("refuses a change you may not make, or one too long, before sending anything", async () => {
@@ -74,6 +98,16 @@ describe("picture", () => {
     await expect(removeRoomAvatar(no.client, no.room)).rejects.toBeInstanceOf(SettingsError);
     expect(client.http.authedRequest).not.toHaveBeenCalled();
     expect(no.client.http.authedRequest).not.toHaveBeenCalled();
+  });
+
+  it("doesn't use the upload if permission went while uploading", async () => {
+    const w = world();
+    vi.mocked(w.client.http.authedRequest).mockImplementationOnce(async () => {
+      w.may.delete("m.room.avatar");
+      return { content_uri: "mxc://hs/pic" };
+    });
+    await expect(setRoomAvatar(w.client, w.room, png())).rejects.toBeInstanceOf(SettingsError);
+    expect(w.client.sendStateEvent).not.toHaveBeenCalled();
   });
 
   it("removes it with empty content", async () => {
