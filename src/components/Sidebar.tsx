@@ -4,6 +4,7 @@ import { useClient, type RoomGroup, type RoomSummary } from "../matrix/hooks";
 import { previewText, timelineKind } from "../matrix/events";
 import { Avatar, RoomAvatar } from "./Avatar";
 import { ErrorBoundary } from "./ErrorBoundary";
+import { NewChat } from "./NewChat";
 
 const GROUP_TITLES: Record<RoomGroup, string> = {
   invites: "Invites",
@@ -27,6 +28,7 @@ interface Props {
 export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onSignOut, accountUrl }: Props) {
   const client = useClient();
   const [filter, setFilter] = useState("");
+  const [starting, setStarting] = useState(false);
   const me = client.getUser(client.getUserId()!);
 
   const groups = useMemo(() => {
@@ -38,7 +40,12 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onSignO
   return (
     <nav className="sidebar" aria-label="Conversations">
       <header className="sidebar-head">
-        <span className="wordmark">Aether</span>
+        <div className="sidebar-title">
+          <span className="wordmark">Aether</span>
+          <button className="icon-btn" onClick={() => setStarting(true)} title="New conversation" aria-label="New conversation">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round"/></svg>
+          </button>
+        </div>
         <input
           className="search"
           type="search"
@@ -64,6 +71,16 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onSignO
         ))}
         {!groups.length && <p className="room-list-empty">{filter ? "No conversations match that filter." : "You're not in any rooms yet."}</p>}
       </div>
+
+      {starting && (
+        <NewChat
+          onClose={() => setStarting(false)}
+          onDone={(id) => {
+            setStarting(false);
+            onSelect(id);
+          }}
+        />
+      )}
 
       <footer className="sidebar-foot">
         <Avatar id={client.getUserId()!} name={me?.displayName ?? client.getUserId()!} mxc={me?.avatarUrl} size={32} />
