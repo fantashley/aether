@@ -187,7 +187,10 @@ export function SetupDialog({
         {state.step === "done" && (
           <>
             <p>Encryption is set up, and this device is verified.</p>
-            {state.backup !== "existing" && (
+            {state.backup === "unknown" && (
+              <p className="muted">Aether couldn't check whether your message keys are backed up.</p>
+            )}
+            {state.backup === "none" && (
               <p className="muted">
                 Your message keys aren't backed up to your homeserver: on a new device you'll read only messages sent
                 after you verify it. Aether can't turn key backup on yet; Element can.

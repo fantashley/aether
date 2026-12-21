@@ -231,14 +231,20 @@ describe("an interrupted setup", () => {
     });
   }
 
-  it("won't resume when the key can't be checked (no mac)", async () => {
-    const w = interrupted(1);
-    delete w.data["m.secret_storage.key.new"].mac;
-    const f = fake(w);
-    expect(await setupStatus(f.client)).toBe("none");
-    await expect(setUpEncryption(f.client, OTHER)).rejects.toBeInstanceOf(SetupError);
-    expect(f.crypto.bootstrapSecretStorage).not.toHaveBeenCalled();
-  });
+  for (const [what, change] of [
+    ["no mac", (d: Record<string, unknown>) => delete d.mac],
+    ["an empty mac", (d: Record<string, unknown>) => (d.mac = "")],
+    ["an empty iv", (d: Record<string, unknown>) => (d.iv = "")],
+  ] as const) {
+    it(`won't resume when the key can't be checked (${what})`, async () => {
+      const w = interrupted(1);
+      change(w.data["m.secret_storage.key.new"]);
+      const f = fake(w);
+      expect(await setupStatus(f.client)).toBe("none");
+      await expect(setUpEncryption(f.client, OTHER)).rejects.toBeInstanceOf(SetupError);
+      expect(f.crypto.bootstrapSecretStorage).not.toHaveBeenCalled();
+    });
+  }
 
   it("won't resume with a different key", async () => {
     const w = interrupted(1);

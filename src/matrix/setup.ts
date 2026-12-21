@@ -71,8 +71,10 @@ async function readAccount(client: MatrixClient): Promise<Account> {
   let secretsStored = false;
   if (defaultKeyId) {
     const info = await freshAccountData(client, `m.secret_storage.key.${defaultKeyId}`);
-    // Without iv and mac the SDK's checkKey accepts any key, so such a key can't be confirmed.
-    if (info?.algorithm === "m.secret_storage.v1.aes-hmac-sha2" && typeof info.iv === "string" && typeof info.mac === "string") {
+    // Without iv and mac (non-empty: the SDK tests `if (info.mac)`) checkKey accepts any key,
+    // so such a key can't be confirmed.
+    const filled = (v: unknown) => typeof v === "string" && v.length > 0;
+    if (info?.algorithm === "m.secret_storage.v1.aes-hmac-sha2" && filled(info.iv) && filled(info.mac)) {
       defaultKeyInfo = info as unknown as SecretStorageKeyDescriptionAesV1;
     }
     const secrets = await Promise.all(CROSS_SIGNING_SECRETS.map((t) => freshAccountData(client, t)));
