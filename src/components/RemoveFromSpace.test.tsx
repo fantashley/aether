@@ -58,7 +58,7 @@ describe("removing a room from the chosen space", () => {
   it("empties its link, from the room's menu", async () => {
     const { client } = setup({ space: true });
     menu("direct");
-    await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Remove from Work" })));
+    await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Remove from space “Work”" })));
     expect(client.sendStateEvent).toHaveBeenCalledWith("!work", "m.space.child", {}, "!direct");
   });
 
@@ -79,7 +79,7 @@ describe("removing a room from the chosen space", () => {
   it("says so when it can't", async () => {
     setup({ space: true, fail: true });
     menu("direct");
-    await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Remove from Work" })));
+    await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Remove from space “Work”" })));
     expect(screen.getByText("Couldn't remove it from Work. Try again.")).toBeTruthy();
   });
 });

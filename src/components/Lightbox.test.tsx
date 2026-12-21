@@ -211,7 +211,8 @@ describe("swiping the image away (#150)", () => {
       fireEvent.pointerDown(img, { ...touch, pointerId: 1, clientX: 200, clientY: 200 });
       fireEvent.pointerMove(s, { ...touch, pointerId: 1, clientX: 200, clientY: 300 });
       expect(s.style.transform).toBe("translateY(100px)");
-      fireEvent.pointerDown(img, { ...touch, pointerId: 2, clientX: 250, clientY: 400 });
+      // On the backdrop the swipe uncovered.
+      fireEvent.pointerDown(screen.getByRole("dialog"), { ...touch, pointerId: 2, clientX: 250, clientY: 40 });
       expect(s.style.transform).toBe("");
       expect((screen.getByRole("dialog") as HTMLElement).style.getPropertyValue("--swipe-fade")).toBe("");
       fireEvent.pointerMove(s, { ...touch, pointerId: 1, clientX: 200, clientY: 600 });
