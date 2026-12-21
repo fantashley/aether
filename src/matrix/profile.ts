@@ -84,6 +84,9 @@ export function refreshProfile(client: MatrixClient): Promise<void> {
   const store = storeFor(client);
   const read = ++store.reads;
   const writes = store.writes;
+  // This read replaces any retry still waiting.
+  if (store.retry) clearTimeout(store.retry);
+  store.retry = null;
   return client.getProfileInfo(client.getUserId()!).then(
     (p) => {
       if (read !== store.reads || writes !== store.writes) return;
