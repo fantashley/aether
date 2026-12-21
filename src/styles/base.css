@@ -32,6 +32,8 @@ html { height: var(--app-height, 100dvh); overflow: hidden; overscroll-behavior:
    top edge (--app-height), and the keyboard covers the home indicator, so
    nothing keeps clear of that. */
 html.keyboard-open { --safe-bottom: 0px; }
+/* Where iOS has panned the visible part down, the app follows it. */
+html.keyboard-open #root { transform: translateY(var(--app-offset, 0px)); }
 body { overflow: hidden; padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left); }
 #root { overflow-y: auto; overscroll-behavior: contain; }
 

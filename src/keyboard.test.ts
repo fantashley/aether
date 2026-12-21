@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { fitToKeyboard, KEYBOARD_MIN } from "./keyboard";
 
 function fakeWindow(height = 800) {
-  const vv = Object.assign(new EventTarget(), { height, scale: 1 });
+  const vv = Object.assign(new EventTarget(), { height, scale: 1, offsetTop: 0 });
   const win = { innerHeight: height, scrollY: 0, scrollTo: vi.fn(), visualViewport: vv };
   const root = document.createElement("html");
   return { vv, win, root };
@@ -37,6 +37,26 @@ describe("fitting the app above the keyboard", () => {
     vv.dispatchEvent(new Event("resize"));
     expect(root.classList.contains("keyboard-open")).toBe(false);
     expect(win.scrollTo).not.toHaveBeenCalled();
+  });
+
+  it("follows the visible part when iOS pans it down with the page unscrolled", () => {
+    const { vv, win, root } = fakeWindow();
+    fitToKeyboard(win, root);
+    vv.height = 460;
+    vv.offsetTop = 140;
+    vv.dispatchEvent(new Event("resize"));
+    expect(win.scrollTo).toHaveBeenCalledWith(0, 0);
+    expect(root.style.getPropertyValue("--app-offset")).toBe("140px");
+    // Panned back (or further) by a later scroll.
+    win.scrollTo.mockClear();
+    vv.offsetTop = 60;
+    vv.dispatchEvent(new Event("scroll"));
+    expect(win.scrollTo).toHaveBeenCalledWith(0, 0);
+    expect(root.style.getPropertyValue("--app-offset")).toBe("60px");
+    vv.offsetTop = 0;
+    vv.height = 800;
+    vv.dispatchEvent(new Event("resize"));
+    expect(root.style.getPropertyValue("--app-offset")).toBe("");
   });
 
   it("undoes a later scroll while it stays open", () => {

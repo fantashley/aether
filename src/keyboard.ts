@@ -12,7 +12,7 @@ interface ViewportWindow {
   innerHeight: number;
   scrollY: number;
   scrollTo(x: number, y: number): void;
-  visualViewport?: (EventTarget & { height: number; scale: number }) | null;
+  visualViewport?: (EventTarget & { height: number; scale: number; offsetTop: number }) | null;
 }
 
 /** Keep the app inside the visible viewport while the keyboard is open. Returns a function that stops. */
@@ -25,9 +25,14 @@ export function fitToKeyboard(win: ViewportWindow = window, root: HTMLElement = 
     root.classList.toggle("keyboard-open", open);
     if (open) {
       root.style.setProperty("--app-height", `${Math.round(vv.height)}px`);
-      if (win.scrollY !== 0) win.scrollTo(0, 0);
+      // iOS may scroll the page, or pan the visible part down within it
+      // (offsetTop) with the page unscrolled: undo either.
+      if (win.scrollY !== 0 || vv.offsetTop !== 0) win.scrollTo(0, 0);
+      // Where the visible part still starts lower down, the app follows it.
+      root.style.setProperty("--app-offset", `${Math.max(0, Math.round(vv.offsetTop))}px`);
     } else {
       root.style.removeProperty("--app-height");
+      root.style.removeProperty("--app-offset");
     }
   };
   vv.addEventListener("resize", apply);
@@ -38,5 +43,6 @@ export function fitToKeyboard(win: ViewportWindow = window, root: HTMLElement = 
     vv.removeEventListener("scroll", apply);
     root.classList.remove("keyboard-open");
     root.style.removeProperty("--app-height");
+    root.style.removeProperty("--app-offset");
   };
 }
