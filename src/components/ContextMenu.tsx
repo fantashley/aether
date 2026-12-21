@@ -8,6 +8,8 @@ export interface MenuItem {
   danger?: boolean;
   /** Draw a line above this item. */
   separator?: boolean;
+  /** One of a set of choices: whether it's the one chosen. */
+  checked?: boolean;
 }
 
 interface Props {
@@ -39,7 +41,7 @@ export function ContextMenu({ x, y, label, items, onClose, returnFocus }: Props)
       left: Math.max(minLeft, Math.min(x, maxRight - w)),
       top: Math.max(minTop, y + h > maxBottom ? y - h : y),
     });
-    el.querySelector<HTMLButtonElement>("[role=menuitem]")?.focus();
+    el.querySelector<HTMLButtonElement>("[role^=menuitem]")?.focus();
   }, [x, y]);
 
   useEffect(() => {
@@ -60,7 +62,7 @@ export function ContextMenu({ x, y, label, items, onClose, returnFocus }: Props)
   }, [onClose]);
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
-    const buttons = [...(box.current?.querySelectorAll<HTMLButtonElement>("[role=menuitem]") ?? [])];
+    const buttons = [...(box.current?.querySelectorAll<HTMLButtonElement>("[role^=menuitem]") ?? [])];
     const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
     const go = (n: number) => buttons[(n + buttons.length) % buttons.length]?.focus();
     if (e.key === "ArrowDown") go(i + 1);
@@ -81,7 +83,8 @@ export function ContextMenu({ x, y, label, items, onClose, returnFocus }: Props)
         <button
           key={item.label}
           type="button"
-          role="menuitem"
+          role={item.checked === undefined ? "menuitem" : "menuitemradio"}
+          aria-checked={item.checked}
           tabIndex={-1}
           className={`${item.danger ? "danger" : ""} ${item.separator ? "separated" : ""}`}
           onClick={() => {
@@ -89,6 +92,7 @@ export function ContextMenu({ x, y, label, items, onClose, returnFocus }: Props)
             item.onSelect();
           }}
         >
+          {item.checked !== undefined && <span className="menu-check" aria-hidden>{item.checked ? "✓" : ""}</span>}
           {item.label}
         </button>
       ))}

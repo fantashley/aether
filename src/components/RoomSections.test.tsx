@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useRef } from "react";
 import type { MatrixClient } from "matrix-js-sdk";
 import { ClientContext } from "../matrix/hooks";
-import { MIN_SECTION_HEIGHT, SectionDivider, parsePrefs, useSectionPrefs } from "./RoomSections";
+import { MIN_SECTION_HEIGHT, MOVABLE, SectionDivider, parseOrder, parsePrefs, stepsPast, useSectionOrder, useSectionPrefs } from "./RoomSections";
 import { RoomSection } from "./Sidebar";
 
 beforeEach(() => localStorage.clear());
@@ -97,15 +97,28 @@ describe("remembered settings", () => {
 });
 
 describe("collapsing a section", () => {
-  function section(props: { filtering?: boolean; collapsed?: boolean; onChange?: (c: unknown) => void } = {}) {
+  function section(
+    props: {
+      filtering?: boolean;
+      collapsed?: boolean;
+      sort?: "name";
+      onChange?: (c: unknown) => void;
+      onMove?: (by: -1 | 1) => void;
+      canMoveUp?: boolean;
+      canMoveDown?: boolean;
+    } = {},
+  ) {
     return render(
       <ClientContext.Provider value={{} as MatrixClient}>
         <RoomSection
           group="people"
           items={[]}
-          pref={{ collapsed: props.collapsed }}
+          pref={{ collapsed: props.collapsed, sort: props.sort }}
           filtering={!!props.filtering}
           onChange={props.onChange ?? (() => {})}
+          onMove={props.onMove}
+          canMoveUp={props.canMoveUp}
+          canMoveDown={props.canMoveDown}
           selectedId={null}
           onSelect={() => {}}
         />
@@ -116,18 +129,94 @@ describe("collapsing a section", () => {
   it("toggles from its heading, and shows everything while filtering", () => {
     const onChange = vi.fn();
     section({ onChange });
-    const toggle = screen.getByRole("button", { name: "People" });
+    const toggle = screen.getByRole("button", { name: /^People$/ });
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(toggle);
     expect(onChange).toHaveBeenCalledWith({ collapsed: true });
     cleanup();
     section({ collapsed: true });
-    expect(screen.getByRole("button", { name: "People" }).getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByRole("button", { name: /^People$/ }).getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByRole("list")).toBeNull();
     cleanup();
     section({ collapsed: true, filtering: true });
     expect(screen.getByRole("list")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "People" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: /^People$/ }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByRole("separator")).toBeNull();
+  });
+});
+
+describe("a section's options", () => {
+  function open(props: Parameters<typeof RoomSection>[0]) {
+    render(
+      <ClientContext.Provider value={{} as MatrixClient}>
+        <RoomSection {...props} />
+      </ClientContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "People options" }));
+  }
+  const base = { group: "people" as const, items: [], pref: {}, filtering: false, onChange: () => {}, selectedId: null, onSelect: () => {} };
+
+  it("chooses how it's sorted, showing which is chosen", () => {
+    const onChange = vi.fn();
+    open({ ...base, onChange });
+    expect(screen.getByRole("menuitemradio", { name: /Sort by activity/ }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Sort A to Z/ }));
+    expect(onChange).toHaveBeenCalledWith({ sort: "name" });
+    cleanup();
+    open({ ...base, pref: { sort: "name" }, onChange });
+    expect(screen.getByRole("menuitemradio", { name: /Sort A to Z/ }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Sort by activity/ }));
+    expect(onChange).toHaveBeenLastCalledWith({ sort: undefined });
+  });
+
+  it("moves the section, offering only the ways it can go", () => {
+    const onMove = vi.fn();
+    open({ ...base, onMove, canMoveUp: false, canMoveDown: true });
+    expect(screen.queryByRole("menuitem", { name: "Move section up" })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Move section down" }));
+    expect(onMove).toHaveBeenCalledWith(1);
+  });
+});
+
+describe("section order", () => {
+  it("keeps each movable section once, adding any missing at the end", () => {
+    expect(parseOrder('["rooms","favorites","rooms","invites","bogus"]')).toEqual(["rooms", "favorites", "people", "low"]);
+    expect(parseOrder('["low","people"]')).toEqual(["low", "people", "favorites", "rooms"]);
+    expect(parseOrder("nope")).toEqual(MOVABLE);
+    expect(parseOrder(null)).toEqual(MOVABLE);
+  });
+
+  function Order() {
+    const [order, move] = useSectionOrder();
+    return (
+      <>
+        <p data-testid="order">{order.join(",")}</p>
+        <button onClick={() => move("rooms", -1)}>rooms up</button>
+        <button onClick={() => move("favorites", -1)}>favorites up</button>
+      </>
+    );
+  }
+
+  it("moves a section, keeps Invites on top, and remembers it", () => {
+    render(<Order />);
+    expect(screen.getByTestId("order").textContent).toBe("invites,favorites,people,rooms,low");
+    fireEvent.click(screen.getByText("rooms up"));
+    expect(screen.getByTestId("order").textContent).toBe("invites,favorites,rooms,people,low");
+    fireEvent.click(screen.getByText("favorites up"));
+    expect(screen.getByTestId("order").textContent).toBe("invites,favorites,rooms,people,low");
+    cleanup();
+    render(<Order />);
+    expect(screen.getByTestId("order").textContent).toBe("invites,favorites,rooms,people,low");
+  });
+});
+
+describe("moving among the sections shown", () => {
+  const order = ["invites", "favorites", "people", "rooms", "low"] as const;
+  it("steps over sections with nothing to show", () => {
+    // No People here (say, in a space): Rooms moves up past Favorites in two steps.
+    expect(stepsPast([...order], ["favorites", "rooms", "low"], "rooms", -1)).toBe(2);
+    expect(stepsPast([...order], ["favorites", "rooms", "low"], "rooms", 1)).toBe(1);
+    expect(stepsPast([...order], ["favorites", "rooms", "low"], "favorites", -1)).toBe(0);
+    expect(stepsPast([...order], ["favorites", "rooms", "low"], "low", 1)).toBe(0);
   });
 });

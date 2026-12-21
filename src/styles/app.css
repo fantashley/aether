@@ -119,6 +119,13 @@ body.resizing { cursor: col-resize; user-select: none; }
   border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
 }
 .room-group-chevron { flex: none; transition: transform 120ms ease-out; }
+.room-group-title { display: flex; align-items: center; gap: 4px; }
+.room-group-toggle { flex: 1; min-width: 0; }
+/* The section's options: shown on hover or focus (always on touchscreens). */
+.room-group-more { width: 22px; height: 22px; opacity: 0; }
+.room-group-title:hover .room-group-more, .room-group-more:focus-visible, .room-group-more[aria-expanded="true"] { opacity: 1; }
+@media (hover: none) { .room-group-more { opacity: 1; } }
+.menu-check { display: inline-block; width: 1.2em; }
 .room-group.collapsed .room-group-chevron { transform: rotate(-90deg); }
 .room-group-unread {
   margin-left: auto; padding: 0 7px; border-radius: 999px; font-size: 11px; line-height: 18px;
