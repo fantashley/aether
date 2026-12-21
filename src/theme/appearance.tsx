@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { BODY_FONTS, DISPLAY_FONTS, THEMES, fontChoice, type Layout, type Theme } from "./themes";
+import { BODY_FONTS, CODE_FONTS, DISPLAY_FONTS, THEMES, fontStack, type Layout, type Theme } from "./themes";
 
 const STORAGE_KEY = "aether.appearance";
 
@@ -7,12 +7,27 @@ export interface Appearance {
   themeId: string;
   layout: Layout;
   textScale: number; // 0.9 – 1.2
-  /** Ids from DISPLAY_FONTS and BODY_FONTS. */
+  /** Ids from DISPLAY_FONTS, BODY_FONTS and CODE_FONTS, or CUSTOM_FONT. */
   displayFont: string;
   bodyFont: string;
+  codeFont: string;
+  /** The names of fonts of your own, for CUSTOM_FONT. */
+  customDisplayFont: string;
+  customBodyFont: string;
+  customCodeFont: string;
 }
 
-const DEFAULTS: Appearance = { themeId: "aether", layout: "bubbles", textScale: 1, displayFont: DISPLAY_FONTS[0].id, bodyFont: BODY_FONTS[0].id };
+const DEFAULTS: Appearance = {
+  themeId: "aether",
+  layout: "bubbles",
+  textScale: 1,
+  displayFont: DISPLAY_FONTS[0].id,
+  bodyFont: BODY_FONTS[0].id,
+  codeFont: CODE_FONTS[0].id,
+  customDisplayFont: "",
+  customBodyFont: "",
+  customCodeFont: "",
+};
 
 interface AppearanceContextValue extends Appearance {
   theme: Theme;
@@ -40,8 +55,9 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const root = document.documentElement;
     for (const [k, v] of Object.entries(theme.vars)) root.style.setProperty(k, v);
-    root.style.setProperty("--font-display", fontChoice(DISPLAY_FONTS, appearance.displayFont).stack);
-    root.style.setProperty("--font-body", fontChoice(BODY_FONTS, appearance.bodyFont).stack);
+    root.style.setProperty("--font-display", fontStack(DISPLAY_FONTS, appearance.displayFont, appearance.customDisplayFont));
+    root.style.setProperty("--font-body", fontStack(BODY_FONTS, appearance.bodyFont, appearance.customBodyFont));
+    root.style.setProperty("--font-code", fontStack(CODE_FONTS, appearance.codeFont, appearance.customCodeFont));
     root.style.setProperty("--text-scale", String(appearance.textScale));
     // An installed app's title bar takes its color from theme-color.
     const bg = theme.vars["--bg"];
@@ -49,7 +65,17 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     root.style.colorScheme = theme.scheme;
     root.dataset.layout = appearance.layout;
     root.dataset.theme = theme.id;
-  }, [theme, appearance.layout, appearance.textScale, appearance.displayFont, appearance.bodyFont]);
+  }, [
+    theme,
+    appearance.layout,
+    appearance.textScale,
+    appearance.displayFont,
+    appearance.bodyFont,
+    appearance.codeFont,
+    appearance.customDisplayFont,
+    appearance.customBodyFont,
+    appearance.customCodeFont,
+  ]);
 
   const value: AppearanceContextValue = {
     ...appearance,

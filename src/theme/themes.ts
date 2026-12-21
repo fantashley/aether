@@ -211,7 +211,63 @@ export const BODY_FONTS: FontChoice[] = [
   { id: "system", name: "System", stack: SYSTEM, description: "Your device's own" },
 ];
 
+/** For code, inline and in blocks. The first is the default. */
+export const CODE_FONTS: FontChoice[] = [
+  { id: "system-mono", name: "System monospace", stack: `ui-monospace, "SF Mono", Menlo, Consolas, monospace`, description: "Your device's own" },
+];
+
+/** The id of a font you name yourself: any font installed on your computer. */
+export const CUSTOM_FONT = "custom";
+
 /** A chosen font, or the default if the choice is unknown. */
 export function fontChoice(list: FontChoice[], id: string | undefined): FontChoice {
   return list.find((f) => f.id === id) ?? list[0];
+}
+
+/**
+ * A font name as typed, made safe to quote in CSS: no quotes, backslashes
+ * or other characters that could end the declaration, and not too long.
+ */
+export function cleanFontName(name: unknown): string {
+  return (typeof name === "string" ? name : "").replace(/[\u0000-\u001f\u007f"'\\;{}<>]/g, "").replace(/\s+/g, " ").trim().slice(0, 100);
+}
+
+/**
+ * The CSS font-family list for a choice: a named font of your own first,
+ * then the list's default to fall back on; or a font from the list.
+ */
+export function fontStack(list: FontChoice[], id: string | undefined, custom: unknown): string {
+  const name = cleanFontName(custom);
+  if (id === CUSTOM_FONT && name) return `"${name}", ${list[0].stack}`;
+  return fontChoice(list, id).stack;
+}
+
+/**
+ * Whether a font by this name is installed, by whether text in it measures
+ * differently from each generic fallback; null where that can't be told.
+ */
+export function fontAvailable(name: string): boolean | null {
+  const clean = cleanFontName(name);
+  if (!clean) return null;
+  let ctx: CanvasRenderingContext2D | null = null;
+  try {
+    ctx = document.createElement("canvas").getContext("2d");
+  } catch {
+    return null;
+  }
+  if (!ctx) return null;
+  const sample = "mmmmmmmmmmlli1WQ@#rqu";
+  const generics = ["monospace", "serif", "sans-serif"];
+  const bases = generics.map((g) => {
+    ctx!.font = `72px ${g}`;
+    return ctx!.measureText(sample).width;
+  });
+  // A device whose generic fonts are all one font can't tell that font, or
+  // any it doesn't have, from the rest.
+  if (new Set(bases).size === 1) return null;
+  for (const [i, generic] of generics.entries()) {
+    ctx.font = `72px "${clean}", ${generic}`;
+    if (ctx.measureText(sample).width !== bases[i]) return true;
+  }
+  return false;
 }

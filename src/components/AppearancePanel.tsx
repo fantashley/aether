@@ -1,9 +1,9 @@
-import { useEffect, useRef } from "react";
-import { BODY_FONTS, DISPLAY_FONTS, LAYOUTS, THEMES, fontChoice, type FontChoice, type Layout } from "../theme/themes";
+import { useEffect, useId, useRef, useState } from "react";
+import { BODY_FONTS, CODE_FONTS, CUSTOM_FONT, DISPLAY_FONTS, LAYOUTS, THEMES, cleanFontName, fontAvailable, fontChoice, type FontChoice, type Layout } from "../theme/themes";
 import { useAppearance } from "../theme/appearance";
 
 export function AppearancePanel({ onClose }: { onClose(): void }) {
-  const { theme, layout, textScale, displayFont, bodyFont, update } = useAppearance();
+  const { theme, layout, textScale, displayFont, bodyFont, codeFont, customDisplayFont, customBodyFont, customCodeFont, update } = useAppearance();
   const panel = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -70,8 +70,42 @@ export function AppearancePanel({ onClose }: { onClose(): void }) {
           </div>
         </fieldset>
 
-        <FontSetting legend="Heading font" name="display-font" fonts={DISPLAY_FONTS} chosen={displayFont} onChoose={(id) => update({ displayFont: id })} />
-        <FontSetting legend="Text font" name="body-font" fonts={BODY_FONTS} chosen={bodyFont} onChoose={(id) => update({ bodyFont: id })} />
+        <FontSetting
+          legend="Heading font"
+          name="display-font"
+          fonts={DISPLAY_FONTS}
+          chosen={displayFont}
+          onChoose={(id) => update({ displayFont: id })}
+          custom={customDisplayFont}
+          onCustom={(name) =>
+            // An empty name puts back the default, if it was in use.
+            update(name ? { customDisplayFont: name, displayFont: CUSTOM_FONT } : { customDisplayFont: "", displayFont: displayFont === CUSTOM_FONT ? DISPLAY_FONTS[0].id : displayFont })
+          }
+        />
+        <FontSetting
+          legend="Text font"
+          name="body-font"
+          fonts={BODY_FONTS}
+          chosen={bodyFont}
+          onChoose={(id) => update({ bodyFont: id })}
+          custom={customBodyFont}
+          onCustom={(name) =>
+            // An empty name puts back the default, if it was in use.
+            update(name ? { customBodyFont: name, bodyFont: CUSTOM_FONT } : { customBodyFont: "", bodyFont: bodyFont === CUSTOM_FONT ? BODY_FONTS[0].id : bodyFont })
+          }
+        />
+        <FontSetting
+          legend="Code font"
+          name="code-font"
+          fonts={CODE_FONTS}
+          chosen={codeFont}
+          onChoose={(id) => update({ codeFont: id })}
+          custom={customCodeFont}
+          onCustom={(name) =>
+            // An empty name puts back the default, if it was in use.
+            update(name ? { customCodeFont: name, codeFont: CUSTOM_FONT } : { customCodeFont: "", codeFont: codeFont === CUSTOM_FONT ? CODE_FONTS[0].id : codeFont })
+          }
+        />
 
         <fieldset className="setting">
           <legend>Text size</legend>
@@ -94,21 +128,58 @@ export function AppearancePanel({ onClose }: { onClose(): void }) {
   );
 }
 
-/** A choice of fonts, each named in itself. */
+/** The browser's list of installed fonts (Chrome and Edge only, after asking). */
+type LocalFonts = () => Promise<{ family: string }[]>;
+const localFonts = (): LocalFonts | undefined => (window as unknown as { queryLocalFonts?: LocalFonts }).queryLocalFonts;
+
+/**
+ * A choice of fonts, each named in itself, or one of your own: any font
+ * installed on your computer, by name.
+ */
 function FontSetting({
   legend,
   name,
   fonts,
   chosen,
   onChoose,
+  custom,
+  onCustom,
 }: {
   legend: string;
   name: string;
   fonts: FontChoice[];
   chosen: string;
   onChoose(id: string): void;
+  custom: string;
+  onCustom(name: string): void;
 }) {
-  const current = fontChoice(fonts, chosen).id;
+  const isCustom = chosen === CUSTOM_FONT && !!cleanFontName(custom);
+  const current = isCustom ? CUSTOM_FONT : fontChoice(fonts, chosen).id;
+  const [draft, setDraft] = useState(custom);
+  const [installed, setInstalled] = useState<string[] | null>(null);
+  const [browseError, setBrowseError] = useState(false);
+  const listId = useId();
+  const clean = cleanFontName(draft);
+  // The browser's own list, where you've opened it, settles it; otherwise
+  // measuring can only suggest a font is missing (one without these
+  // letters, an icon font say, measures like none at all).
+  const listed = installed?.some((f) => f.toLowerCase() === clean.toLowerCase());
+  const found = !clean || listed ? null : fontAvailable(clean);
+
+  function typeName(value: string) {
+    setDraft(value);
+    onCustom(cleanFontName(value));
+  }
+  async function browse() {
+    setBrowseError(false);
+    try {
+      const all = await localFonts()!();
+      setInstalled([...new Set(all.map((f) => f.family))].sort((a, b) => a.localeCompare(b)));
+    } catch {
+      setBrowseError(true);
+    }
+  }
+
   return (
     <fieldset className="setting">
       <legend>{legend}</legend>
@@ -120,6 +191,42 @@ function FontSetting({
             <small>{f.description}</small>
           </label>
         ))}
+        <div className={`font-option font-custom ${current === CUSTOM_FONT ? "active" : ""}`}>
+          <label>
+            <input
+              type="radio"
+              name={name}
+              checked={current === CUSTOM_FONT}
+              disabled={!clean}
+              onChange={() => clean && onCustom(clean)}
+            />
+            <strong style={clean ? { fontFamily: `"${clean}", ${fonts[0].stack}` } : undefined}>{clean || "Your own"}</strong>
+          </label>
+          <input
+            className="font-custom-name"
+            value={draft}
+            onChange={(e) => typeName(e.target.value)}
+            placeholder="Any installed font, e.g. MonoLisa"
+            aria-label={`${legend}: your own font's name`}
+            list={installed ? listId : undefined}
+            spellCheck={false}
+            autoComplete="off"
+          />
+          {installed && (
+            <datalist id={listId}>
+              {installed.map((f) => (
+                <option key={f} value={f} />
+              ))}
+            </datalist>
+          )}
+          {localFonts() && !installed && (
+            <button type="button" className="btn btn-sm" onClick={() => void browse()}>
+              Browse installed fonts
+            </button>
+          )}
+          {browseError && <small className="form-error">Couldn't list your fonts. Type the name instead.</small>}
+          {found === false && <small className="muted">This font may not be installed: its letters look like the fallback's. Check the name.</small>}
+        </div>
       </div>
     </fieldset>
   );
