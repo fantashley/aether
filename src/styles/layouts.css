@@ -215,11 +215,13 @@ button.msg-file:disabled { cursor: progress; }
 .dialog-choices { display: flex; flex-wrap: wrap; gap: 10px; }
 .sidebar-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .dialog-key { display: block; padding: 10px 12px; border-radius: 8px; background: var(--surface); font-family: ui-monospace, monospace; font-size: 15px; line-height: 1.6; word-spacing: 0.3em; user-select: all; overflow-wrap: anywhere; }
-.dialog-check { display: flex; align-items: center; gap: 8px; }
+/* Checkbox before its text, on one line; beats .dialog-form label's grid. */
+.dialog-check, .dialog-form .dialog-check { display: flex; align-items: flex-start; gap: 8px; }
+.dialog-check input[type="checkbox"] { flex: none; margin: 0.2em 0 0; padding: 0; }
 .dialog-actions { display: flex; justify-content: flex-end; }
 .dialog-form { display: grid; gap: 10px; }
 .dialog-form label { display: grid; gap: 6px; font-size: 0.95em; }
-.dialog-form input {
+.dialog-form input:not([type="checkbox"]):not([type="radio"]) {
   font: inherit; padding: 10px 12px; border-radius: var(--radius-md, 8px);
   border: 1px solid var(--line); background: var(--backdrop); color: var(--text);
 }
