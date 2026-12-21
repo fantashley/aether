@@ -26,6 +26,7 @@ import {
 } from "../matrix/events";
 import { undecryptedText } from "../matrix/crypto";
 import { Avatar } from "./Avatar";
+import { LinkPreviewCard } from "./LinkPreviewCard";
 import { canReplyInThread, threadIdOf, threadsOn } from "../matrix/threads";
 import { ThreadSummaryLine } from "./ThreadSummary";
 import { ForwardDialog } from "./ForwardDialog";
@@ -294,6 +295,7 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
           <ReplyQuote room={room} event={event} anchorPrefix={anchorPrefix} />
           <MessageBody room={room} event={event} />
           {event.replacingEvent() && !event.isRedacted() && <span className="msg-edited"> (edited)</span>}
+          <LinkPreviewCard room={room} event={event} />
         </div>
         {failed && (
           <p className="msg-failed">

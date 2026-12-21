@@ -714,3 +714,29 @@ body.resizing { cursor: col-resize; user-select: none; }
 .switcher-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .switcher-alias { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--text-muted); }
 .switcher-empty { margin: 4px 8px; }
+
+/* ---- link previews -------------------------------------------------------- */
+.link-preview {
+  position: relative; display: flex; margin-top: 6px; max-width: 420px;
+  border-left: 3px solid var(--accent); border-radius: 6px;
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+.link-preview-body {
+  display: flex; gap: 10px; align-items: flex-start; flex: 1; min-width: 0;
+  padding: 8px 30px 8px 10px; color: inherit; text-decoration: none;
+}
+.link-preview-body:hover .link-preview-title { text-decoration: underline; }
+.link-preview-image { flex: none; width: 64px; height: 64px; object-fit: cover; border-radius: 4px; }
+.link-preview-text { display: grid; gap: 2px; min-width: 0; }
+.link-preview-site { font-size: 0.8em; opacity: 0.75; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.link-preview-title { font-size: 0.95em; overflow-wrap: anywhere; }
+.link-preview-description {
+  font-size: 0.85em; opacity: 0.85; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.link-preview-hide { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; opacity: 0.6; }
+.link-preview-hide:hover, .link-preview-hide:focus-visible { opacity: 1; }
+.setting-check { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+.setting-check input { margin-top: 3px; }
+.setting-check span { display: grid; gap: 2px; }
+.setting-check small { font-size: 0.85em; }

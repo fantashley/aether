@@ -15,6 +15,8 @@ export interface Appearance {
   customDisplayFont: string;
   customBodyFont: string;
   customCodeFont: string;
+  /** Show a card under a message's first link (in unencrypted rooms). */
+  linkPreviews: boolean;
 }
 
 const DEFAULTS: Appearance = {
@@ -27,6 +29,7 @@ const DEFAULTS: Appearance = {
   customDisplayFont: "",
   customBodyFont: "",
   customCodeFont: "",
+  linkPreviews: true,
 };
 
 interface AppearanceContextValue extends Appearance {
@@ -83,6 +86,11 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     update: (patch) => setAppearance((a) => ({ ...a, ...patch })),
   };
   return <AppearanceContext.Provider value={value}>{children}</AppearanceContext.Provider>;
+}
+
+/** Whether link previews are on; on by default, also outside the provider. */
+export function useLinkPreviewsOn(): boolean {
+  return useContext(AppearanceContext)?.linkPreviews ?? DEFAULTS.linkPreviews;
 }
 
 export function useAppearance() {
