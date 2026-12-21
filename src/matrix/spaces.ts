@@ -23,31 +23,65 @@ function joinedSpaces(client: MatrixClient): Room[] {
  * Element sorts them.
  */
 export function topLevelSpaces(client: MatrixClient): Room[] {
-  const spaces = joinedSpaces(client).sort((a, b) => {
-    const oa = spaceOrder(a);
-    const ob = spaceOrder(b);
-    if (oa !== ob) return oa === undefined ? 1 : ob === undefined ? -1 : oa < ob ? -1 : 1;
-    return a.name.localeCompare(b.name);
-  });
-  const joined = new Map(spaces.map((s) => [s.roomId, s]));
-  const nested = new Set(spaces.flatMap(childIds));
-  const top = spaces.filter((s) => !nested.has(s.roomId));
-  // Spaces that list each other (a cycle) are all nested: the first of
-  // those not reachable from the rail goes on it too, so none is lost.
-  const reached = new Set<string>();
-  const reach = (id: string) => {
-    if (reached.has(id)) return;
-    reached.add(id);
-    const space = joined.get(id);
-    if (space) childIds(space).forEach(reach);
+  const spaces = joinedSpaces(client);
+  const byId = new Map(spaces.map((s) => [s.roomId, s]));
+  // Links between joined spaces only.
+  const links = new Map(spaces.map((s) => [s.roomId, childIds(s).filter((c) => byId.has(c) && c !== s.roomId)]));
+
+  // Group spaces that reach each other (strongly connected components,
+  // Tarjan's algorithm). A space no other joined space lists is a group of
+  // one. A group nothing outside it lists is a root: one of its spaces goes
+  // on the rail. So spaces that only list each other (a cycle) still get a
+  // place, while a space under such a cycle doesn't.
+  const group = new Map<string, number>();
+  const index = new Map<string, number>();
+  const low = new Map<string, number>();
+  const stack: string[] = [];
+  const onStack = new Set<string>();
+  let next = 0;
+  let groups = 0;
+  const visit = (id: string) => {
+    index.set(id, next);
+    low.set(id, next++);
+    stack.push(id);
+    onStack.add(id);
+    for (const c of links.get(id)!) {
+      if (!index.has(c)) {
+        visit(c);
+        low.set(id, Math.min(low.get(id)!, low.get(c)!));
+      } else if (onStack.has(c)) {
+        low.set(id, Math.min(low.get(id)!, index.get(c)!));
+      }
+    }
+    if (low.get(id) === index.get(id)) {
+      let member: string;
+      do {
+        member = stack.pop()!;
+        onStack.delete(member);
+        group.set(member, groups);
+      } while (member !== id);
+      groups++;
+    }
   };
-  top.forEach((s) => reach(s.roomId));
-  for (const s of spaces) {
-    if (reached.has(s.roomId)) continue;
-    top.push(s);
-    reach(s.roomId);
+  for (const s of spaces) if (!index.has(s.roomId)) visit(s.roomId);
+
+  const listed = new Set<number>();
+  for (const [id, children] of links) for (const c of children) if (group.get(c) !== group.get(id)) listed.add(group.get(c)!);
+
+  const firstOf = new Map<number, Room>();
+  for (const s of [...spaces].sort(byOrder)) {
+    const g = group.get(s.roomId)!;
+    if (!listed.has(g) && !firstOf.has(g)) firstOf.set(g, s);
   }
-  return top;
+  return [...firstOf.values()].sort(byOrder);
+}
+
+/** Element's order: a saved order first (as strings), then by name. */
+function byOrder(a: Room, b: Room): number {
+  const oa = spaceOrder(a);
+  const ob = spaceOrder(b);
+  if (oa !== ob) return oa === undefined ? 1 : ob === undefined ? -1 : oa < ob ? -1 : 1;
+  return a.name.localeCompare(b.name) || (a.roomId < b.roomId ? -1 : 1);
 }
 
 /** A space's place in the rail, from its room account data, where Element stores it (MSC3230). */

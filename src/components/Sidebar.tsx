@@ -7,7 +7,7 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { NewChat } from "./NewChat";
 import { roomDisplayName, useRoomNames } from "../matrix/roomName";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
-import { roomsInSpace, savedSpace, saveSpace, topLevelSpaces } from "../matrix/spaces";
+import { roomsInSpace, topLevelSpaces } from "../matrix/spaces";
 import { SpaceRail, type SpaceItem } from "./SpaceRail";
 import { FAVORITE, LOW_PRIORITY, hasTag, markRead, mentionsOnly, roomLink, setMentionsOnly, setSection } from "../matrix/roomActions";
 
@@ -28,9 +28,12 @@ interface Props {
   onSignOut(): void;
   /** The sign-in server's account page, for OAuth sessions. */
   accountUrl?: string;
+  /** The space chosen in the rail, or null for Home. */
+  space: string | null;
+  onChooseSpace(id: string | null): void;
 }
 
-export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onSignOut, accountUrl }: Props) {
+export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onSignOut, accountUrl, space: chosen, onChooseSpace }: Props) {
   const client = useClient();
   const [filter, setFilter] = useState("");
   const [starting, setStarting] = useState(false);
@@ -40,7 +43,6 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onSignO
 
   // Spaces: the rail, and the rooms of the chosen one. `rooms` changes
   // whenever the room list or a space's children may have.
-  const [chosen, setChosen] = useState(savedSpace);
   const spaces = useMemo<SpaceItem[]>(() => {
     return topLevelSpaces(client).map((space) => {
       const ids = roomsInSpace(client, space.roomId);
@@ -61,10 +63,6 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onSignO
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [client, current?.space.roomId, rooms],
   );
-  function choose(id: string | null) {
-    setChosen(id);
-    saveSpace(id);
-  }
 
   const groups = useMemo(() => {
     const q = filter.trim().toLowerCase();
@@ -81,7 +79,7 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onSignO
   return (
     <nav className="sidebar" aria-label="Conversations">
       {spaces.length > 0 && (
-        <SpaceRail spaces={spaces} current={current?.space.roomId ?? null} homeUnread={homeUnread} homeHighlight={homeHighlight} onChoose={choose} />
+        <SpaceRail spaces={spaces} current={current?.space.roomId ?? null} homeUnread={homeUnread} homeHighlight={homeHighlight} onChoose={onChooseSpace} />
       )}
       <div className="sidebar-main">
       <header className="sidebar-head">

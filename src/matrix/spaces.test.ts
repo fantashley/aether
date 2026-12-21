@@ -60,6 +60,24 @@ describe("spaces", () => {
     expect(topLevelSpaces(c).map((s) => s.roomId)).toEqual(["!x"]);
   });
 
+  it("doesn't promote a space under a cycle, and sorts cycles with the other roots", () => {
+    // B and C list each other; B also lists A, which sorts first by name.
+    const c = fakeClient({
+      "!a": { space: true, name: "A" },
+      "!b": { space: true, name: "B", children: { "!c": ["hs"], "!a": ["hs"] } },
+      "!c": { space: true, name: "C", children: { "!b": ["hs"] } },
+      "!z": { space: true, name: "Z" },
+    });
+    expect(topLevelSpaces(c).map((s) => s.roomId)).toEqual(["!b", "!z"]);
+    // A cycle with a saved order comes before a root without one.
+    const d = fakeClient({
+      "!b": { space: true, name: "B", children: { "!c": ["hs"] } },
+      "!c": { space: true, name: "C", children: { "!b": ["hs"] }, order: "0" },
+      "!a": { space: true, name: "A" },
+    });
+    expect(topLevelSpaces(d).map((s) => s.roomId)).toEqual(["!c", "!a"]);
+  });
+
   it("doesn't follow subspaces you haven't joined", () => {
     const c = fakeClient({
       "!a": { space: true, children: { "!b": ["hs"] } },

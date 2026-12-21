@@ -6,6 +6,7 @@ import {
   MatrixEventEvent,
   RoomEvent,
   RoomMemberEvent,
+  RoomStateEvent,
   SyncState,
   type MatrixClient,
   type MatrixEvent,
@@ -87,6 +88,8 @@ export function useRoomList(client: MatrixClient): RoomSummary[] {
     RoomEvent.Tags,
     RoomEvent.UnreadNotifications,
   ]);
+  // A space's rooms can change by state alone, with no timeline event.
+  const spaceTick = useClientTick(client, [RoomStateEvent.Events], (event) => (event as MatrixEvent)?.getType?.() === EventType.SpaceChild);
 
   return useMemo(() => {
     const direct = directRoomIds(client);
@@ -114,7 +117,7 @@ export function useRoomList(client: MatrixClient): RoomSummary[] {
       })
       .sort((a, b) => b.room.getLastActiveTimestamp() - a.room.getLastActiveTimestamp());
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client, tick]);
+  }, [client, tick, spaceTick]);
 }
 
 /** Live timeline events for a room, re-read whenever the room changes. */
