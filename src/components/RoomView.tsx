@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type UIEvent } from "react";
+import { placeReceipts, useReceiptsVersion } from "../matrix/receipts";
 import { eventAt, landingIndex } from "../matrix/jump";
 import { PinsContext, setPinned, usePins } from "../matrix/pins";
 import { PinnedBar } from "./PinnedBar";
@@ -485,6 +486,23 @@ export function RoomView({
   const rawTopic: unknown = room.currentState.getStateEvents(EventType.RoomTopic, "")?.getContent().topic;
   const topic = typeof rawTopic === "string" ? rawTopic : undefined;
 
+  // Who has read up to which message. Ignored people's messages aren't shown, nor are their receipts.
+  const receiptsVersion = useReceiptsVersion(client, room);
+  const me = client.getUserId()!;
+  const readers = useMemo(
+    () => {
+      const placed = placeReceipts(room, events, me, (e) => timelineKind(e) === "message" && !ignored.has(e.getSender() ?? ""));
+      for (const [id, list] of placed) {
+        const kept = list.filter((r) => !ignored.has(r.userId));
+        if (kept.length) placed.set(id, kept);
+        else placed.delete(id);
+      }
+      return placed;
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- receiptsVersion stands for the room's receipts
+    [room, events, me, ignored, receiptsVersion],
+  );
+
   const rows: React.ReactNode[] = [];
   let prev: MatrixEvent | null = null;
   let lastTs: number | null = null;
@@ -537,6 +555,7 @@ export function RoomView({
           onEdit={startEdit}
           onOpenPerson={openPerson}
           onOpenThread={threads ? openThread : undefined}
+          readers={readers.get(event.getId() ?? "")}
         />
       </ErrorBoundary>,
     );

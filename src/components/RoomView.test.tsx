@@ -7,10 +7,10 @@ import { NavigateContext, type Target } from "./navigate";
 
 // The room view's children aren't under test: messages are bare rows.
 vi.mock("./Message", () => ({
-  Message: ({ event }: { event: MatrixEvent }) => {
+  Message: ({ event, readers }: { event: MatrixEvent; readers?: { userId: string; ts: number | null }[] }) => {
     const link = (event.getContent() as { link?: string }).link;
     return (
-      <article id={`evt-${event.getId()}`}>
+      <article id={`evt-${event.getId()}`} data-readers={readers?.map((r) => r.userId).join(",") ?? ""}>
         {event.getId()}
         {link && <a href={link}>a link</a>}
       </article>
@@ -173,6 +173,13 @@ const room = lenient({
   hasEncryptionStateEvent: () => false,
   getMyMembership: () => "join",
   getMembers: () => [],
+  // Read receipts: whom, and the event and time each has read up to.
+  // The SDK's latest position: each person's receipt, or for the sender of every message, the latest.
+  getEventReadUpTo: (userId: string) => receipts[userId]?.eventId ?? (userId === "@a:hs" ? live[live.length - 1]?.getId() : null) ?? null,
+  getReceiptsForEvent: (e: MatrixEvent) =>
+    Object.entries(receipts)
+      .filter(([, r]) => r.eventId === e.getId())
+      .map(([userId, r]) => ({ type: "m.read", userId, data: { ts: r.ts } })),
   currentState: {
     getStateEvents: (type: string) =>
       type === "m.room.pinned_events" && pinned.length
@@ -187,6 +194,7 @@ const room = lenient({
 }) as unknown as Room;
 // The room's pins, for the pinned bar.
 let pinned: string[] = [];
+let receipts: Record<string, { eventId: string; ts: number }> = {};
 // Its upgrade: what replaced it, and what it replaced.
 let tombstone: { body?: string; replacement_room?: string } | null = null;
 let predecessor: { roomId: string; eventId?: string; viaServers?: string[] } | null = null;
@@ -692,6 +700,30 @@ describe("the room's pinned messages", () => {
     show();
     await flush();
     expect(screen.getByRole("region", { name: "Pinned messages" }).textContent).toContain("Pinned");
+  });
+});
+
+describe("read receipts", () => {
+  afterEach(() => {
+    receipts = {};
+  });
+
+  it("shows who has read up to each message under it, and not you", async () => {
+    receipts = { "@b:hs": { eventId: "$live2", ts: 1_700_000_100_000 }, "@c:hs": { eventId: "$live1", ts: 1_700_000_050_000 }, "@me:hs": { eventId: "$live2", ts: 1 } };
+    show();
+    await flush();
+    const readersOf = (id: string) => document.getElementById(`evt-${id}`)!.dataset.readers;
+    // @a:hs sent both messages, so has read up to the latest.
+    expect(readersOf("$live2")).toBe("@b:hs,@a:hs");
+    expect(readersOf("$live1")).toBe("@c:hs");
+  });
+
+  it("leaves out people you've ignored", async () => {
+    receipts = { "@b:hs": { eventId: "$live2", ts: 1_700_000_100_000 } };
+    vi.spyOn(client, "getIgnoredUsers").mockReturnValue(["@b:hs"]);
+    show();
+    await flush();
+    expect(document.getElementById("evt-$live2")!.dataset.readers).toBe("@a:hs");
   });
 });
 
