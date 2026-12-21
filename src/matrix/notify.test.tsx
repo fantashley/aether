@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { EventEmitter } from "events";
 import { MatrixEvent, MatrixEventEvent, RoomEvent, SyncState, type MatrixClient, type Room } from "matrix-js-sdk";
 import { setNotifications, shouldNotify, watchNotifications } from "./notify";
+import { NotificationSetting } from "../components/AppearancePanel";
 
 const ME = "@me:hs";
 const NOW = 1_800_000_000_000;
@@ -132,6 +134,59 @@ describe("watching", () => {
     stop();
   });
 
+  it("waits through a failed decryption for the retry that works", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const w = world();
+      const stop = watchNotifications(w.client, { isViewing: () => false, onOpen: () => {} });
+      // One that had already failed when it reached the timeline, and one that fails after.
+      const early = msg({ id: "$early" });
+      const failing = vi.spyOn(early, "isDecryptionFailure").mockReturnValue(true);
+      w.live(early);
+      const late = msg({ id: "$late" });
+      vi.spyOn(late, "shouldAttemptDecryption").mockReturnValue(true);
+      const lateFails = vi.spyOn(late, "isDecryptionFailure").mockReturnValue(false);
+      w.live(late);
+      lateFails.mockReturnValue(true);
+      late.emit(MatrixEventEvent.Decrypted, late);
+      early.emit(MatrixEventEvent.Decrypted, early);
+      expect(FakeNotification.shown).toHaveLength(0);
+      expect(w.client.getPushActionsForEvent).not.toHaveBeenCalled();
+      // The keys arrive.
+      failing.mockReturnValue(false);
+      lateFails.mockReturnValue(false);
+      early.emit(MatrixEventEvent.Decrypted, early);
+      late.emit(MatrixEventEvent.Decrypted, late);
+      expect(FakeNotification.shown).toHaveLength(2);
+      expect(early.listenerCount(MatrixEventEvent.Decrypted)).toBe(0);
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops waiting once a message is too old, or when it stops", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const w = world();
+      const stop = watchNotifications(w.client, { isViewing: () => false, onOpen: () => {} });
+      const old = msg({ id: "$old" });
+      vi.spyOn(old, "isDecryptionFailure").mockReturnValue(true);
+      w.live(old);
+      expect(old.listenerCount(MatrixEventEvent.Decrypted)).toBe(1);
+      vi.advanceTimersByTime(5 * 60_000);
+      expect(old.listenerCount(MatrixEventEvent.Decrypted)).toBe(0);
+      const pending = msg({ id: "$pending" });
+      vi.spyOn(pending, "isDecryptionFailure").mockReturnValue(true);
+      w.live(pending);
+      stop();
+      expect(pending.listenerCount(MatrixEventEvent.Decrypted)).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("stops, closing what it showed", () => {
     const w = world();
     const stop = watchNotifications(w.client, { isViewing: () => false, onOpen: () => {} });
@@ -149,5 +204,49 @@ describe("the setting", () => {
     FakeNotification.requestPermission.mockResolvedValueOnce("denied");
     expect(await setNotifications(true)).toBe(false);
     expect(localStorage.getItem("aether.notifications")).toBe("off");
+  });
+
+  it("says how to allow them when the browser refuses, and still does when reopened", async () => {
+    localStorage.clear();
+    FakeNotification.permission = "default";
+    FakeNotification.requestPermission.mockImplementationOnce(async () => {
+      FakeNotification.permission = "denied";
+      return "denied";
+    });
+    const { unmount } = render(<NotificationSetting />);
+    const box = screen.getByRole("checkbox");
+    fireEvent.click(box);
+    await waitFor(() => expect(screen.getByText(/blocks notifications/)).toBeTruthy());
+    expect((box as HTMLInputElement).checked).toBe(false);
+    unmount();
+    render(<NotificationSetting />);
+    expect(screen.getByText(/blocks notifications/)).toBeTruthy();
+  });
+});
+
+describe("a browser that can't show them from the page", () => {
+  it("keeps the timeline going, and says they're unavailable", async () => {
+    vi.resetModules();
+    const fresh = await import("./notify");
+    class Throwing extends FakeNotification {
+      constructor(title: string, opts: NotificationOptions) {
+        super(title, opts);
+        throw new TypeError("Illegal constructor. Use ServiceWorkerRegistration.showNotification() instead.");
+      }
+    }
+    vi.stubGlobal("Notification", Throwing);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const w = world();
+    const after = vi.fn();
+    const stop = fresh.watchNotifications(w.client, { isViewing: () => false, onOpen: () => {} });
+    w.client.on(RoomEvent.Timeline, after);
+    expect(() => w.live(msg({ id: "$a" }))).not.toThrow();
+    expect(after).toHaveBeenCalledTimes(1);
+    expect(fresh.notificationsSupported()).toBe(false);
+    expect(fresh.notificationsOn()).toBe(false);
+    w.live(msg({ id: "$b" }));
+    expect(after).toHaveBeenCalledTimes(2);
+    expect(FakeNotification.shown).toHaveLength(1);
+    stop();
   });
 });

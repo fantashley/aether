@@ -21,9 +21,18 @@ export function notificationsWanted(): boolean {
   return localStorage.getItem(SETTING) === "on";
 }
 
+// Set once `new Notification()` throws: some browsers (Android's Chrome)
+// show notifications only from a service worker, which Aether doesn't have.
+let pageNotificationsBroken = false;
+
+/** Whether this browser can show notifications from the page. */
+export function notificationsSupported(): boolean {
+  return typeof Notification !== "undefined" && !pageNotificationsBroken;
+}
+
 /** Notifications can be shown: wanted, and allowed by the browser. */
 export function notificationsOn(): boolean {
-  return notificationsWanted() && typeof Notification !== "undefined" && Notification.permission === "granted";
+  return notificationsWanted() && notificationsSupported() && Notification.permission === "granted";
 }
 
 /** Turn notifications on (asking the browser) or off; returns whether they're now on. */
@@ -32,7 +41,7 @@ export async function setNotifications(on: boolean): Promise<boolean> {
     localStorage.setItem(SETTING, "off");
     return false;
   }
-  if (typeof Notification === "undefined") return false;
+  if (!notificationsSupported()) return false;
   const permission = Notification.permission === "default" ? await Notification.requestPermission() : Notification.permission;
   localStorage.setItem(SETTING, permission === "granted" ? "on" : "off");
   return permission === "granted";
@@ -61,9 +70,20 @@ export function watchNotifications(
 ): () => void {
   const seen = new Set<string>();
   const open = new Set<Notification>();
+  // Encrypted events waiting for a successful decryption, with how to stop waiting.
+  const waiting = new Map<MatrixEvent, () => void>();
   let stopped = false;
 
   const show = (event: MatrixEvent, room: Room) => {
+    try {
+      display(event, room);
+    } catch (err) {
+      // Never let a notification problem reach the SDK's sync handling.
+      console.warn("Couldn't show a notification", err);
+    }
+  };
+
+  const display = (event: MatrixEvent, room: Room) => {
     const id = event.getId();
     if (stopped || !id || seen.has(id) || !notificationsOn()) return;
     if (!shouldNotify(client, event, room)) return;
@@ -71,10 +91,16 @@ export function watchNotifications(
     seen.add(id);
     const sender = senderName(room, event.getSender() ?? "");
     const direct = room.getJoinedMemberCount() <= 2;
-    const n = new Notification(room.name, {
-      body: direct ? previewText(event) : `${sender}: ${previewText(event)}`,
-      tag: room.roomId, // One per room: a newer message replaces the older one.
-    });
+    let n: Notification;
+    try {
+      n = new Notification(room.name, {
+        body: direct ? previewText(event) : `${sender}: ${previewText(event)}`,
+        tag: room.roomId, // One per room: a newer message replaces the older one.
+      });
+    } catch (err) {
+      pageNotificationsBroken = true;
+      throw err;
+    }
     open.add(n);
     n.onclose = () => open.delete(n);
     n.onclick = () => {
@@ -93,18 +119,40 @@ export function watchNotifications(
   ) => {
     // Only what arrives live while syncing: not history, nor the first sync's backlog.
     if (!room || toStart || removed || !data.liveEvent || client.getSyncState() !== SyncState.Syncing) return;
-    if (event.isBeingDecrypted() || event.shouldAttemptDecryption()) {
-      // Push rules look at the content: wait for it.
-      event.once(MatrixEventEvent.Decrypted, () => show(event, room));
+    if (event.isBeingDecrypted() || event.shouldAttemptDecryption() || event.isDecryptionFailure()) {
+      awaitDecryption(event, room);
       return;
     }
     show(event, room);
+  };
+
+  // Push rules look at the content, so an encrypted message is judged once
+  // it decrypts. A failure (a missing key, say) can be followed by a retry
+  // when the key arrives: keep listening through failures until the message
+  // is too old to notify about anyway.
+  const awaitDecryption = (event: MatrixEvent, room: Room) => {
+    if (waiting.has(event)) return;
+    const onDecrypted = () => {
+      if (event.isDecryptionFailure()) return;
+      done();
+      show(event, room);
+    };
+    const remaining = Math.max(0, event.getTs() + MAX_AGE_MS - Date.now());
+    const timer = setTimeout(() => done(), remaining);
+    const done = () => {
+      clearTimeout(timer);
+      event.off(MatrixEventEvent.Decrypted, onDecrypted);
+      waiting.delete(event);
+    };
+    waiting.set(event, done);
+    event.on(MatrixEventEvent.Decrypted, onDecrypted);
   };
 
   client.on(RoomEvent.Timeline, onTimeline);
   return () => {
     stopped = true;
     client.off(RoomEvent.Timeline, onTimeline);
+    for (const done of [...waiting.values()]) done();
     for (const n of open) n.close();
   };
 }

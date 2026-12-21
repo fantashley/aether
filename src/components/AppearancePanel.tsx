@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { LAYOUTS, THEMES, type Layout } from "../theme/themes";
 import { useAppearance } from "../theme/appearance";
-import { notificationsOn, notificationsWanted, setNotifications } from "../matrix/notify";
+import { notificationsOn, notificationsSupported, setNotifications } from "../matrix/notify";
 
 export function AppearancePanel({ onClose }: { onClose(): void }) {
   const { theme, layout, textScale, update } = useAppearance();
@@ -130,10 +130,14 @@ function LayoutSketch({ id }: { id: Layout }) {
   );
 }
 
-function NotificationSetting() {
-  const supported = typeof Notification !== "undefined";
+/** Whether the browser refuses notifications for this site. */
+const refused = () => typeof Notification !== "undefined" && Notification.permission === "denied";
+
+export function NotificationSetting() {
+  const supported = notificationsSupported();
   const [on, setOn] = useState(notificationsOn);
-  const [blocked, setBlocked] = useState(supported && notificationsWanted() && Notification.permission === "denied");
+  // Shown after a refused attempt, and again later while it stays refused.
+  const [blocked, setBlocked] = useState(() => supported && refused() && localStorage.getItem("aether.notifications") !== null);
   return (
     <fieldset className="setting">
       <legend>Notifications</legend>
@@ -143,15 +147,17 @@ function NotificationSetting() {
             type="checkbox"
             checked={on}
             onChange={async (e) => {
-              const now = await setNotifications(e.target.checked);
+              // Read before awaiting: React puts a controlled checkbox back once this returns.
+              const wanted = e.target.checked;
+              const now = await setNotifications(wanted);
               setOn(now);
-              setBlocked(e.target.checked && !now && Notification.permission === "denied");
+              setBlocked(wanted && !now && refused());
             }}
           />{" "}
           Desktop notifications for messages your notification settings cover (direct messages and mentions, by default)
         </label>
       ) : (
-        <p className="muted">This browser can't show notifications.</p>
+        <p className="muted">This browser can't show notifications from Aether.</p>
       )}
       {blocked && <p className="muted">Your browser blocks notifications for this site. Allow them in its site settings.</p>}
     </fieldset>
