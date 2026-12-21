@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { MatrixClient, Room } from "matrix-js-sdk";
-import { leaveSpace, roomsInSpace, spaceLeavePlan, topLevelSpaces } from "./spaces";
+import { addableRooms, leaveSpace, roomsInSpace, spaceLeavePlan, topLevelSpaces } from "./spaces";
 
 interface Spec {
   space?: boolean;
@@ -160,3 +160,19 @@ describe("leaving a space", () => {
     expect(plan.rooms.map((r) => r.roomId)).toEqual(["!lunch"]);
   });
 });
+
+describe("rooms to add to a space", () => {
+  it("are those you're in, not spaces, not already linked (a removed link doesn't count), by name", () => {
+    const client = fakeClient({
+      "!work": { space: true, children: { "!linked": ["hs"], "!unlinked": [] } },
+      "!linked": {},
+      "!unlinked": { name: "Zed" },
+      "!other": { space: true },
+      "!invited": { membership: "invite" },
+      "!b": { name: "beta" },
+      "!a": { name: "Alpha" },
+    });
+    expect(addableRooms(client, client.getRoom("!work")!).map((r) => r.roomId)).toEqual(["!a", "!b", "!unlinked"]);
+  });
+});
+

@@ -5,7 +5,16 @@ import { ClientContext } from "../matrix/hooks";
 
 const plan = vi.hoisted(() => ({ rooms: [] as { roomId: string }[], subspaces: [] as { roomId: string }[] }));
 const leaveSpace = vi.hoisted(() => vi.fn(async (..._: unknown[]) => ({ left: [] as string[], failed: [] as string[], spaceLeft: true })));
-vi.mock("../matrix/spaces", () => ({ spaceLeavePlan: () => plan, leaveSpace }));
+const may = vi.hoisted(() => ({ add: false }));
+const addToSpace = vi.hoisted(() => vi.fn(async (..._: unknown[]) => {}));
+const addable = vi.hoisted(() => ({ rooms: [] as { roomId: string; name: string }[] }));
+vi.mock("../matrix/spaces", () => ({
+  spaceLeavePlan: () => plan,
+  leaveSpace,
+  canAddToSpace: () => may.add,
+  addableRooms: () => addable.rooms,
+  addToSpace,
+}));
 vi.mock("./Avatar", () => ({ RoomAvatar: () => null }));
 
 const { SpaceRail } = await import("./SpaceRail");
@@ -15,6 +24,9 @@ afterEach(() => {
   leaveSpace.mockReset().mockImplementation(async () => ({ left: [], failed: [], spaceLeft: true }));
   plan.rooms = [];
   plan.subspaces = [];
+  may.add = false;
+  addToSpace.mockReset().mockImplementation(async () => {});
+  addable.rooms = [];
 });
 
 function show(current: string | null = "!work") {
@@ -114,5 +126,57 @@ describe("leaving a space from the rail", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("adding rooms to a space from the rail", () => {
+  const menu = () => fireEvent.contextMenu(screen.getByRole("button", { name: "Work" }), { clientX: 30, clientY: 40 });
+
+  it("isn't offered where you may not add rooms", () => {
+    show();
+    menu();
+    expect(screen.queryByRole("menuitem", { name: "Add existing rooms…" })).toBeNull();
+  });
+
+  it("adds the rooms you tick, filtering by name, and closes", async () => {
+    may.add = true;
+    addable.rooms = [
+      { roomId: "!a", name: "Alpha" },
+      { roomId: "!b", name: "Beta" },
+      { roomId: "!c", name: "Gamma" },
+    ];
+    show();
+    menu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Add existing rooms…" }));
+    fireEvent.click(screen.getByLabelText("Gamma"));
+    fireEvent.change(screen.getByLabelText("Filter rooms"), { target: { value: "alp" } });
+    expect(screen.queryByLabelText("Beta")).toBeNull();
+    fireEvent.click(screen.getByLabelText("Alpha"));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Add 2 rooms" })));
+    expect(addToSpace.mock.calls.map((c) => c.slice(1))).toEqual([
+      ["!work", "!a"],
+      ["!work", "!c"],
+    ]);
+    expect(screen.queryByRole("dialog", { name: "Add rooms to Work" })).toBeNull();
+  });
+
+  it("when some fail, keeps just those ticked and says so", async () => {
+    may.add = true;
+    addable.rooms = [
+      { roomId: "!a", name: "Alpha" },
+      { roomId: "!b", name: "Beta" },
+    ];
+    addToSpace.mockImplementation(async (_c, _s, id) => {
+      if (id === "!b") throw new Error("no");
+    });
+    show();
+    menu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Add existing rooms…" }));
+    fireEvent.click(screen.getByLabelText("Alpha"));
+    fireEvent.click(screen.getByLabelText("Beta"));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Add 2 rooms" })));
+    expect(screen.getByRole("alert").textContent).toBe("Couldn't add Beta. They're still ticked: try again.");
+    expect((screen.getByLabelText("Alpha") as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByLabelText("Beta") as HTMLInputElement).checked).toBe(true);
   });
 });

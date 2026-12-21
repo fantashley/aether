@@ -6,7 +6,8 @@ import { LeaveDialog } from "./LeaveDialog";
 import { hapticTap } from "./haptics";
 import { useLongPress } from "./useLongPress";
 import { useClient } from "../matrix/hooks";
-import { leaveSpace, spaceLeavePlan } from "../matrix/spaces";
+import { canAddToSpace, leaveSpace, spaceLeavePlan } from "../matrix/spaces";
+import { AddRooms } from "./AddRooms";
 
 export interface SpaceItem {
   space: Room;
@@ -62,6 +63,7 @@ function SpaceButton({ item, active, onChoose }: { item: SpaceItem; active: bool
   const button = useRef<HTMLButtonElement>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; touch?: boolean } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
+  const [adding, setAdding] = useState(false);
   const longPress = useLongPress(
     useCallback((at: { x: number; y: number }) => {
       hapticTap();
@@ -128,6 +130,7 @@ function SpaceButton({ item, active, onChoose }: { item: SpaceItem; active: bool
           onClose={closeMenu}
           returnFocus={button.current}
           items={[
+            ...(canAddToSpace(client, space) ? [{ label: "Add existing rooms…", onSelect: () => setAdding(true) }] : []),
             {
               label: "Leave space…",
               danger: true,
@@ -138,6 +141,7 @@ function SpaceButton({ item, active, onChoose }: { item: SpaceItem; active: bool
           ]}
         />
       )}
+      {adding && <AddRooms space={space} onClose={() => setAdding(false)} />}
       {leaving && (
         <LeaveDialog
           name={name}
