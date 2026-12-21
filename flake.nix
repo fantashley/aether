@@ -41,7 +41,7 @@
 
           # Regenerate after any change to package-lock.json:
           #   nix run nixpkgs#prefetch-npm-deps -- package-lock.json
-          npmDepsHash = "sha256-WB/emlf8XY+OIqCxgF8pvkSUK0kN/5dqx4VTFjH8ZPU=";
+          npmDepsHash = "sha256-QiAMMLseLDuzbWc6rD8SRfznX9x8KyxsXussCfMPbh8=";
           nodejs = pkgs.nodejs_24;
 
           # `npm run build` typechecks and bundles; the tests run as the check phase.
