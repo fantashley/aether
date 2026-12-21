@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type UIEvent } from "react";
 import { Direction, EventType, KnownMembership, type MatrixEvent, type Room } from "matrix-js-sdk";
 import { useClient, useTimeline, useTypingMembers } from "../matrix/hooks";
-import { describeState, formatDay, sameDay, timelineKind } from "../matrix/events";
+import { canEdit, describeState, formatDay, sameDay, timelineKind } from "../matrix/events";
 import { RoomAvatar } from "./Avatar";
 import { Message } from "./Message";
 import { Composer } from "./Composer";
@@ -15,6 +15,26 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
   const events = useTimeline(client, room);
   const typing = useTypingMembers(client, room);
   const [replyTo, setReplyTo] = useState<MatrixEvent | null>(null);
+  const [editing, setEditing] = useState<MatrixEvent | null>(null);
+  // Replying and editing are one at a time.
+  const reply = useCallback((e: MatrixEvent) => {
+    setEditing(null);
+    setReplyTo(e);
+  }, []);
+  const startEdit = useCallback((e: MatrixEvent | null) => {
+    if (e) setReplyTo(null);
+    setEditing(e);
+  }, []);
+  const editLast = useCallback(() => {
+    const me = client.getUserId();
+    for (let i = events.length - 1; i >= 0; i--) {
+      if (canEdit(events[i], me)) {
+        startEdit(events[i]);
+        return true;
+      }
+    }
+    return false;
+  }, [client, events, startEdit]);
   const [loadingOlder, setLoadingOlder] = useState(false);
   // After a failed scrollback, stop paginating by itself until the person asks.
   const [olderFailed, setOlderFailed] = useState(false);
@@ -125,7 +145,7 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
     const key = event.getTxnId() ?? event.getId();
     rows.push(
       <ErrorBoundary key={key} fallback={<div className="state-line">This message couldn't be shown.</div>}>
-        <Message room={room} event={event} continuation={continuation} onReply={setReplyTo} />
+        <Message room={room} event={event} continuation={continuation} onReply={reply} onEdit={startEdit} />
       </ErrorBoundary>,
     );
     prev = event;
@@ -186,7 +206,14 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
         // Never send unencrypted into an encrypted room.
         <div className="composer-note">This room is encrypted, and Aether can't send here: {cryptoOff}</div>
       ) : (
-        <Composer room={room} replyTo={replyTo} onCancelReply={() => setReplyTo(null)} />
+        <Composer
+          room={room}
+          replyTo={replyTo}
+          onCancelReply={() => setReplyTo(null)}
+          editing={editing}
+          onEdit={startEdit}
+          onEditLast={editLast}
+        />
       )}
     </section>
   );

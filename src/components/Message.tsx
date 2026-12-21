@@ -3,6 +3,7 @@ import { EventStatus, EventType, MsgType, RelationType, type MatrixEvent, type R
 import { useClient } from "../matrix/hooks";
 import { downloadMxc, encryptedFileOf, useMxcMedia, type MediaSource } from "../matrix/media";
 import {
+  canEdit,
   colourSlot,
   formatTime,
   formattedHtml,
@@ -22,9 +23,10 @@ interface Props {
   event: MatrixEvent;
   continuation: boolean;
   onReply(event: MatrixEvent): void;
+  onEdit(event: MatrixEvent): void;
 }
 
-export function Message({ room, event, continuation, onReply }: Props) {
+export function Message({ room, event, continuation, onReply, onEdit }: Props) {
   const client = useClient();
   const [picking, setPicking] = useState(false);
   const sender = event.getSender() ?? "";
@@ -145,6 +147,11 @@ export function Message({ room, event, continuation, onReply }: Props) {
           <button className="icon-btn" onClick={() => onReply(event)} aria-label="Reply" title="Reply">
             <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M10 7L5 12l5 5M5.5 12H14a5 5 0 0 1 5 5v1" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
           </button>
+          {canEdit(event, client.getUserId()) && (
+            <button className="icon-btn" onClick={() => onEdit(event)} aria-label="Edit" title="Edit">
+              <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M5 19l1-4L15.5 5.5a2.1 2.1 0 0 1 3 3L9 18l-4 1zM13.5 7.5l3 3" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
+            </button>
+          )}
           {own && (
             <button
               className="icon-btn danger"

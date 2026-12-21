@@ -1,0 +1,115 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { EventStatus, MatrixEvent, type MatrixClient, type Room } from "matrix-js-sdk";
+import { ClientContext } from "../matrix/hooks";
+import { Composer } from "./Composer";
+
+const ME = "@me:hs";
+
+function original(body = "hello") {
+  return new MatrixEvent({ type: "m.room.message", content: { msgtype: "m.text", body }, sender: ME, event_id: "$orig", room_id: "!r" });
+}
+
+function setup(opts: { fail?: boolean } = {}) {
+  const echo = { status: EventStatus.NOT_SENT } as unknown as MatrixEvent;
+  const client = {
+    getUserId: () => ME,
+    makeTxnId: () => "txn1",
+    sendMessage: vi.fn(async () => {
+      if (opts.fail) throw new Error("offline");
+      return { event_id: "$edit" };
+    }),
+    sendTyping: vi.fn(async () => ({})),
+    cancelPendingEvent: vi.fn(),
+    getCrypto: () => undefined,
+  } as unknown as MatrixClient;
+  const room = {
+    roomId: "!r",
+    name: "Room",
+    getMember: () => null,
+    hasEncryptionStateEvent: () => false,
+    getEventForTxnId: (t: string) => (t === "txn1" ? echo : undefined),
+  } as unknown as Room;
+  const onEdit = vi.fn();
+  const onEditLast = vi.fn(() => true);
+  const view = (editing: MatrixEvent | null) => (
+    <ClientContext.Provider value={client}>
+      <Composer room={room} replyTo={null} onCancelReply={() => {}} editing={editing} onEdit={onEdit} onEditLast={onEditLast} />
+    </ClientContext.Provider>
+  );
+  const r = render(view(null));
+  const box = () => screen.getByRole("textbox") as HTMLTextAreaElement;
+  return { client, room, onEdit, onEditLast, rerender: (e: MatrixEvent | null) => r.rerender(view(e)), box, echo };
+}
+
+afterEach(cleanup);
+
+describe("editing in the composer", () => {
+  it("fills in the message, saves an m.replace, and gives the draft back", async () => {
+    const t = setup();
+    fireEvent.change(t.box(), { target: { value: "my draft" } });
+    const ev = original();
+    t.rerender(ev);
+    expect(t.box().value).toBe("hello");
+    fireEvent.change(t.box(), { target: { value: "hello there" } });
+    await act(async () => {
+      fireEvent.keyDown(t.box(), { key: "Enter" });
+    });
+    expect(t.client.sendMessage).toHaveBeenCalledWith(
+      "!r",
+      {
+        msgtype: "m.text",
+        body: "* hello there",
+        "m.new_content": { msgtype: "m.text", body: "hello there" },
+        "m.relates_to": { rel_type: "m.replace", event_id: "$orig" },
+      },
+      "txn1",
+    );
+    expect(t.onEdit).toHaveBeenLastCalledWith(null);
+    t.rerender(null);
+    expect(t.box().value).toBe("my draft");
+  });
+
+  it("sends nothing for an unchanged or empty edit", async () => {
+    const t = setup();
+    t.rerender(original());
+    await act(async () => {
+      fireEvent.keyDown(t.box(), { key: "Enter" });
+    });
+    expect(t.client.sendMessage).not.toHaveBeenCalled();
+    t.rerender(null);
+    t.rerender(original());
+    fireEvent.change(t.box(), { target: { value: "   " } });
+    await act(async () => {
+      fireEvent.keyDown(t.box(), { key: "Enter" });
+    });
+    expect(t.client.sendMessage).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toMatch(/can't be empty/);
+  });
+
+  it("on failure, drops the hidden echo and returns to editing with the text", async () => {
+    const t = setup({ fail: true });
+    const ev = original();
+    t.rerender(ev);
+    fireEvent.change(t.box(), { target: { value: "new words" } });
+    await act(async () => {
+      fireEvent.keyDown(t.box(), { key: "Enter" });
+    });
+    expect(t.client.cancelPendingEvent).toHaveBeenCalledWith(t.echo);
+    expect(t.onEdit).toHaveBeenLastCalledWith(ev);
+    expect(t.box().value).toBe("new words");
+    expect(screen.getByRole("alert").textContent).toMatch(/Couldn't save your edit/);
+  });
+
+  it("Escape cancels; Up in an empty composer edits the last message", () => {
+    const t = setup();
+    fireEvent.keyDown(t.box(), { key: "ArrowUp" });
+    expect(t.onEditLast).toHaveBeenCalledTimes(1);
+    fireEvent.change(t.box(), { target: { value: "typing" } });
+    fireEvent.keyDown(t.box(), { key: "ArrowUp" });
+    expect(t.onEditLast).toHaveBeenCalledTimes(1);
+    t.rerender(original());
+    fireEvent.keyDown(t.box(), { key: "Escape" });
+    expect(t.onEdit).toHaveBeenLastCalledWith(null);
+  });
+});

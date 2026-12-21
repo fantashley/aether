@@ -82,6 +82,40 @@ export function isEdit(event: MatrixEvent): boolean {
   return (event.getWireContent()["m.relates_to"] as { rel_type?: string } | undefined)?.rel_type === RelationType.Replace;
 }
 
+const EDITABLE = new Set<string>([MsgType.Text, MsgType.Emote, MsgType.Notice]);
+
+/** Whether `userId` can edit `event`: their own sent text message, not deleted and not itself an edit. */
+export function canEdit(event: MatrixEvent, userId: string | null): boolean {
+  const id = event.getId();
+  return (
+    !!userId &&
+    event.getSender() === userId &&
+    event.getType() === EventType.RoomMessage &&
+    !!id &&
+    !id.startsWith("~") &&
+    !event.status &&
+    !event.isRedacted() &&
+    !isEdit(event) &&
+    EDITABLE.has(event.getContent().msgtype as string)
+  );
+}
+
+/** The text to edit: the message as now shown (after earlier edits), without any reply quote. */
+export function editableBody(event: MatrixEvent): string {
+  return stripReplyFallback(text(event.getContent().body), !!replyTargetId(event));
+}
+
+/** An edit of `original` to `body`: m.new_content, with a "* " fallback for clients without edits. */
+export function editContent(original: MatrixEvent, body: string): Record<string, unknown> {
+  const msgtype = original.getContent().msgtype as string;
+  return {
+    msgtype,
+    body: `* ${body}`,
+    "m.new_content": { msgtype, body },
+    "m.relates_to": { rel_type: RelationType.Replace, event_id: original.getId() },
+  };
+}
+
 export type TimelineKind = "message" | "state" | "hidden";
 
 const STATE_TYPES = new Set<string>([
