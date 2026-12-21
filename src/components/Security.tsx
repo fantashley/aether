@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import type { MatrixClient } from "matrix-js-sdk";
 import { useDeviceTrust } from "../matrix/verification";
 import { securityFor, type Dialog } from "../matrix/security";
+import { SetupBanner, SetupDialog, useSetupStatus } from "./Setup";
 
 // This device's place in the account's encryption: a banner while it isn't
 // verified, the dialog to verify it, and the key backup restore after. The
@@ -17,6 +18,8 @@ export function SecurityBanner({ client }: { client: MatrixClient }) {
   const onRecheck = useCallback((fn: () => void) => security.onRecheck(fn), [security]);
   const trust = useDeviceTrust(client, onRecheck);
   const [dismissed, setDismissed] = useState(false);
+  const [settingUp, setSettingUp] = useState(false);
+  const [setup, refreshSetup] = useSetupStatus(client, trust.kind);
 
   useEffect(() => security.setVerified(trust.kind === "verified"), [security, trust.kind]);
 
@@ -31,13 +34,19 @@ export function SecurityBanner({ client }: { client: MatrixClient }) {
           </button>
         </div>
       )}
-      {trust.kind === "no-identity" && !dismissed && (
-        <div className="banner banner-info" role="status">
-          Encryption isn't set up for your account yet. Set it up once in Element, then verify Aether from there.{" "}
-          <button className="btn btn-sm" onClick={() => setDismissed(true)}>
-            Dismiss
-          </button>
-        </div>
+      {!dismissed && !settingUp && (
+        <SetupBanner status={setup} onOpen={() => setSettingUp(true)} onDismiss={() => setDismissed(true)} />
+      )}
+      {settingUp && (
+        <SetupDialog
+          client={client}
+          status={setup}
+          onClose={() => {
+            setSettingUp(false);
+            refreshSetup();
+            security.recheckTrust();
+          }}
+        />
       )}
       {restore && (
         <div className="banner banner-info" role="status">
