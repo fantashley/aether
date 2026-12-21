@@ -466,6 +466,10 @@ body.resizing { cursor: col-resize; user-select: none; }
   background: var(--bg-elev); border: 1px solid var(--line);
   border-radius: var(--radius-md); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3);
   animation: fade 100ms ease-out;
+  /* Never taller than the safe area (ContextMenu keeps it inside the same
+     8px margins); a long menu on a short screen scrolls. */
+  max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 8px);
+  overflow-y: auto; overscroll-behavior: contain;
 }
 .context-menu button {
   border: 0; background: none; color: var(--text); font: inherit; font-size: 14px;
@@ -476,6 +480,13 @@ body.resizing { cursor: col-resize; user-select: none; }
 .context-menu button.separated { margin-top: 5px; position: relative; }
 .context-menu button.separated::before {
   content: ""; position: absolute; left: 6px; right: 6px; top: -3px; border-top: 1px solid var(--line);
+}
+/* Touch screens: items a finger can hit (44px, Apple's minimum). */
+@media (pointer: coarse) {
+  .context-menu { min-width: 240px; padding: 6px; }
+  .context-menu button { font-size: 16px; min-height: 44px; padding: 10px 14px; }
+  .context-menu button.separated { margin-top: 9px; }
+  .context-menu button.separated::before { top: -5px; }
 }
 .btn-danger { background: var(--danger); border-color: transparent; color: #fff; }
 .btn-danger:hover { background: color-mix(in srgb, var(--danger) 85%, #000); }

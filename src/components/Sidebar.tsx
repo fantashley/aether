@@ -9,6 +9,7 @@ import { roomDisplayName, useRoomNames } from "../matrix/roomName";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { LeaveDialog } from "./LeaveDialog";
 import { useLongPress } from "./useLongPress";
+import { hapticTap } from "./haptics";
 import { SectionDivider, stepsPast, useSectionOrder, useSectionPrefs, type SectionPref } from "./RoomSections";
 import { roomsInSpace, topLevelSpaces } from "../matrix/spaces";
 import { SpaceRail, type SpaceItem } from "./SpaceRail";
@@ -409,7 +410,7 @@ function RoomRow({
   // On a touch screen, press and hold opens the same menu as a right-click.
   const longPress = useLongPress(
     useCallback((at: { x: number; y: number }) => {
-      navigator.vibrate?.(10);
+      hapticTap();
       setMenu(at);
     }, []),
   );
