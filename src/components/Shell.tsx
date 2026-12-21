@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { MatrixClient } from "matrix-js-sdk";
 import { Tooltips } from "./Tooltips";
 import { KnownMembership, SyncState } from "matrix-js-sdk";
-import { savedSpace, saveSpace } from "../matrix/spaces";
+import { railSpaceFor, savedSpace, saveSpace } from "../matrix/spaces";
 import { useClient, useRoomList, useSyncState } from "../matrix/hooks";
 import { Splash } from "../App";
 import { Sidebar } from "./Sidebar";
@@ -102,9 +102,10 @@ export function useSelection(client: MatrixClient) {
   const joinedSpace = !!selected?.isSpaceRoom() && selected.getMyMembership() === KnownMembership.Join;
   useEffect(() => {
     if (!joinedSpace || !roomId) return;
-    chooseSpace(roomId);
+    // A nested space shows under the rail's space that holds it, or Home.
+    chooseSpace(railSpaceFor(client, roomId));
     setRoomId(null);
-  }, [joinedSpace, roomId, chooseSpace]);
+  }, [client, joinedSpace, roomId, chooseSpace]);
 
   return { roomId, setRoomId, room: joinedSpace ? null : selected, space, chooseSpace };
 }

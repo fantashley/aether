@@ -117,6 +117,36 @@ export function roomsInSpace(client: MatrixClient, spaceId: string): Set<string>
   return rooms;
 }
 
+/**
+ * The rail's space that holds `spaceId`: itself if it's on the rail, else
+ * the first top-level space it's in (through joined subspaces), or null.
+ */
+export function railSpaceFor(client: MatrixClient, spaceId: string): string | null {
+  const top = topLevelSpaces(client);
+  if (top.some((s) => s.roomId === spaceId)) return spaceId;
+  for (const s of top) if (containsSpace(client, s.roomId, spaceId)) return s.roomId;
+  return null;
+}
+
+/** Whether `inner` is a joined subspace of `outer`, at any depth. */
+function containsSpace(client: MatrixClient, outer: string, inner: string): boolean {
+  const seen = new Set<string>();
+  const queue = [outer];
+  while (queue.length) {
+    const id = queue.shift()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const space = client.getRoom(id);
+    if (!space) continue;
+    for (const child of childIds(space)) {
+      if (child === inner) return true;
+      const room = client.getRoom(child);
+      if (room?.isSpaceRoom() && room.getMyMembership() === KnownMembership.Join) queue.push(child);
+    }
+  }
+  return false;
+}
+
 const KEY = "aether.space";
 
 /** The space chosen last time, or null for Home. */
