@@ -119,6 +119,45 @@ describe("watching", () => {
     stop();
   });
 
+  it("never lets an older message's notification, still waiting for the name, replace a newer one's", async () => {
+    let answer!: (p: { displayname: string }) => void;
+    const w = oneToOne(new Promise((ok) => (answer = ok)));
+    const stop = watchNotifications(w.client, { isViewing: () => false, onOpen: () => {} });
+    w.live(msg({ sender: "@friend:hs", id: "$old", body: "older", ts: NOW - 2000 }));
+    // Their member event loads: the next message's name is ready at once.
+    Object.assign(w.room, { getMember: () => ({ rawDisplayName: "Friend", name: "Friend" }) });
+    w.live(msg({ sender: "@friend:hs", id: "$new", body: "newer", ts: NOW - 1000 }));
+    expect(FakeNotification.shown.map((n) => n.opts.body)).toEqual(["newer"]);
+    answer({ displayname: "Friend" });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(FakeNotification.shown.map((n) => n.opts.body)).toEqual(["newer"]);
+    stop();
+  });
+
+  it("orders by arrival, so a message dated in the future doesn't silence the room", () => {
+    const w = world();
+    const stop = watchNotifications(w.client, { isViewing: () => false, onOpen: () => {} });
+    // From a server whose clock is a day ahead.
+    w.live(msg({ id: "$ahead", body: "from tomorrow", ts: NOW + 86_400_000 }));
+    w.live(msg({ id: "$now", body: "now", ts: NOW - 1000 }));
+    expect(FakeNotification.shown.map((n) => n.opts.body)).toEqual(["Bob: from tomorrow", "Bob: now"]);
+    stop();
+  });
+
+  it("never lets an earlier message that decrypts late replace a later one", () => {
+    const w = world();
+    const stop = watchNotifications(w.client, { isViewing: () => false, onOpen: () => {} });
+    const first = msg({ id: "$first", body: "first" });
+    let decrypting = true;
+    Object.assign(first, { isBeingDecrypted: () => decrypting });
+    w.live(first);
+    w.live(msg({ id: "$second", body: "second" }));
+    decrypting = false;
+    first.emit(MatrixEventEvent.Decrypted, first);
+    expect(FakeNotification.shown.map((n) => n.opts.body)).toEqual(["Bob: second"]);
+    stop();
+  });
+
   it("shows one, named for the room and sender, and opens the room when clicked", () => {
     const w = world();
     const onOpen = vi.fn();

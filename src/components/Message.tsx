@@ -525,6 +525,8 @@ export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string;
   function copyOriginal() {
     window.clearTimeout(copyTimer.current);
     setCopy("idle");
+    // An earlier failed Save isn't news any more.
+    setDownload((d) => (d === "failed" ? "idle" : d));
     copyImageMxc(client, mxc).then(
       () => setCopy("copied"),
       () => setCopy("failed"),

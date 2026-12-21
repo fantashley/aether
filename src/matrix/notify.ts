@@ -70,6 +70,14 @@ export function watchNotifications(
   { isViewing, onOpen }: { isViewing(roomId: string): boolean; onOpen(roomId: string): void },
 ): () => void {
   const seen = new Set<string>();
+  // Per room, the newest notification scheduled: one room shares one
+  // notification (its tag), so an older message must never replace it,
+  // even one that was waiting (for a name, or to decrypt) and is ready late.
+  // "Newer" is the order messages arrived in the live timeline, not their
+  // timestamps, which another server's clock sets.
+  let arrivals = 0;
+  const arrival = new WeakMap<MatrixEvent, number>();
+  const latest = new Map<string, { n: number }>();
   const open = new Set<Notification>();
   // Encrypted events waiting for a successful decryption, with how to stop waiting.
   const waiting = new Map<MatrixEvent, () => void>();
@@ -93,6 +101,10 @@ export function watchNotifications(
     if (!shouldNotify(client, event, room)) return;
     if (viewing(room)) return;
     seen.add(id);
+    const prev = latest.get(room.roomId);
+    const mine = { n: arrival.get(event) ?? ++arrivals };
+    if (prev && mine.n < prev.n) return;
+    latest.set(room.roomId, mine);
     // A notification's title can't change once shown: while a 1:1's
     // display name is being looked up, wait briefly for it, then check
     // again that the notification is still wanted.
@@ -101,6 +113,8 @@ export function watchNotifications(
     title
       .then((t) => {
         if (stopped || !notificationsOn() || viewing(room)) return;
+        // A newer message in the room was notified meanwhile.
+        if (latest.get(room.roomId) !== mine) return;
         present(event, room, t);
       })
       .catch(report);
@@ -137,6 +151,7 @@ export function watchNotifications(
   ) => {
     // Only what arrives live while syncing: not history, nor the first sync's backlog.
     if (!room || toStart || removed || !data.liveEvent || client.getSyncState() !== SyncState.Syncing) return;
+    if (!arrival.has(event)) arrival.set(event, ++arrivals);
     if (event.isBeingDecrypted() || event.shouldAttemptDecryption() || event.isDecryptionFailure()) {
       awaitDecryption(event, room);
       return;
