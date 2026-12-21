@@ -3,6 +3,7 @@ import { MsgType, type MatrixEvent, type Room } from "matrix-js-sdk";
 import type { RoomMessageEventContent } from "matrix-js-sdk/lib/@types/events";
 import { useClient } from "../matrix/hooks";
 import { previewText, senderName } from "../matrix/events";
+import { uploadFile } from "../matrix/media";
 
 interface Props {
   room: Room;
@@ -83,7 +84,7 @@ export function Composer({ room, replyTo, onCancelReply }: Props) {
     setError(null);
     setUploading(f.name);
     try {
-      const { content_uri } = await client.uploadContent(f, { name: f.name, type: f.type });
+      const content_uri = await uploadFile(client, f);
       let content: RoomMessageEventContent;
       if (f.type.startsWith("image/")) {
         const dims = await imageSize(f).catch(() => null);

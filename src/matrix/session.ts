@@ -1,69 +1,22 @@
 import { AutoDiscovery, ClientEvent, HttpApiEvent, SyncState, createClient, type MatrixClient } from "matrix-js-sdk";
+import type { ValidatedAuthMetadata } from "matrix-js-sdk";
 import { disposeMedia } from "./media";
+import { OAuthSetupError, OAuthTokens, discoverOAuth, haltClient, revokeOAuthSession } from "./oauth";
+import {
+  STORAGE_KEY,
+  clearSession,
+  randomId,
+  readSession,
+  saveSession,
+  withSessionLock,
+  type Session,
+} from "./storage";
+import { secureBaseUrl } from "./urls";
 
-const STORAGE_KEY = "aether.session";
+export { loadSession, type Session } from "./storage";
+export { secureBaseUrl } from "./urls";
+
 const DEVICE_NAME = "Aether (web)";
-
-export interface Session {
-  baseUrl: string;
-  userId: string;
-  accessToken: string;
-  deviceId?: string;
-}
-
-export function loadSession(): Session | null {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const s = JSON.parse(raw) as Partial<Session>;
-    if (typeof s.baseUrl !== "string" || typeof s.userId !== "string" || typeof s.accessToken !== "string") {
-      clearSession();
-      return null;
-    }
-    return {
-      baseUrl: secureBaseUrl(s.baseUrl),
-      userId: s.userId,
-      accessToken: s.accessToken,
-      deviceId: typeof s.deviceId === "string" ? s.deviceId : undefined,
-    };
-  } catch {
-    // Unreadable, or saved with a base URL we no longer accept: start over.
-    clearSession();
-    return null;
-  }
-}
-
-function saveSession(session: Session) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
-}
-
-export function clearSession() {
-  localStorage.removeItem(STORAGE_KEY);
-}
-
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
-
-/**
- * Check a homeserver base URL before any credential goes near it: HTTPS only,
- * except for a homeserver on this machine (local development). Returns it
- * normalised, without a trailing slash.
- */
-export function secureBaseUrl(raw: string): string {
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    throw new Error(`"${raw}" isn't a valid homeserver address.`);
-  }
-  const loopback = LOOPBACK_HOSTS.has(url.hostname) || url.hostname.endsWith(".localhost");
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
-    throw new Error(`Aether only connects to homeservers over HTTPS (got ${url.origin}).`);
-  }
-  if (url.username || url.password || url.search || url.hash) {
-    throw new Error(`"${raw}" isn't a valid homeserver address.`);
-  }
-  return url.toString().replace(/\/+$/, "");
-}
 
 /**
  * Turn whatever the person typed ("matrix.org", "https://hs.example.com",
@@ -91,27 +44,36 @@ export async function resolveHomeserver(input: string, userId?: string): Promise
   );
 }
 
-export async function loginWithPassword(
-  homeserver: string,
-  username: string,
-  password: string,
-): Promise<Session> {
-  const baseUrl = await resolveHomeserver(homeserver, username.startsWith("@") ? username : undefined);
-  const temp = createClient({ baseUrl });
+/** How a homeserver lets people sign in. */
+export interface SignInOptions {
+  baseUrl: string;
+  /** Browser sign-in through the OAuth 2.0 API, if offered and usable. */
+  oauth: ValidatedAuthMetadata | null;
+  /** Why browser sign-in is offered but can't be used. */
+  oauthError?: string;
+  password: boolean;
+}
 
-  let flows;
-  try {
-    flows = await temp.loginFlows();
-  } catch {
+/** Resolve what was typed (a homeserver, or a full user ID) and find out how it signs people in. */
+export async function probeHomeserver(input: string): Promise<SignInOptions> {
+  const trimmed = input.trim();
+  const baseUrl = trimmed.startsWith("@") ? await resolveHomeserver("", trimmed) : await resolveHomeserver(trimmed);
+
+  const [oauth, flows] = await Promise.allSettled([discoverOAuth(baseUrl), createClient({ baseUrl }).loginFlows()]);
+  if (oauth.status === "rejected" && !(oauth.reason instanceof OAuthSetupError)) throw oauth.reason;
+  if (flows.status === "rejected" && oauth.status !== "fulfilled") {
     throw new Error(`Couldn't reach a Matrix homeserver at ${baseUrl}. Check the address.`);
   }
-  if (!flows.flows.some((f) => f.type === "m.login.password")) {
-    throw new Error(
-      "This homeserver only allows browser sign-in (SSO/OIDC), which Aether doesn't support yet. Sign in with an access token instead.",
-    );
-  }
+  return {
+    baseUrl,
+    oauth: oauth.status === "fulfilled" ? oauth.value : null,
+    oauthError: oauth.status === "rejected" ? (oauth.reason as Error).message : undefined,
+    password: flows.status === "fulfilled" && flows.value.flows.some((f) => f.type === "m.login.password"),
+  };
+}
 
-  const res = await temp.loginRequest({
+export async function loginWithPassword(baseUrl: string, username: string, password: string): Promise<Session> {
+  const res = await createClient({ baseUrl }).loginRequest({
     type: "m.login.password",
     identifier: { type: "m.id.user", user: username },
     password,
@@ -119,73 +81,129 @@ export async function loginWithPassword(
   });
 
   const session: Session = {
+    id: randomId(),
     baseUrl: res.well_known?.["m.homeserver"]?.base_url ? secureBaseUrl(res.well_known["m.homeserver"].base_url) : baseUrl,
     userId: res.user_id,
     accessToken: res.access_token,
     deviceId: res.device_id,
   };
-  saveSession(session);
+  await withSessionLock(() => saveSession(session));
   return session;
 }
 
-export async function loginWithAccessToken(homeserver: string, accessToken: string): Promise<Session> {
-  const baseUrl = await resolveHomeserver(homeserver);
-  const temp = createClient({ baseUrl, accessToken: accessToken.trim() });
-  const who = await temp.whoami();
-  const session: Session = {
-    baseUrl,
-    userId: who.user_id,
-    accessToken: accessToken.trim(),
-    deviceId: who.device_id,
-  };
-  saveSession(session);
+export async function loginWithAccessToken(baseUrl: string, accessToken: string): Promise<Session> {
+  const token = accessToken.trim();
+  const who = await createClient({ baseUrl, accessToken: token }).whoami();
+  const session: Session = { id: randomId(), baseUrl, userId: who.user_id, accessToken: token, deviceId: who.device_id };
+  await withSessionLock(() => saveSession(session));
   return session;
 }
+
+/** Teardown for each running client: listeners outside the SDK. */
+const teardowns = new WeakMap<MatrixClient, () => void>();
 
 /**
- * Start syncing a saved session. `onLoggedOut` runs if the homeserver says
- * the token is no longer valid (revoked, expired, signed out elsewhere),
- * including on the very first sync.
+ * Start syncing a saved session. `onLoggedOut` runs if the session ends
+ * underneath us: the homeserver rejects the token (revoked, expired, signed
+ * out elsewhere, including on the very first sync), an OAuth refresh is
+ * refused, or another tab signs out or in as someone else.
  */
 export async function startClient(session: Session, onLoggedOut: () => void): Promise<MatrixClient> {
+  let ended = false;
+  const end = () => {
+    if (ended) return;
+    ended = true;
+    // Nothing more goes out with this session's tokens.
+    haltClient(client);
+    onLoggedOut();
+  };
+
+  // OAuth sessions: the SDK refreshes, and OAuthTokens coordinates its
+  // refresh grants between tabs (see oauth.ts).
+  const tokens = session.oauth ? new OAuthTokens(session, end) : null;
   const client = createClient({
     baseUrl: secureBaseUrl(session.baseUrl),
     accessToken: session.accessToken,
     userId: session.userId,
     deviceId: session.deviceId,
     timelineSupport: true,
+    ...(session.oauth && tokens
+      ? {
+          oauthClientId: session.oauth.clientId,
+          refreshToken: session.oauth.refreshToken,
+          // Saving happens in OAuthTokens, under the session lock, before the SDK sees the tokens.
+          onTokenRefresh: () => {},
+          fetchFn: tokens.fetch,
+        }
+      : {}),
   });
-  let ended = false;
-  const end = () => {
-    if (ended) return;
-    ended = true;
-    onLoggedOut();
-  };
+  tokens?.attach(client);
+
   client.on(HttpApiEvent.SessionLoggedOut, end);
   client.on(ClientEvent.Sync, (state, _prev, data) => {
     const errcode = (data?.error as { errcode?: string } | undefined)?.errcode;
     if (state === SyncState.Error && errcode === "M_UNKNOWN_TOKEN") end();
   });
+
+  // Other tabs: a sign-out, or a sign-in as someone else, ends this session
+  // here too, and stops anything more going out with its tokens. A refresh
+  // there gives us its access token at once (our next refresh grant picks up
+  // its refresh token too, see OAuthTokens).
+  const onStorage = (e: StorageEvent) => {
+    if (e.key !== STORAGE_KEY && e.key !== null) return;
+    const stored = readSession();
+    if (!stored || stored.id !== session.id) {
+      if (tokens) tokens.end();
+      else end();
+    } else if (tokens && !ended && stored.accessToken !== client.getAccessToken()) {
+      client.setAccessToken(stored.accessToken);
+    }
+  };
+  window.addEventListener("storage", onStorage);
+  teardowns.set(client, () => window.removeEventListener("storage", onStorage));
+
   try {
     await client.startClient({ initialSyncLimit: 30, lazyLoadMembers: true });
   } catch (err) {
-    client.stopClient();
+    stopClient(client);
     throw err;
   }
   return client;
 }
 
-/** Forget a session locally: stop syncing, drop cached media and the saved token. */
-export function endSessionLocally(client: MatrixClient | null) {
-  client?.stopClient();
-  if (client) disposeMedia(client);
-  clearSession();
+/** Stop a client from startClient and remove its listeners. */
+export function stopClient(client: MatrixClient) {
+  client.stopClient();
+  teardowns.get(client)?.();
+  teardowns.delete(client);
 }
 
-export async function signOut(client: MatrixClient) {
+/**
+ * Forget a session locally: stop syncing, drop cached media, and clear the
+ * saved session if it is still this one (another tab may have signed in since).
+ */
+export async function endSessionLocally(client: MatrixClient | null, sessionId: string): Promise<void> {
+  if (client) {
+    stopClient(client);
+    disposeMedia(client);
+  }
+  await withSessionLock(() => clearSession(sessionId));
+}
+
+/**
+ * Sign out: revoke the session where it was issued, then forget it here.
+ * Resolves only once the saved session is gone, whether or not the server
+ * could be reached.
+ */
+export async function signOut(client: MatrixClient | null, session: Session): Promise<void> {
   try {
-    await client.logout(true);
+    if (session.oauth) {
+      if (client) stopClient(client);
+      await revokeOAuthSession(session); // Clears the saved session too, under the same lock.
+    } else if (client) {
+      await client.logout(true);
+    }
   } finally {
-    endSessionLocally(client);
+    await endSessionLocally(client, session.id);
   }
 }

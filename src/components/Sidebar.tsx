@@ -20,9 +20,11 @@ interface Props {
   onSelect(id: string): void;
   onOpenAppearance(): void;
   onSignOut(): void;
+  /** The sign-in server's account page, for OAuth sessions. */
+  accountUrl?: string;
 }
 
-export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onSignOut }: Props) {
+export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onSignOut, accountUrl }: Props) {
   const client = useClient();
   const [filter, setFilter] = useState("");
   const me = client.getUser(client.getUserId()!);
@@ -69,6 +71,11 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onSignO
           <strong>{me?.displayName ?? client.getUserId()}</strong>
           <span>{client.getUserId()}</span>
         </div>
+        {accountUrl && (
+          <a className="icon-btn" href={accountUrl} target="_blank" rel="noreferrer noopener" title="Manage account" aria-label="Manage account">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><circle cx="12" cy="9" r="3.6" fill="none" stroke="currentColor" strokeWidth="1.8"/><path d="M5 19.5a7 7 0 0 1 14 0" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
+          </a>
+        )}
         <button className="icon-btn" onClick={onOpenAppearance} title="Appearance" aria-label="Appearance">
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" strokeWidth="1.8"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/></svg>
         </button>

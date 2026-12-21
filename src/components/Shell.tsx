@@ -8,7 +8,7 @@ import { AppearancePanel } from "./AppearancePanel";
 
 const LAST_ROOM_KEY = "aether.lastRoom";
 
-export function Shell({ onSignOut }: { onSignOut(): void }) {
+export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl?: string }) {
   const client = useClient();
   const sync = useSyncState(client);
   const rooms = useRoomList(client);
@@ -40,6 +40,7 @@ export function Shell({ onSignOut }: { onSignOut(): void }) {
         onSelect={setRoomId}
         onOpenAppearance={() => setAppearanceOpen(true)}
         onSignOut={onSignOut}
+        accountUrl={accountUrl}
       />
       <main className="stage">
         {sync === SyncState.Reconnecting && <div className="banner">Connection lost. Reconnecting…</div>}

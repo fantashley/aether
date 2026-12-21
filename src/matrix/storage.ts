@@ -1,0 +1,122 @@
+import { secureBaseUrl, secureUrl } from "./urls";
+
+export const STORAGE_KEY = "aether.session";
+const LOCK_NAME = "aether.session";
+
+/**
+ * Run `fn` holding the origin-wide session lock. Every change to the saved
+ * session goes through it (sign-ins, refreshes, revocation, clearing), so a
+ * refresh in one tab can never overwrite a sign-in or sign-out from another.
+ * Browsers without Web Locks run `fn` directly; they can't hold an OAuth
+ * session (see oauthSupported), so nothing there needs coordinating.
+ */
+export function withSessionLock<T>(fn: () => T | Promise<T>): Promise<T> {
+  if (typeof navigator !== "undefined" && navigator.locks) {
+    return navigator.locks.request(LOCK_NAME, { mode: "exclusive" }, async () => fn()) as Promise<T>;
+  }
+  return Promise.resolve().then(fn);
+}
+
+/** What an OAuth (next-gen auth) session needs to refresh and revoke its tokens. */
+export interface OAuthGrant {
+  issuer: string;
+  clientId: string;
+  refreshToken?: string;
+  /** When the access token expires, in ms since the epoch, if the issuer said. */
+  expiresAt?: number;
+  tokenEndpoint: string;
+  revocationEndpoint: string;
+  /** The issuer's account management page, if it has one. */
+  accountUrl?: string;
+}
+
+export interface Session {
+  /** Identifies this sign-in across tabs, so a tab can tell a refreshed session from a different one. */
+  id: string;
+  baseUrl: string;
+  userId: string;
+  accessToken: string;
+  deviceId?: string;
+  oauth?: OAuthGrant;
+}
+
+export function randomId(bytes = 16): string {
+  const buf = crypto.getRandomValues(new Uint8Array(bytes));
+  return btoa(String.fromCharCode(...buf)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function str(v: unknown): string | undefined {
+  return typeof v === "string" && v ? v : undefined;
+}
+
+function parseGrant(v: unknown): OAuthGrant | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const g = v as Record<string, unknown>;
+  const issuer = str(g.issuer);
+  const clientId = str(g.clientId);
+  const tokenEndpoint = str(g.tokenEndpoint);
+  const revocationEndpoint = str(g.revocationEndpoint);
+  if (!issuer || !clientId || !tokenEndpoint || !revocationEndpoint) throw new Error("incomplete OAuth session");
+  // Re-check what we send tokens to, in case storage was tampered with or the rules changed.
+  secureUrl(tokenEndpoint, "token endpoint", { allowQuery: true });
+  secureUrl(revocationEndpoint, "revocation endpoint", { allowQuery: true });
+  const accountUrl = str(g.accountUrl);
+  return {
+    issuer,
+    clientId,
+    refreshToken: str(g.refreshToken),
+    expiresAt: typeof g.expiresAt === "number" ? g.expiresAt : undefined,
+    tokenEndpoint,
+    revocationEndpoint,
+    accountUrl: accountUrl && accountUrl.startsWith("https://") ? accountUrl : undefined,
+  };
+}
+
+/** The saved session, or null. Never clears anything: a bad record is simply ignored. */
+export function readSession(): Session | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const s = JSON.parse(raw) as Record<string, unknown>;
+    const baseUrl = str(s.baseUrl);
+    const userId = str(s.userId);
+    const accessToken = str(s.accessToken);
+    if (!baseUrl || !userId || !accessToken) return null;
+    const deviceId = str(s.deviceId);
+    return {
+      // Records from before OAuth support have no id: derive a stable one,
+      // so every tab agrees on it without writing anything back.
+      id: str(s.id) ?? `legacy:${userId}:${deviceId ?? ""}`,
+      baseUrl: secureBaseUrl(baseUrl),
+      userId,
+      accessToken,
+      deviceId,
+      oauth: parseGrant(s.oauth),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Load the saved session at startup, discarding a record we can't use. */
+export function loadSession(): Session | null {
+  const session = readSession();
+  if (!session && localStorage.getItem(STORAGE_KEY) !== null) localStorage.removeItem(STORAGE_KEY);
+  return session;
+}
+
+export function saveSession(session: Session) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
+}
+
+/**
+ * Forget the saved session. With an id, only if it is still that session:
+ * another tab may have signed in to a different one since.
+ */
+export function clearSession(id?: string) {
+  if (id !== undefined) {
+    const current = readSession();
+    if (current && current.id !== id) return;
+  }
+  localStorage.removeItem(STORAGE_KEY);
+}

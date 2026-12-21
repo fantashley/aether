@@ -9,11 +9,18 @@ import "./styles/app.css";
 import "./styles/layouts.css";
 import { AppearanceProvider } from "./theme/appearance";
 import { App } from "./App";
+import { captureOAuthCallback, completeOAuthSignIn } from "./matrix/oauth";
+
+// Returning from browser sign-in: take the result out of the URL and finish
+// it exactly once, outside React (Strict Mode runs effects twice, and the
+// code can only be exchanged once).
+const callback = captureOAuthCallback();
+const finishingSignIn = callback ? completeOAuthSignIn(callback) : null;
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <AppearanceProvider>
-      <App />
+      <App finishingSignIn={finishingSignIn} />
     </AppearanceProvider>
   </StrictMode>,
 );
