@@ -407,3 +407,16 @@ body.resizing { cursor: col-resize; user-select: none; }
 .btn-danger:hover { background: color-mix(in srgb, var(--danger) 85%, #000); }
 .room-row-note { margin: 0; padding: 2px 8px 6px 57px; font-size: 12.5px; color: var(--text-muted); }
 .room-row-note.error { color: var(--danger); }
+
+/* ---- tooltips ----------------------------------------------------------- */
+
+.tooltip {
+  position: fixed; z-index: 50; pointer-events: none;
+  transform: translate(-50%, -100%);
+  padding: 4px 8px; border-radius: 6px; white-space: nowrap;
+  font-size: 12.5px; font-weight: 500;
+  background: var(--text); color: var(--bg);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+  animation: fade 80ms ease-out;
+}
+.tooltip.below { transform: translate(-50%, 0); }
