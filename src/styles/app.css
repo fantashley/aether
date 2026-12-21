@@ -90,7 +90,7 @@ body.resizing { cursor: col-resize; user-select: none; }
 }
 
 .sidebar {
-  display: flex; flex-direction: row; min-height: 0;
+  display: flex; flex-direction: column; min-height: 0;
   background: var(--bg-elev);
   border-right: 1px solid var(--line);
 }
@@ -431,6 +431,7 @@ body.resizing { cursor: col-resize; user-select: none; }
 .emoji-quick button:hover, .emoji-quick button:focus-visible { background: var(--surface-hover); }
 
 /* The sidebar's column beside the space rail. */
+.sidebar-body { display: flex; flex-direction: row; flex: 1; min-height: 0; }
 .sidebar-main { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
 .space-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 19px; }
 
