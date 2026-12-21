@@ -95,15 +95,20 @@ export function App({ finishingSignIn }: { finishingSignIn: Promise<Session> | n
       if (ending) return chain;
       ending = true;
       return step(async () => {
-        const c = await stop();
-        if (remote) await signOut(c, session).catch(() => {});
-        else await endSessionLocally(c, id);
-        if (lock) await deleteCryptoStore(id).catch(() => {});
-        letGo();
-        if (gone) return;
-        gone = true;
-        setNotice(notice);
-        setSession(null);
+        try {
+          const c = await stop();
+          if (remote) await signOut(c, session).catch(() => {});
+          else await endSessionLocally(c, id).catch(() => {});
+          if (lock) await deleteCryptoStore(id).catch(() => {});
+        } finally {
+          // Whatever failed above, the device and the screen are let go.
+          letGo();
+          if (!gone) {
+            gone = true;
+            setNotice(notice);
+            setSession(null);
+          }
+        }
       });
     };
     const loggedOut = () => {
@@ -167,6 +172,9 @@ export function App({ finishingSignIn }: { finishingSignIn: Promise<Session> | n
 
     return () => {
       gone = true;
+      // At once, not in the chain: a claim or start still under way must see
+      // it before its next step (React remounts straight after this).
+      abort.abort();
       window.removeEventListener("storage", onStorage);
       signOutRef.current = null;
       setClient(null);

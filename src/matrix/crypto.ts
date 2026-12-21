@@ -88,14 +88,26 @@ export async function claimDevice(
   sessionId: string,
   opts: { wait: boolean; onHandOver: () => void | Promise<void>; signal?: AbortSignal },
 ): Promise<DeviceLock | null> {
-  await ownClaims.get(sessionId)?.catch(() => {});
-  if (opts.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+  // Registered before the first await, so a claim right after this one
+  // (React remounting) waits for it, not for the one before.
+  const previous = ownClaims.get(sessionId);
+  let settle!: () => void;
+  ownClaims.set(sessionId, new Promise<void>((r) => (settle = r)));
+  try {
+    await previous?.catch(() => {});
+  } catch {
+    // Never.
+  }
+  if (opts.signal?.aborted) {
+    settle();
+    throw new DOMException("Aborted", "AbortError");
+  }
   const channel = new BroadcastChannel(lockName(sessionId));
   // Ask the owner to hand over, again now and then, in case it took the lock after the first ask.
   const asking = opts.wait ? setInterval(() => channel.postMessage("hand-over"), 2000) : undefined;
   if (opts.wait) channel.postMessage("hand-over");
   return new Promise<DeviceLock | null>((resolve, reject) => {
-    const request = navigator.locks
+    void navigator.locks
       .request(
         lockName(sessionId),
         { mode: "exclusive", ifAvailable: !opts.wait, signal: opts.wait ? opts.signal : undefined },
@@ -131,8 +143,8 @@ export async function claimDevice(
         clearInterval(asking);
         channel.close();
         reject(err);
-      });
-    ownClaims.set(sessionId, request);
+      })
+      .finally(settle);
   });
 }
 

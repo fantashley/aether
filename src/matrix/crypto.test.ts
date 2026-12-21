@@ -20,50 +20,7 @@ import {
   saveSession,
   type Session,
 } from "./storage";
-
-// Web Locks with names, `ifAvailable` and `signal`, granted in a later task like the real thing.
-function installNamedLocks() {
-  const held = new Set<string>();
-  const queues = new Map<string, Array<() => void>>();
-  const grantNext = (name: string) => {
-    const next = queues.get(name)?.shift();
-    if (next) next();
-    else held.delete(name);
-  };
-  const request = (
-    name: string,
-    opts: { ifAvailable?: boolean; signal?: AbortSignal },
-    fn: (lock: { name: string } | null) => Promise<unknown>,
-  ) =>
-    new Promise<unknown>((resolve, reject) => {
-      if (opts.ifAvailable && held.has(name)) {
-        setTimeout(() => fn(null).then(resolve, reject), 0);
-        return;
-      }
-      const run = () => {
-        setTimeout(() => {
-          fn({ name })
-            .then(resolve, reject)
-            .finally(() => grantNext(name));
-        }, 0);
-      };
-      if (!held.has(name)) {
-        held.add(name);
-        run();
-        return;
-      }
-      const q = queues.get(name) ?? [];
-      queues.set(name, q);
-      q.push(run);
-      opts.signal?.addEventListener("abort", () => {
-        const i = q.indexOf(run);
-        if (i >= 0) q.splice(i, 1);
-        reject(new DOMException("Aborted", "AbortError"));
-      });
-    });
-  Object.defineProperty(navigator, "locks", { value: { request }, configurable: true });
-  return held;
-}
+import { installNamedLocks } from "../test/locks";
 
 // Just enough IndexedDB for deleting and listing databases.
 function installIndexedDB(existing: string[], opts: { failDelete?: boolean } = {}) {
@@ -320,5 +277,54 @@ describe("undecrypted messages", () => {
   it("shows nothing for a message that has decrypted, or was never encrypted", () => {
     const plain = new MatrixEvent({ type: EventType.RoomMessage, content: { msgtype: "m.text", body: "hi" } });
     expect(undecryptedText(plain, true)).toBeNull();
+  });
+});
+
+describe("clearing credentials when storage is full", () => {
+  function fullFor(pred: (key: string) => boolean) {
+    const real = Storage.prototype.setItem;
+    return vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, k: string, v: string) {
+      if (pred(k)) throw new DOMException("full", "QuotaExceededError");
+      return real.call(this, k, v);
+    });
+  }
+
+  it("leaves an id-only record where the session was when no marker fits, and the next start finishes", async () => {
+    saveSession({ ...base, cryptoKey: btoa("k".repeat(32)) });
+    fullFor((k) => k.startsWith("aether.crypto.retired."));
+    clearSession(base.id);
+    vi.restoreAllMocks();
+    const raw = localStorage.getItem(STORAGE_KEY)!;
+    expect(raw).not.toContain("at");
+    expect(raw).not.toContain("cryptoKey");
+    expect(readSession()).toBeNull();
+    expect(retiredSessionIds()).toEqual([base.id]);
+    // A start doesn't throw it away as an unreadable record.
+    const { loadSession } = await import("./storage");
+    expect(loadSession()).toBeNull();
+    expect(retiredSessionIds()).toEqual([base.id]);
+
+    const idb = installIndexedDB(cryptoDatabases(base.id));
+    await purgeRetiredCryptoStores();
+    expect(idb.dbs.size).toBe(0);
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+  });
+
+  it("removes the credentials anyway when nothing fits at all", () => {
+    saveSession(base);
+    fullFor(() => true);
+    expect(() => clearSession(base.id)).not.toThrow();
+    vi.restoreAllMocks();
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+  });
+
+  it("keeps an id-only record's device retired when a new session is saved over it", () => {
+    saveSession(base);
+    fullFor((k) => k.startsWith("aether.crypto.retired."));
+    clearSession(base.id);
+    vi.restoreAllMocks();
+    saveSession({ ...base, id: "s2" });
+    expect(retiredSessionIds()).toEqual([base.id]);
+    expect(readSession()?.id).toBe("s2");
   });
 });

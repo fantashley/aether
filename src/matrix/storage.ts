@@ -123,7 +123,7 @@ export function readSession(): Session | null {
 /** Load the saved session at startup, discarding a record we can't use. */
 export function loadSession(): Session | null {
   const session = readSession();
-  if (!session && localStorage.getItem(STORAGE_KEY) !== null) localStorage.removeItem(STORAGE_KEY);
+  if (!session && localStorage.getItem(STORAGE_KEY) !== null && !retiredStub()) localStorage.removeItem(STORAGE_KEY);
   return session;
 }
 
@@ -131,6 +131,8 @@ export function saveSession(session: Session) {
   // A different session saved over this one retires its device (see below).
   const current = readSession();
   if (current && current.id !== session.id) markRetired(current.id);
+  const stub = retiredStub();
+  if (stub) tryMarkRetired(stub);
   localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
 }
 
@@ -144,8 +146,42 @@ export function clearSession(id?: string) {
     if (current && current.id !== id) return;
   }
   const current = readSession();
-  if (current) markRetired(current.id);
-  localStorage.removeItem(STORAGE_KEY);
+  if (current) retireAndForget(current.id);
+  else if (!retiredStub()) localStorage.removeItem(STORAGE_KEY);
+}
+
+/**
+ * Remove a session's credentials, recording its device as retired first.
+ * Never throws, and always removes the credentials: when storage is too
+ * full for a marker, the record is replaced by a smaller one that holds
+ * only the id (no tokens, no key); failing that, it is removed outright.
+ */
+export function retireAndForget(sessionId: string) {
+  if (tryMarkRetired(sessionId)) return void localStorage.removeItem(STORAGE_KEY);
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ retired: sessionId }));
+  } catch {
+    localStorage.removeItem(STORAGE_KEY);
+  }
+}
+
+/** The id in a retirement-only record left where the session was, if that's what's saved. */
+function retiredStub(): string | undefined {
+  try {
+    const v = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null") as { retired?: unknown } | null;
+    return typeof v?.retired === "string" ? v.retired : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function tryMarkRetired(sessionId: string): boolean {
+  try {
+    markRetired(sessionId);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // A session that is signed out or replaced leaves a device whose crypto store
@@ -161,13 +197,15 @@ export function markRetired(sessionId: string) {
 
 export function unmarkRetired(sessionId: string) {
   localStorage.removeItem(RETIRED_PREFIX + sessionId);
+  if (retiredStub() === sessionId) localStorage.removeItem(STORAGE_KEY);
 }
 
 export function retiredSessionIds(): string[] {
-  const ids: string[] = [];
+  const stub = retiredStub();
+  const ids: string[] = stub ? [stub] : [];
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
     if (k?.startsWith(RETIRED_PREFIX)) ids.push(k.slice(RETIRED_PREFIX.length));
   }
-  return ids;
+  return [...new Set(ids)];
 }

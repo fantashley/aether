@@ -142,6 +142,24 @@ describe("App device lifecycle", () => {
     expect(screen.getByText("login screen")).toBeTruthy();
   });
 
+  it("still deletes, lets go and shows sign-in when clearing the session fails", async () => {
+    const { endSessionLocally } = await import("./matrix/session");
+    vi.mocked(endSessionLocally).mockImplementationOnce(async () => {
+      log.push("clear fails");
+      throw new DOMException("full", "QuotaExceededError");
+    });
+    render(<App finishingSignIn={null} />);
+    await tick();
+    await act(async () => h.start!.resolve(client));
+    await tick();
+    act(() => h.loggedOut!());
+    await tick();
+    await act(async () => h.del!.resolve());
+    await tick();
+    expect(log).toEqual(["start", "stop", "clear fails", "delete begins", "delete ends", "release"]);
+    expect(screen.getByText("login screen")).toBeTruthy();
+  });
+
   it("hands over a running client: stopped first, then let go", async () => {
     render(<App finishingSignIn={null} />);
     await tick();
