@@ -52,6 +52,16 @@ describe("room settings drawer", () => {
     expect(client.sendStateEvent).toHaveBeenCalledWith("!r", "m.room.name", { name: "Mine" }, "");
   });
 
+  it("forgets an edit you've undone, so others' later changes aren't reverted", () => {
+    const { changeState } = setup();
+    const name = screen.getByLabelText("Name");
+    fireEvent.change(name, { target: { value: "Mine" } });
+    fireEvent.change(name, { target: { value: "Old" } });
+    changeState("m.room.name", { name: "Theirs" });
+    expect((name as HTMLInputElement).value).toBe("Theirs");
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("isn't saveable just because the room changed", () => {
     const { changeState } = setup();
     changeState("m.room.name", { name: "Renamed elsewhere" });

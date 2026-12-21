@@ -170,7 +170,7 @@ function NameAndTopic({ room }: { room: Room }) {
     <form className="setting dialog-form" onSubmit={submit}>
       <label>
         Name
-        <input value={nameDraft ?? now.name} maxLength={MAX_NAME} onChange={(e) => setNameDraft(e.target.value)} disabled={!may.name || busy} />
+        <input value={nameDraft ?? now.name} maxLength={MAX_NAME} onChange={(e) => setNameDraft(e.target.value === now.name ? null : e.target.value)} disabled={!may.name || busy} />
       </label>
       <label>
         Topic
@@ -178,7 +178,9 @@ function NameAndTopic({ room }: { room: Room }) {
           value={topicDraft ?? now.topic}
           rows={3}
           maxLength={MAX_TOPIC}
-          onChange={(e) => setTopicDraft(e.target.value)}
+          // Typing the live value back counts as no edit, so a later change by
+          // someone else isn't mistaken for one.
+          onChange={(e) => setTopicDraft(e.target.value === now.topic ? null : e.target.value)}
           disabled={!may.topic || busy}
         />
       </label>
