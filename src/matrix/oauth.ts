@@ -25,6 +25,7 @@ import {
   clearSession,
   randomId,
   readSession,
+  newCryptoKey,
   saveSession,
   withSessionLock,
   type OAuthGrant,
@@ -346,6 +347,7 @@ export async function completeOAuthSignIn(callback: OAuthCallback): Promise<Sess
 
   const session: Session = {
     id: randomId(),
+    cryptoKey: newCryptoKey(),
     baseUrl: pending.baseUrl,
     userId: who.user_id,
     accessToken: tokens.access_token,

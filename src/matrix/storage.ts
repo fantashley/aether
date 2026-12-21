@@ -38,6 +38,27 @@ export interface Session {
   accessToken: string;
   deviceId?: string;
   oauth?: OAuthGrant;
+  /**
+   * The key of this device's encrypted crypto store (32 bytes, base64; see
+   * crypto.ts). Next to the access token, so it adds no new exposure: it
+   * protects a copy of the store taken without this record.
+   */
+  cryptoKey?: string;
+}
+
+/** A base64 crypto store key, if it is one: exactly 32 bytes. */
+function parseKey(v: unknown): string | undefined {
+  if (typeof v !== "string") return undefined;
+  try {
+    return atob(v).length === 32 ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A new crypto store key, as saved in a session. */
+export function newCryptoKey(): string {
+  return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
 }
 
 export function randomId(bytes = 16): string {
@@ -92,6 +113,7 @@ export function readSession(): Session | null {
       accessToken,
       deviceId,
       oauth: parseGrant(s.oauth),
+      cryptoKey: parseKey(s.cryptoKey),
     };
   } catch {
     return null;

@@ -5,6 +5,7 @@ import { describeState, formatDay, sameDay, timelineKind } from "../matrix/event
 import { RoomAvatar } from "./Avatar";
 import { Message } from "./Message";
 import { Composer } from "./Composer";
+import { encryptionUnavailable } from "../matrix/crypto";
 import { ErrorBoundary } from "./ErrorBoundary";
 
 const GROUP_WINDOW_MS = 5 * 60_000;
@@ -92,6 +93,7 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
   }
 
   const encrypted = room.hasEncryptionStateEvent();
+  const cryptoOff = encryptionUnavailable(client);
   const invite = room.getMyMembership() === KnownMembership.Invite;
   const rawTopic: unknown = room.currentState.getStateEvents(EventType.RoomTopic, "")?.getContent().topic;
   const topic = typeof rawTopic === "string" ? rawTopic : undefined;
@@ -141,7 +143,7 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
           {topic ? <p title={topic}>{topic}</p> : <p>{room.getJoinedMemberCount()} members</p>}
         </div>
         {encrypted && (
-          <span className="pill" title="Aether can't read or send encrypted messages yet">
+          <span className="pill" title={cryptoOff ?? "Messages here are end-to-end encrypted"}>
             Encrypted
           </span>
         )}
@@ -180,8 +182,9 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
             </p>
           )}
         </div>
-      ) : encrypted ? (
-        <div className="composer-note">This room is encrypted. Sending encrypted messages isn't supported in Aether yet.</div>
+      ) : encrypted && cryptoOff ? (
+        // Never send unencrypted into an encrypted room.
+        <div className="composer-note">This room is encrypted, and Aether can't send here: {cryptoOff}</div>
       ) : (
         <Composer room={room} replyTo={replyTo} onCancelReply={() => setReplyTo(null)} />
       )}
