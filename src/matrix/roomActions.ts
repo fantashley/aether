@@ -114,3 +114,73 @@ export function roomLink(room: Room, eventId?: string): string {
   const via = [...servers].map((s) => `via=${encodeURIComponent(s)}`).join("&");
   return `https://matrix.to/#/${encodeURIComponent(room.roomId)}${event}${via ? `?${via}` : ""}`;
 }
+
+/** A favorite's place in your own order (the tag's `order`, 0 to 1), if it has one. */
+export function favoriteOrder(room: Room): number | undefined {
+  const order = (room.tags?.[FAVORITE] as { order?: unknown } | undefined)?.order;
+  return typeof order === "number" && Number.isFinite(order) ? order : undefined;
+}
+
+/** Favorites in your own order: by `order`, then those without one, as they were. */
+export function byFavoriteOrder<T>(items: T[], orderOf: (item: T) => number | undefined): T[] {
+  return items
+    .map((item, i) => ({ item, i, order: orderOf(item) }))
+    .sort((a, b) => {
+      if (a.order === undefined || b.order === undefined) return a.order === undefined ? (b.order === undefined ? a.i - b.i : 1) : -1;
+      return a.order - b.order || a.i - b.i;
+    })
+    .map((e) => e.item);
+}
+
+/** Closer than this, two orders are too near to put another between. */
+const MIN_GAP = 1e-6;
+
+/**
+ * The `order` values to save so that `arranged` (favorites in their new
+ * order, each with its current `order`) sorts that way. If the moved room
+ * fits between its new neighbors, only it changes; otherwise every room is
+ * spaced out evenly, and only those whose value changes are returned.
+ */
+export function planFavoriteOrder(arranged: { id: string; order?: number }[], moved: string): Map<string, number> {
+  const i = arranged.findIndex((r) => r.id === moved);
+  const others = arranged.filter((r) => r.id !== moved);
+  // The rest already in a strict order, so one change is enough?
+  const ordered = others.every((r, k) => r.order !== undefined && r.order > 0 && r.order < 1 && (k === 0 || r.order > others[k - 1].order!));
+  if (i >= 0 && ordered) {
+    const lo = i > 0 ? arranged[i - 1].order! : 0;
+    const hi = i < arranged.length - 1 ? arranged[i + 1].order! : 1;
+    if (hi - lo > 2 * MIN_GAP) return new Map([[moved, (lo + hi) / 2]]);
+  }
+  const plan = new Map<string, number>();
+  arranged.forEach((r, k) => {
+    const order = (k + 1) / (arranged.length + 1);
+    if (r.order !== order) plan.set(r.id, order);
+  });
+  return plan;
+}
+
+/**
+ * Save a favorite's place in your own order. Queued with the room's section
+ * changes, and skipped if the room is no longer a favorite by its turn.
+ */
+export function setFavoriteOrder(client: MatrixClient, roomId: string, order: number): Promise<void> {
+  const run = async () => {
+    const tags = (await client.getRoomTags(roomId)).tags ?? {};
+    if (!(FAVORITE in tags)) return;
+    await client.setRoomTag(roomId, FAVORITE, { ...tags[FAVORITE], order });
+  };
+  const next = (sectionQueue.get(roomId) ?? Promise.resolve()).catch(() => {}).then(run);
+  sectionQueue.set(roomId, next);
+  void next.finally(() => sectionQueue.get(roomId) === next && sectionQueue.delete(roomId)).catch(() => {});
+  return next;
+}
+
+/** Move favorite `moved` to position `to` among `rooms` (favorites as shown in your order), and save it. */
+export async function moveFavorite(client: MatrixClient, rooms: Room[], moved: string, to: number): Promise<void> {
+  const arranged = rooms.filter((r) => r.roomId !== moved);
+  const room = rooms.find((r) => r.roomId === moved);
+  if (!room) return;
+  arranged.splice(Math.max(0, Math.min(to, arranged.length)), 0, room);
+  const plan = planFavoriteOrder(arranged.map((r) => ({ id: r.roomId, order: favoriteOrder(r) })), moved);
+  await Promise.all([...plan].map(([id, order]) => setFavoriteOrder(client, id, order)));
+}

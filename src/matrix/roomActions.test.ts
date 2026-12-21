@@ -1,6 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
 import type { MatrixClient, Room } from "matrix-js-sdk";
-import { FAVORITE, LOW_PRIORITY, mentionsOnly, roomLink, setMentionsOnly, setSection } from "./roomActions";
+import {
+  FAVORITE,
+  LOW_PRIORITY,
+  byFavoriteOrder,
+  favoriteOrder,
+  mentionsOnly,
+  moveFavorite,
+  planFavoriteOrder,
+  roomLink,
+  setFavoriteOrder,
+  setMentionsOnly,
+  setSection,
+} from "./roomActions";
 
 function room(over: Partial<Record<string, unknown>> = {}) {
   return {
@@ -146,5 +158,58 @@ describe("room links", () => {
   it("links a message after the room", () => {
     expect(roomLink(room({ getCanonicalAlias: () => "#lounge:hs.one" }), "$ev:hs.one")).toBe("https://matrix.to/#/%23lounge%3Ahs.one/%24ev%3Ahs.one");
     expect(roomLink(room(), "$ev")).toBe("https://matrix.to/#/!abc%3Ahs.one/%24ev?via=hs.one&via=hs.two&via=hs.three");
+  });
+});
+
+describe("your own order of favorites", () => {
+  it("reads a favorite's order, ignoring bad values", () => {
+    expect(favoriteOrder(room({ tags: { [FAVORITE]: { order: 0.25 } } }))).toBe(0.25);
+    expect(favoriteOrder(room({ tags: { [FAVORITE]: { order: "0.25" } } }))).toBeUndefined();
+    expect(favoriteOrder(room({ tags: { [FAVORITE]: {} } }))).toBeUndefined();
+    expect(favoriteOrder(room())).toBeUndefined();
+  });
+
+  it("sorts by order, then those without one as they were", () => {
+    const items = [{ id: "a" }, { id: "b", o: 0.9 }, { id: "c" }, { id: "d", o: 0.1 }, { id: "e", o: 0.9 }];
+    expect(byFavoriteOrder(items, (i) => i.o).map((i) => i.id)).toEqual(["d", "b", "e", "a", "c"]);
+  });
+
+  it("changes only the moved room when it fits between its neighbors", () => {
+    const plan = planFavoriteOrder([{ id: "a", order: 0.2 }, { id: "m", order: 0.9 }, { id: "b", order: 0.4 }], "m");
+    expect([...plan]).toEqual([["m", 0.30000000000000004]]);
+    expect([...planFavoriteOrder([{ id: "m", order: 0.5 }, { id: "a", order: 0.2 }], "m")]).toEqual([["m", 0.1]]);
+    expect([...planFavoriteOrder([{ id: "a", order: 0.2 }, { id: "m" }], "m")]).toEqual([["m", 0.6]]);
+  });
+
+  it("spaces every room out when the others aren't in order, or there's no room between", () => {
+    // Some have no order: all are numbered, in the new arrangement.
+    expect([...planFavoriteOrder([{ id: "a" }, { id: "m", order: 0.5 }, { id: "b", order: 0.1 }], "m")]).toEqual([
+      ["a", 0.25],
+      ["b", 0.75],
+    ]);
+    // Too close together.
+    const plan = planFavoriteOrder([{ id: "a", order: 0.3 }, { id: "m" }, { id: "b", order: 0.3000001 }], "m");
+    expect([...plan.keys()]).toEqual(["a", "m", "b"]);
+    // Equal orders aren't a strict order; a value that's already right isn't saved again.
+    expect([...planFavoriteOrder([{ id: "a", order: 0.5 }, { id: "b", order: 0.5 }, { id: "m" }], "m")]).toEqual([
+      ["a", 0.25],
+      ["m", 0.75],
+    ]);
+  });
+
+  it("saves an order, keeping the tag's other fields, and skips a room that's no longer a favorite", async () => {
+    const c = client(undefined, { [FAVORITE]: { order: 0.1, other: true } });
+    await setFavoriteOrder(c, "!abc:hs.one", 0.5);
+    expect(c.setRoomTag).toHaveBeenCalledWith("!abc:hs.one", FAVORITE, { order: 0.5, other: true });
+    const gone = client(undefined, {});
+    await setFavoriteOrder(gone, "!abc:hs.one", 0.5);
+    expect(gone.setRoomTag).not.toHaveBeenCalled();
+  });
+
+  it("moves a favorite to a place among the others", async () => {
+    const c = client(undefined, { [FAVORITE]: {} });
+    const fav = (id: string, order?: number) => room({ roomId: id, tags: { [FAVORITE]: order === undefined ? {} : { order } } });
+    await moveFavorite(c, [fav("!a", 0.2), fav("!b", 0.4), fav("!c", 0.6)], "!c", 0);
+    expect(c.setRoomTag.mock.calls).toEqual([["!c", FAVORITE, { order: 0.1 }]]);
   });
 });
