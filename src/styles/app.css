@@ -7,6 +7,12 @@
   color: var(--text-muted);
   padding: 24px;
 }
+/* The opening screen is the page's own color, so it meets the strips
+   behind the status bar and by the home indicator without a seam. */
+.splash { background: var(--bg); }
+/* Sign-in runs down to the screen's edge and pads its content back. */
+body:has(.login) { padding-bottom: 0; }
+.login { padding-bottom: calc(24px + var(--safe-bottom)); }
 .splash-orb {
   width: 56px; height: 56px; border-radius: 50%;
   background: radial-gradient(circle at 32% 28%, var(--accent), color-mix(in srgb, var(--accent) 30%, var(--surface)) 70%);
@@ -401,6 +407,12 @@ body.resizing { cursor: col-resize; user-select: none; }
   .shell.has-room .sidebar { display: none; }
   .shell:not(.has-room) .stage { display: none; }
   .back-btn { display: inline-grid; margin-left: -8px; }
+  /* iOS paints the strip behind the status bar in .top-edge's color (see
+     base.css), so the top of each screen takes that color too: an opaque
+     header in a room, and the sidebar's own color for the room list. */
+  .room-head { background: var(--bg); }
+  body:has(.shell:not(.has-room)) { background: var(--bg-elev); }
+  body:has(.shell:not(.has-room)) .top-edge { background-color: var(--bg-elev); }
   /* The room's name keeps most of the header: tighter gaps, the lock
      alone for "Encrypted", and jump to date and settings in a menu. */
   .room-head { gap: 6px; }
@@ -664,11 +676,12 @@ body.resizing { cursor: col-resize; user-select: none; }
   width: var(--thread-width);
   display: flex; flex-direction: column; min-height: 0;
   background: var(--bg); border-left: 1px solid var(--line);
+  /* Its own background over the strip by the home indicator, too. */
+  box-shadow: 0 var(--safe-bottom) 0 0 var(--bg);
 }
 .thread-panel:focus { outline: none; }
 @media (max-width: 760px) {
-  /* Its own background over the strip by the home indicator, too. */
-  .thread-panel { width: 100%; border-left: 0; box-shadow: 0 var(--safe-bottom) 0 0 var(--bg); }
+  .thread-panel { width: 100%; border-left: 0; }
 }
 .thread-head {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
