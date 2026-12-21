@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { EmojiPicker } from "./EmojiPicker";
 import { EventStatus, EventType, MsgType, RelationType, type MatrixEvent, type Room } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
 import { downloadMxc, encryptedFileOf, useMxcMedia, type MediaSource } from "../matrix/media";
@@ -30,6 +31,8 @@ interface Props {
 export function Message({ room, event, continuation, onReply, onEdit }: Props) {
   const client = useClient();
   const [picking, setPicking] = useState(false);
+  const moreButton = useRef<HTMLButtonElement>(null);
+  const [allEmoji, setAllEmoji] = useState(false);
   const sender = event.getSender() ?? "";
   const own = sender === client.getUserId();
   const member = room.getMember(sender);
@@ -68,6 +71,7 @@ export function Message({ room, event, continuation, onReply, onEdit }: Props) {
 
   function react(key: string) {
     setPicking(false);
+    setAllEmoji(false);
     if (!eventId) return;
     const mine = myReaction(room, eventId, key, client.getUserId()!);
     if (mine?.getId() && !mine.status) {
@@ -146,6 +150,20 @@ export function Message({ room, event, continuation, onReply, onEdit }: Props) {
           <button className="icon-btn" onClick={() => setPicking((p) => !p)} aria-label="React" title="React">
             <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" strokeWidth="1.7"/><path d="M8.5 14.2a4.2 4.2 0 0 0 7 0" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/><circle cx="9.3" cy="10" r="1.1" fill="currentColor"/><circle cx="14.7" cy="10" r="1.1" fill="currentColor"/></svg>
           </button>
+          {/* In the toolbar itself, so it's never clipped with the quick row. */}
+          <button
+            ref={moreButton}
+            className="icon-btn"
+            onClick={() => {
+              setPicking(false);
+              setAllEmoji((o) => !o);
+            }}
+            aria-label="React with any emoji"
+            title="React with any emoji"
+            aria-expanded={allEmoji}
+          >
+            <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><circle cx="11" cy="12" r="7.5" fill="none" stroke="currentColor" strokeWidth="1.7"/><path d="M8 13.5a3.5 3.5 0 0 0 6 0" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/><circle cx="8.8" cy="10" r="1" fill="currentColor"/><circle cx="13.2" cy="10" r="1" fill="currentColor"/><path d="M19 3v5M16.5 5.5h5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/></svg>
+          </button>
           <button className="icon-btn" onClick={() => onReply(event)} aria-label="Reply" title="Reply">
             <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M10 7L5 12l5 5M5.5 12H14a5 5 0 0 1 5 5v1" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
           </button>
@@ -175,6 +193,14 @@ export function Message({ room, event, continuation, onReply, onEdit }: Props) {
                 </button>
               ))}
             </div>
+          )}
+          {allEmoji && moreButton.current && (
+            <EmojiPicker
+              anchor={moreButton.current}
+              label="React with an emoji"
+              onPick={react}
+              onClose={() => setAllEmoji(false)}
+            />
           )}
         </div>
       )}
