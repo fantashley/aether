@@ -184,4 +184,34 @@ export const LAYOUTS: { id: Layout; name: string; description: string }[] = [
   { id: "compact", name: "Compact", description: "Dense, IRC-style lines with names in a column" },
 ];
 
-export const FONTS = { display: DISPLAY, body: BODY };
+export interface FontChoice {
+  id: string;
+  name: string;
+  /** The CSS font-family list. */
+  stack: string;
+  description: string;
+}
+
+const SYSTEM = `ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
+
+/** For headings, names and the wordmark. The first is the default. */
+export const DISPLAY_FONTS: FontChoice[] = [
+  { id: "bricolage", name: "Bricolage Grotesque", stack: DISPLAY, description: "Lively and warm" },
+  { id: "fraunces", name: "Fraunces", stack: `"Fraunces Variable", ui-serif, Georgia, serif`, description: "A soft, old-style serif" },
+  { id: "space-grotesk", name: "Space Grotesk", stack: `"Space Grotesk Variable", ${SYSTEM}`, description: "Geometric and crisp" },
+  { id: "system", name: "System", stack: SYSTEM, description: "Your device's own" },
+];
+
+/** For messages and everything else. The first is the default. */
+export const BODY_FONTS: FontChoice[] = [
+  { id: "atkinson", name: "Atkinson Hyperlegible", stack: BODY, description: "Made to be easy to tell letters apart" },
+  { id: "inter", name: "Inter", stack: `"Inter Variable", ${SYSTEM}`, description: "Neutral and compact" },
+  { id: "source-serif", name: "Source Serif 4", stack: `"Source Serif 4 Variable", ui-serif, Georgia, serif`, description: "A serif made for screens" },
+  { id: "lexend", name: "Lexend", stack: `"Lexend Variable", ${SYSTEM}`, description: "Wide and easy to scan" },
+  { id: "system", name: "System", stack: SYSTEM, description: "Your device's own" },
+];
+
+/** A chosen font, or the default if the choice is unknown. */
+export function fontChoice(list: FontChoice[], id: string | undefined): FontChoice {
+  return list.find((f) => f.id === id) ?? list[0];
+}
