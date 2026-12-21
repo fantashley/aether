@@ -8,6 +8,7 @@ import { Avatar, RoomAvatar } from "./Avatar";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { NewChat, type Mode as NewChatMode } from "./NewChat";
 import { roomDisplayName, useRoomNames } from "../matrix/roomName";
+import { useOwnProfile } from "../matrix/profile";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { LeaveDialog } from "./LeaveDialog";
 import { useLongPress } from "./useLongPress";
@@ -34,6 +35,7 @@ interface Props {
   selectedId: string | null;
   onSelect(id: string): void;
   onOpenAppearance(): void;
+  onOpenProfile(): void;
   onOpenNotifications(): void;
   onSignOut(): void;
   /** The sign-in server's account page, for OAuth sessions. */
@@ -43,13 +45,13 @@ interface Props {
   onChooseSpace(id: string | null): void;
 }
 
-export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onOpenNotifications, onSignOut, accountUrl, space: chosen, onChooseSpace }: Props) {
+export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onOpenProfile, onOpenNotifications, onSignOut, accountUrl, space: chosen, onChooseSpace }: Props) {
   const client = useClient();
   const [filter, setFilter] = useState("");
   const [exploring, setExploring] = useState(false);
   // The New conversation dialog, and which tab it opens on.
   const [starting, setStarting] = useState<NewChatMode | null>(null);
-  const me = client.getUser(client.getUserId()!);
+  const me = useOwnProfile(client);
 
   const namesVersion = useRoomNames();
 
@@ -211,11 +213,13 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onOpenN
       </div>
       </div>
       <footer className="sidebar-foot">
-        <Avatar id={client.getUserId()!} name={me?.displayName ?? client.getUserId()!} mxc={me?.avatarUrl} size={32} />
-        <div className="me">
-          <strong>{me?.displayName ?? client.getUserId()}</strong>
-          <span>{client.getUserId()}</span>
-        </div>
+        <button type="button" className="me-button" onClick={onOpenProfile} title="Edit your profile" aria-label="Edit your profile">
+          <Avatar id={client.getUserId()!} name={me.displayName ?? client.getUserId()!} mxc={me.avatarUrl ?? undefined} size={32} />
+          <span className="me">
+            <strong>{me.displayName ?? client.getUserId()}</strong>
+            <span>{client.getUserId()}</span>
+          </span>
+        </button>
         <div className="me-actions">
           {accountUrl && (
             <a className="icon-btn" href={accountUrl} target="_blank" rel="noreferrer noopener" title="Manage account" aria-label="Manage account">

@@ -10,6 +10,7 @@ import { RoomView } from "./RoomView";
 import { NavigateContext, type Target } from "./navigate";
 import { AppearancePanel } from "./AppearancePanel";
 import { NotificationsPanel } from "./NotificationsPanel";
+import { ProfilePanel } from "./ProfilePanel";
 import { SecurityBanner } from "./Security";
 import { ConnectionNotice } from "./ConnectionNotice";
 import { SidebarResizer, useSidebarWidth } from "./SidebarResizer";
@@ -25,7 +26,9 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
   const rooms = useRoomList(client);
   const { roomId, setRoomId, room, space, chooseSpace } = useSelection(client);
   // The drawer open over the app, if any.
-  const [drawer, setDrawer] = useState<"appearance" | "notifications" | null>(null);
+  const [drawer, setDrawer] = useState<"appearance" | "notifications" | "profile" | null>(null);
+  // The same function every render, so a drawer's effects don't rerun as the app updates around it.
+  const closeDrawer = useCallback(() => setDrawer(null), []);
   const [switching, setSwitching] = useSwitcherShortcut();
   const [sidebarWidth, setSidebarWidth, sidebarMax] = useSidebarWidth();
   // On a narrow screen, swiping a room right brings back the room list.
@@ -84,6 +87,7 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
         onChooseSpace={chooseSpace}
         onOpenAppearance={() => setDrawer("appearance")}
         onOpenNotifications={() => setDrawer("notifications")}
+        onOpenProfile={() => setDrawer("profile")}
         onSignOut={onSignOut}
         accountUrl={accountUrl}
       />
@@ -106,8 +110,9 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
           </div>
         )}
       </main>
-      {drawer === "appearance" && <AppearancePanel onClose={() => setDrawer(null)} />}
-      {drawer === "notifications" && <NotificationsPanel onClose={() => setDrawer(null)} />}
+      {drawer === "appearance" && <AppearancePanel onClose={closeDrawer} />}
+      {drawer === "notifications" && <NotificationsPanel onClose={closeDrawer} />}
+      {drawer === "profile" && <ProfilePanel onClose={closeDrawer} />}
       {switching && <QuickSwitcher onOpen={(id) => navigate({ roomId: id })} onClose={() => setSwitching(false)} />}
     </div>
     </div>
