@@ -10,6 +10,8 @@ const STEP = 24;
 export interface SectionPref {
   collapsed?: boolean;
   height?: number;
+  /** How its rooms are sorted: by name, or (unset) by latest activity. */
+  sort?: "name";
 }
 type Prefs = Partial<Record<RoomGroup, SectionPref>>;
 
@@ -28,9 +30,10 @@ export function parsePrefs(raw: string | null): Prefs {
   for (const g of GROUPS) {
     const p = (v as Record<string, unknown>)[g];
     if (!p || typeof p !== "object") continue;
-    const { collapsed, height } = p as Record<string, unknown>;
+    const { collapsed, height, sort } = p as Record<string, unknown>;
     const pref: SectionPref = {};
     if (collapsed === true) pref.collapsed = true;
+    if (sort === "name") pref.sort = "name";
     if (typeof height === "number" && Number.isFinite(height) && height >= MIN_SECTION_HEIGHT) pref.height = Math.round(height);
     if (Object.keys(pref).length) prefs[g] = pref;
   }
@@ -56,6 +59,7 @@ export function useSectionPrefs(): [Prefs, (group: RoomGroup, change: SectionPre
       // An unset height is dropped, not stored as undefined.
       if (merged.height === undefined) delete merged.height;
       if (!merged.collapsed) delete merged.collapsed;
+      if (merged.sort !== "name") delete merged.sort;
       const next: Prefs = { ...p, [group]: merged };
       if (!Object.keys(merged).length) delete next[group];
       return next;
@@ -154,4 +158,66 @@ export function SectionDivider({
       title="Drag to resize; double-click to fit"
     />
   );
+}
+
+const ORDER_KEY = "aether.sectionOrder";
+/** The sections that can be moved, in their default order (Invites stays on top). */
+export const MOVABLE: RoomGroup[] = ["favorites", "people", "rooms", "low"];
+
+/** A stored section order, checked: each movable section once, any missing added at the end. */
+export function parseOrder(raw: string | null): RoomGroup[] {
+  let v: unknown;
+  try {
+    v = JSON.parse(raw ?? "[]");
+  } catch {
+    return MOVABLE;
+  }
+  const list = Array.isArray(v) ? v : [];
+  const seen = list.filter((g, i): g is RoomGroup => MOVABLE.includes(g as RoomGroup) && list.indexOf(g) === i);
+  for (const g of MOVABLE) if (!seen.includes(g)) seen.push(g);
+  return seen;
+}
+
+/** The order of the room list's sections, remembered: Invites first, then the rest as arranged. */
+export function useSectionOrder(): [RoomGroup[], (group: RoomGroup, by: -1 | 1) => void] {
+  const [order, setOrder] = useState(() => {
+    try {
+      return parseOrder(localStorage.getItem(ORDER_KEY));
+    } catch {
+      return MOVABLE;
+    }
+  });
+  const changed = useRef(false);
+  const move = useCallback((group: RoomGroup, by: -1 | 1) => {
+    changed.current = true;
+    setOrder((o) => {
+      const i = o.indexOf(group);
+      const j = i + by;
+      if (i < 0 || j < 0 || j >= o.length) return o;
+      const next = [...o];
+      [next[i], next[j]] = [next[j], next[i]];
+      return next;
+    });
+  }, []);
+  useEffect(() => {
+    if (!changed.current) return;
+    try {
+      localStorage.setItem(ORDER_KEY, JSON.stringify(order));
+    } catch {
+      // Blocked or full: not remembered.
+    }
+  }, [order]);
+  return [["invites", ...order], move];
+}
+
+/**
+ * How many single steps move `group` past the next section shown (in
+ * `shown`) that way: sections with nothing to show here are stepped over.
+ * 0 if it's already at that end.
+ */
+export function stepsPast(order: RoomGroup[], shown: RoomGroup[], group: RoomGroup, by: -1 | 1): number {
+  const i = shown.indexOf(group);
+  const neighbor = i < 0 ? undefined : shown[i + by];
+  if (!neighbor) return 0;
+  return Math.abs(order.indexOf(neighbor) - order.indexOf(group));
 }

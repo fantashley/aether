@@ -7,7 +7,7 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { NewChat } from "./NewChat";
 import { roomDisplayName, useRoomNames } from "../matrix/roomName";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
-import { SectionDivider, useSectionPrefs, type SectionPref } from "./RoomSections";
+import { SectionDivider, stepsPast, useSectionOrder, useSectionPrefs, type SectionPref } from "./RoomSections";
 import { roomsInSpace, topLevelSpaces } from "../matrix/spaces";
 import { SpaceRail, type SpaceItem } from "./SpaceRail";
 import { FAVORITE, LOW_PRIORITY, hasTag, markRead, mentionsOnly, roomLink, setMentionsOnly, setSection } from "../matrix/roomActions";
@@ -19,7 +19,7 @@ const GROUP_TITLES: Record<RoomGroup, string> = {
   rooms: "Rooms",
   low: "Low priority",
 };
-const ORDER: RoomGroup[] = ["invites", "favorites", "people", "rooms", "low"];
+const byName = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
 
 interface Props {
   rooms: RoomSummary[];
@@ -66,14 +66,31 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onSignO
   );
 
   const [sectionPrefs, setSectionPref] = useSectionPrefs();
+  const [sectionOrder, moveSection] = useSectionOrder();
   const groups = useMemo(() => {
     const q = filter.trim().toLowerCase();
     // Invitations always show, whichever space is chosen.
     const here = inSpace ? rooms.filter((r) => r.group === "invites" || inSpace.has(r.room.roomId)) : rooms;
     const visible = q ? here.filter((r) => roomDisplayName(client, r.room).toLowerCase().includes(q) || r.room.name.toLowerCase().includes(q)) : here;
-    return ORDER.map((g) => ({ group: g, items: visible.filter((r) => r.group === g) })).filter((g) => g.items.length);
+    return sectionOrder
+      .map((g) => {
+        const items = visible.filter((r) => r.group === g);
+        // By activity (as they come), or A to Z by the name shown.
+        if (sectionPrefs[g]?.sort === "name") {
+          const name = new Map(items.map((r) => [r, roomDisplayName(client, r.room)]));
+          items.sort((a, b) => byName.compare(name.get(a)!, name.get(b)!));
+        }
+        return { group: g, items };
+      })
+      .filter((g) => g.items.length);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rooms, filter, client, namesVersion, inSpace]);
+  }, [rooms, filter, client, namesVersion, inSpace, sectionOrder, sectionPrefs]);
+  // Moving among the sections shown: up past the one above, down past the one below.
+  const shown: RoomGroup[] = groups.map((g) => g.group).filter((g) => g !== "invites");
+  const moveShown = (group: RoomGroup, by: -1 | 1) => {
+    let steps = stepsPast(sectionOrder, shown, group, by);
+    while (steps-- > 0) moveSection(group, by);
+  };
 
   const homeUnread = rooms.reduce((n, r) => n + (r.group === "invites" ? 0 : r.unread), 0);
   const homeHighlight = rooms.reduce((n, r) => n + (r.group === "invites" ? 0 : r.highlight), 0);
@@ -113,6 +130,9 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onSignO
             // While filtering, every match shows: no section is collapsed or held short.
             filtering={!!filter.trim()}
             onChange={(change) => setSectionPref(group, change)}
+            onMove={group === "invites" ? undefined : (by) => moveShown(group, by)}
+            canMoveUp={group !== "invites" && shown.indexOf(group) > 0}
+            canMoveDown={group !== "invites" && shown.indexOf(group) < shown.length - 1}
             selectedId={selectedId}
             onSelect={onSelect}
           />
@@ -168,6 +188,9 @@ export function RoomSection({
   pref,
   filtering,
   onChange,
+  onMove,
+  canMoveUp = false,
+  canMoveDown = false,
   selectedId,
   onSelect,
 }: {
@@ -176,6 +199,10 @@ export function RoomSection({
   pref: SectionPref;
   filtering: boolean;
   onChange(change: SectionPref): void;
+  /** Move the section up (-1) or down (1) among those shown; none for Invites. */
+  onMove?(by: -1 | 1): void;
+  canMoveUp?: boolean;
+  canMoveDown?: boolean;
   selectedId: string | null;
   onSelect(id: string): void;
 }) {
@@ -185,9 +212,25 @@ export function RoomSection({
   const title = GROUP_TITLES[group];
   const unread = items.reduce((n, r) => n + r.unread, 0);
   const listId = `room-group-${group}`;
+  // Its options: sorting, and moving the section.
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const moreButton = useRef<HTMLButtonElement>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const menuItems: MenuItem[] = [
+    { label: "Sort by activity", checked: pref.sort !== "name", onSelect: () => onChange({ sort: undefined }) },
+    { label: "Sort A to Z", checked: pref.sort === "name", onSelect: () => onChange({ sort: "name" }) },
+    ...(canMoveUp ? [{ label: "Move section up", separator: true, onSelect: () => onMove?.(-1) }] : []),
+    ...(canMoveDown ? [{ label: "Move section down", separator: !canMoveUp, onSelect: () => onMove?.(1) }] : []),
+  ];
   return (
     <section className={`room-group ${collapsed ? "collapsed" : ""}`}>
-      <h2 className="room-group-title">
+      <h2
+        className="room-group-title"
+        onContextMenu={(e) => {
+          e.preventDefault();
+          setMenu({ x: e.clientX, y: e.clientY });
+        }}
+      >
         <button
           type="button"
           className="room-group-toggle"
@@ -201,7 +244,22 @@ export function RoomSection({
           <span>{title}</span>
           {collapsed && unread > 0 && <span className="room-group-unread">{unread}</span>}
         </button>
+        <button
+          ref={moreButton}
+          type="button"
+          className="icon-btn room-group-more"
+          aria-label={`${title} options`}
+          aria-haspopup="menu"
+          aria-expanded={!!menu}
+          onClick={() => {
+            const r = moreButton.current!.getBoundingClientRect();
+            setMenu({ x: r.left, y: r.bottom + 4 });
+          }}
+        >
+          <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden><circle cx="6" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="18" cy="12" r="1.6" fill="currentColor"/></svg>
+        </button>
       </h2>
+      {menu && <ContextMenu x={menu.x} y={menu.y} label={`${title} options`} items={menuItems} onClose={closeMenu} returnFocus={moreButton.current} />}
       {!collapsed && (
         <>
           <ul id={listId} ref={list} className={height !== undefined ? "held" : undefined} style={height !== undefined ? { height } : undefined}>
