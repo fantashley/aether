@@ -121,3 +121,109 @@ describe("image viewer", () => {
     expect(status.textContent).toBe("Couldn't copy the image.");
   });
 });
+
+describe("swiping the image away (#150)", () => {
+  const touch = { pointerType: "touch", button: 0 };
+
+  it("follows your finger, and past the threshold slides off and closes", () => {
+    vi.useFakeTimers();
+    try {
+      const { img, stage, onClose } = open();
+      const s = stage() as HTMLDivElement;
+      fireEvent.pointerDown(img, { ...touch, clientX: 200, clientY: 300 });
+      fireEvent.pointerMove(s, { ...touch, clientX: 205, clientY: 360 });
+      expect(s.style.transform).toBe("translateY(60px)");
+      fireEvent.pointerMove(s, { ...touch, clientX: 205, clientY: 500 });
+      fireEvent.pointerUp(s, { ...touch, clientX: 205, clientY: 500 });
+      expect(s.style.transform).toBe(`translateY(${window.innerHeight}px)`);
+      expect(onClose).not.toHaveBeenCalled();
+      act(() => vi.advanceTimersByTime(200));
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("springs back from a short, slow drag, and that's no click; a quick flick closes", () => {
+    vi.useFakeTimers();
+    try {
+      const { img, stage, onClose } = open();
+      const s = stage() as HTMLDivElement;
+      fireEvent.pointerDown(img, { ...touch, clientX: 200, clientY: 300 });
+      fireEvent.pointerMove(s, { ...touch, clientX: 200, clientY: 260 });
+      expect(s.style.transform).toBe("translateY(-40px)");
+      act(() => vi.advanceTimersByTime(1000));
+      fireEvent.pointerUp(s, { ...touch, clientX: 200, clientY: 260 });
+      expect(s.style.transform).toBe("");
+      fireEvent.click(screen.getByRole("dialog"));
+      expect(onClose).not.toHaveBeenCalled();
+      act(() => vi.advanceTimersByTime(10));
+      // The same distance, quickly: closes.
+      fireEvent.pointerDown(img, { ...touch, clientX: 200, clientY: 300 });
+      act(() => vi.advanceTimersByTime(30));
+      fireEvent.pointerMove(s, { ...touch, clientX: 200, clientY: 260 });
+      fireEvent.pointerUp(s, { ...touch, clientX: 200, clientY: 260 });
+      act(() => vi.advanceTimersByTime(200));
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("leaves a mouse drag, and a full-size image, alone", () => {
+    const { img, stage } = open();
+    const s = stage() as HTMLDivElement;
+    fireEvent.pointerDown(img, { pointerType: "mouse", button: 0, clientX: 200, clientY: 300 });
+    fireEvent.pointerMove(s, { pointerType: "mouse", clientX: 200, clientY: 500 });
+    expect(s.style.transform).toBe("");
+    fireEvent.pointerUp(s);
+    fireEvent.click(screen.getByRole("button", { name: "Actual size" }));
+    fireEvent.pointerDown(s, { ...touch, clientX: 200, clientY: 300 });
+    fireEvent.pointerMove(s, { ...touch, clientX: 200, clientY: 500 });
+    expect(s.style.transform).toBe("");
+  });
+
+  it("is one finger's: another finger landing doesn't take it over or close the viewer", () => {
+    vi.useFakeTimers();
+    try {
+      const { img, stage, onClose } = open();
+      const s = stage() as HTMLDivElement;
+      fireEvent.pointerDown(img, { ...touch, pointerId: 1, clientX: 200, clientY: 200 });
+      fireEvent.pointerDown(img, { ...touch, pointerId: 2, clientX: 200, clientY: 500 });
+      fireEvent.pointerMove(s, { ...touch, pointerId: 1, clientX: 200, clientY: 210 });
+      fireEvent.pointerUp(s, { ...touch, pointerId: 1, clientX: 200, clientY: 210 });
+      fireEvent.pointerUp(s, { ...touch, pointerId: 2, clientX: 200, clientY: 520 });
+      // The click the browser sends after the gesture closes nothing; nor does a swipe.
+      fireEvent.click(screen.getByRole("dialog"));
+      act(() => vi.advanceTimersByTime(500));
+      expect(onClose).not.toHaveBeenCalled();
+      expect(s.style.transform).toBe("");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("puts the image back when a pinch starts mid-swipe, and the pinch closes nothing", () => {
+    vi.useFakeTimers();
+    try {
+      const { img, stage, onClose } = open();
+      const s = stage() as HTMLDivElement;
+      fireEvent.pointerDown(img, { ...touch, pointerId: 1, clientX: 200, clientY: 200 });
+      fireEvent.pointerMove(s, { ...touch, pointerId: 1, clientX: 200, clientY: 300 });
+      expect(s.style.transform).toBe("translateY(100px)");
+      fireEvent.pointerDown(img, { ...touch, pointerId: 2, clientX: 250, clientY: 400 });
+      expect(s.style.transform).toBe("");
+      expect((screen.getByRole("dialog") as HTMLElement).style.getPropertyValue("--swipe-fade")).toBe("");
+      fireEvent.pointerMove(s, { ...touch, pointerId: 1, clientX: 200, clientY: 600 });
+      expect(s.style.transform).toBe("");
+      fireEvent.pointerCancel(s, { ...touch, pointerId: 2 });
+      fireEvent.pointerUp(s, { ...touch, pointerId: 1, clientX: 200, clientY: 600 });
+      act(() => vi.advanceTimersByTime(500));
+      expect(onClose).not.toHaveBeenCalled();
+      expect(s.style.transform).toBe("");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+

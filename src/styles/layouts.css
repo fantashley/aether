@@ -80,12 +80,19 @@ button.msg-image { cursor: zoom-in; }
 .lightbox {
   position: fixed; inset: 0; z-index: 50;
   display: grid; place-items: center; padding: 24px;
-  background: color-mix(in srgb, black 78%, transparent);
+  background: color-mix(in srgb, black calc(78% * var(--swipe-fade, 1)), transparent);
   cursor: zoom-out;
 }
 .lightbox-stage { position: absolute; inset: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left); }
 .lightbox-canvas { display: grid; place-items: center; }
 .lightbox-stage.fit { padding: 56px 24px 24px; box-sizing: border-box; }
+/* A finger's vertical drag swipes the image away (see Lightbox); pinching still zooms the page. */
+.lightbox-stage.fit { touch-action: pinch-zoom; }
+.lightbox[data-swipe] .lightbox-stage { transition: transform 180ms ease-out; }
+.lightbox[data-swipe="back"] { transition: background-color 180ms ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .lightbox[data-swipe] .lightbox-stage, .lightbox[data-swipe="back"] { transition: none; }
+}
 /* Definite tracks, so the image's max-height: 100% resolves (in an auto-sized
    row it didn't, and a large image spilled past the screen's height). */
 .lightbox-stage.fit .lightbox-canvas {
