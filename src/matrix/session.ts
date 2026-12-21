@@ -159,6 +159,8 @@ export async function startClient(
     timelineSupport: true,
     // Secret storage asks for the recovery key only while unlocking with it (verification.ts).
     cryptoCallbacks: cryptoCallbacksFor(() => client),
+    // Only what the verification dialog can do: emoji comparison, no QR codes.
+    verificationMethods: ["m.sas.v1"],
     ...(session.oauth && tokens
       ? {
           oauthClientId: session.oauth.clientId,

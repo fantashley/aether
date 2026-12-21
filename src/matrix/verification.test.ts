@@ -1,40 +1,58 @@
 import { describe, expect, it, vi } from "vitest";
-import { EventEmitter } from "events";
 import type { MatrixClient } from "matrix-js-sdk";
-import { VerificationPhase, VerificationRequestEvent, type VerificationRequest } from "matrix-js-sdk/lib/crypto-api";
 import { encodeRecoveryKey } from "matrix-js-sdk/lib/crypto-api/recovery-key";
 import {
   RecoveryError,
   cryptoCallbacksFor,
   deviceTrust,
-  followVerification,
   restoreBackup,
   unlockWithRecovery,
-  type VerificationView,
 } from "./verification";
 
 const KEY = new Uint8Array(32).fill(7);
 const RECOVERY = encodeRecoveryKey(KEY)!;
 const ALL = ["m.cross_signing.master", "m.cross_signing.self_signing", "m.cross_signing.user_signing"];
 
-function fakeClient(opts: { stored?: string[]; decryptable?: string[]; keyMatches?: boolean; backupStored?: boolean } = {}) {
+function fakeClient(
+  opts: {
+    stored?: string[];
+    decryptable?: string[];
+    keyMatches?: boolean;
+    backupStored?: boolean | "older-key";
+    keysAlreadyCached?: boolean;
+    backupLoadFails?: boolean;
+  } = {},
+) {
   const stored = new Set(opts.stored ?? ALL);
   const decryptable = new Set(opts.decryptable ?? ALL);
   let client!: MatrixClient;
   const callbacks = cryptoCallbacksFor(() => client);
   const seenKeys: unknown[] = [];
+  let signed = false;
   const crypto = {
-    bootstrapCrossSigning: vi.fn(async () => {}),
-    loadSessionBackupPrivateKeyFromSecretStorage: vi.fn(async () => {}),
+    // Like the SDK: signs this device, unless the keys were already here (then does nothing).
+    bootstrapCrossSigning: vi.fn(async () => {
+      if (!opts.keysAlreadyCached) signed = true;
+    }),
+    crossSignDevice: vi.fn(async () => {
+      signed = true;
+    }),
+    loadSessionBackupPrivateKeyFromSecretStorage: vi.fn(async () => {
+      if (opts.backupLoadFails) throw new Error("backup version gone");
+    }),
     userHasCrossSigningKeys: vi.fn(async () => true),
-    getDeviceVerificationStatus: vi.fn(async () => ({ crossSigningVerified: false })),
+    getDeviceVerificationStatus: vi.fn(async () => ({ crossSigningVerified: signed })),
   };
   const secretStorage = {
     getDefaultKeyId: async () => "kid",
     getKey: async () => ["kid", { passphrase: undefined }],
     checkKey: async (k: Uint8Array) => opts.keyMatches ?? k.every((b, i) => b === KEY[i]),
-    isStored: async (name: string) =>
-      stored.has(name) || (name === "m.megolm_backup.v1" && opts.backupStored) ? { kid: {} } : null,
+    isStored: async (name: string) => {
+      if (name === "m.megolm_backup.v1") {
+        return opts.backupStored === "older-key" ? { oldkid: {} } : opts.backupStored ? { kid: {} } : null;
+      }
+      return stored.has(name) ? { kid: {} } : null;
+    },
     // Reading a secret goes through the callback, like the SDK.
     get: async (name: string) => {
       const k = await callbacks.getSecretStorageKey!({ keys: { kid: {} as never } }, name);
@@ -71,6 +89,26 @@ describe("unlocking with the recovery key", () => {
     const { client, crypto } = fakeClient({ decryptable: ALL.slice(1) });
     await expect(unlockWithRecovery(client, RECOVERY)).rejects.toBeInstanceOf(RecoveryError);
     expect(crypto.bootstrapCrossSigning).not.toHaveBeenCalled();
+  });
+
+  it("signs the device itself when an earlier attempt left the keys here unsigned", async () => {
+    const { client, crypto } = fakeClient({ keysAlreadyCached: true });
+    await unlockWithRecovery(client, RECOVERY);
+    expect(crypto.crossSignDevice).toHaveBeenCalledWith("DEV");
+  });
+
+  it("fails rather than report success when the device still isn't signed", async () => {
+    const { client, crypto } = fakeClient({ keysAlreadyCached: true });
+    crypto.crossSignDevice.mockImplementation(async () => {});
+    await expect(unlockWithRecovery(client, RECOVERY)).rejects.toThrow(/couldn't be signed/);
+  });
+
+  it("reports a backup key problem apart, with the device verified", async () => {
+    const failing = fakeClient({ backupStored: true, backupLoadFails: true });
+    expect(await unlockWithRecovery(failing.client, RECOVERY)).toEqual({ backupError: "backup version gone" });
+    const older = fakeClient({ backupStored: "older-key" });
+    expect((await unlockWithRecovery(older.client, RECOVERY)).backupError).toMatch(/older recovery key/);
+    expect(older.crypto.loadSessionBackupPrivateKeyFromSecretStorage).not.toHaveBeenCalled();
   });
 
   it("refuses to upload new keys even if the SDK tried", async () => {
@@ -111,58 +149,35 @@ describe("restoring the backup", () => {
       opts.progressCallback({ stage: "load_keys", successes: 3, failures: 1, total: 10 });
       return { total: 10, imported: 3 };
     });
+    const storeSessionBackupPrivateKey = vi.fn(async () => {});
     const client = {
       getCrypto: () => ({
         checkKeyBackupAndEnable: async () => check,
         getSessionBackupPrivateKey: async () => privateKey,
+        storeSessionBackupPrivateKey,
         restoreKeyBackup,
       }),
     } as unknown as MatrixClient;
-    return { client, restoreKeyBackup };
+    return { client, restoreKeyBackup, storeSessionBackupPrivateKey };
   }
+  const key = new Uint8Array(32);
 
-  it("restores a trusted backup this device has the key to, with progress", async () => {
-    const { client } = backupClient({ backupInfo: {}, trustInfo: { trusted: true } }, new Uint8Array(32));
+  it("restores the current backup when this device's key matches it, filed under its version", async () => {
+    const { client, storeSessionBackupPrivateKey } = backupClient(
+      { backupInfo: { version: "7" }, trustInfo: { trusted: false, matchesDecryptionKey: true } },
+      key,
+    );
     const progress = vi.fn();
     expect(await restoreBackup(client, progress)).toEqual({ total: 10, imported: 3 });
+    expect(storeSessionBackupPrivateKey).toHaveBeenCalledWith(key, "7");
     expect(progress).toHaveBeenCalledWith({ done: 4, total: 10 });
   });
 
-  it("doesn't touch an untrusted backup, or one it has no key to", async () => {
-    const a = backupClient({ backupInfo: {}, trustInfo: { trusted: false } }, new Uint8Array(32));
-    expect(await restoreBackup(a.client, () => {})).toBeNull();
-    expect(a.restoreKeyBackup).not.toHaveBeenCalled();
-    const b = backupClient({ backupInfo: {}, trustInfo: { trusted: true } }, null);
-    expect(await restoreBackup(b.client, () => {})).toBeNull();
-  });
-});
-
-describe("following a verification", () => {
-  function fakeRequest(init: Partial<Record<string, unknown>>) {
-    const e = new EventEmitter() as EventEmitter & Record<string, unknown>;
-    Object.assign(e, { phase: VerificationPhase.Requested, initiatedByMe: true, accepting: false, verifier: undefined }, init);
-    e.startVerification = vi.fn(async () => undefined);
-    return e as unknown as VerificationRequest & { phase: VerificationPhase; emit: EventEmitter["emit"] };
-  }
-
-  it("starts comparing emoji once both are ready, when this side asked", () => {
-    const req = fakeRequest({});
-    const views: VerificationView["step"][] = [];
-    followVerification(req, (v) => views.push(v.step));
-    (req as unknown as { phase: VerificationPhase }).phase = VerificationPhase.Ready;
-    req.emit(VerificationRequestEvent.Change);
-    expect(req.startVerification).toHaveBeenCalledWith("m.sas.v1");
-    expect(views).toEqual(["waiting", "waiting"]);
-  });
-
-  it("asks first when another device asked, and reports a mismatch", () => {
-    const req = fakeRequest({ initiatedByMe: false, cancellationCode: "m.mismatched_sas" });
-    const views: VerificationView[] = [];
-    followVerification(req, (v) => views.push(v));
-    expect(views[0].step).toBe("incoming");
-    (req as unknown as { phase: VerificationPhase }).phase = VerificationPhase.Cancelled;
-    req.emit(VerificationRequestEvent.Change);
-    expect(views[1]).toEqual({ step: "cancelled", reason: expect.stringMatching(/didn't match/) });
-    expect(req.startVerification).not.toHaveBeenCalled();
+  it("doesn't restore with a stale key, even for a trusted backup, or with no key", async () => {
+    const stale = backupClient({ backupInfo: { version: "7" }, trustInfo: { trusted: true, matchesDecryptionKey: false } }, key);
+    expect(await restoreBackup(stale.client, () => {})).toBeNull();
+    expect(stale.restoreKeyBackup).not.toHaveBeenCalled();
+    const none = backupClient({ backupInfo: { version: "7" }, trustInfo: { trusted: true, matchesDecryptionKey: true } }, null);
+    expect(await restoreBackup(none.client, () => {})).toBeNull();
   });
 });

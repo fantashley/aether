@@ -34,6 +34,9 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
   const room = roomId ? client.getRoom(roomId) : null;
 
   return (
+    <div className="frame">
+      {/* Above both panes, so it shows on narrow screens whichever pane is open. */}
+      <SecurityBanner client={client} />
     <div className={`shell ${room ? "has-room" : ""} ${appearanceOpen ? "drawer-open" : ""}`}>
       <Sidebar
         rooms={rooms}
@@ -45,7 +48,6 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
       />
       <main className="stage">
         {sync === SyncState.Reconnecting && <div className="banner">Connection lost. Reconnecting…</div>}
-        <SecurityBanner client={client} />
         {room ? (
           <RoomView key={room.roomId} room={room} onBack={() => setRoomId(null)} />
         ) : (
@@ -55,6 +57,7 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
         )}
       </main>
       {appearanceOpen && <AppearancePanel onClose={() => setAppearanceOpen(false)} />}
+    </div>
     </div>
   );
 }

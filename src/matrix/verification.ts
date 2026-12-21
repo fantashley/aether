@@ -3,14 +3,9 @@ import type { MatrixClient } from "matrix-js-sdk";
 import {
   CryptoEvent,
   ImportRoomKeyStage,
-  VerificationPhase,
-  VerificationRequestEvent,
-  VerifierEvent,
   type CryptoCallbacks,
   type ImportRoomKeyProgressData,
   type KeyBackupRestoreResult,
-  type ShowSasCallbacks,
-  type VerificationRequest,
 } from "matrix-js-sdk/lib/crypto-api";
 import { decodeRecoveryKey } from "matrix-js-sdk/lib/crypto-api/recovery-key";
 import { deriveRecoveryKeyFromPassphrase } from "matrix-js-sdk/lib/crypto-api/key-passphrase";
@@ -72,29 +67,33 @@ async function recoveryAvailable(client: MatrixClient): Promise<boolean> {
   return true;
 }
 
-/** This device's trust, kept up to date as keys and verifications change. `bump` re-checks. */
-export function useDeviceTrust(client: MatrixClient): [DeviceTrust, () => void] {
+/** This device's trust, kept up to date as keys and verifications change. */
+export function useDeviceTrust(client: MatrixClient, onRecheck: (fn: () => void) => () => void): DeviceTrust {
   const [trust, setTrust] = useState<DeviceTrust>({ kind: "checking" });
-  const [n, setN] = useState(0);
   useEffect(() => {
     let current = true;
-    const check = () =>
+    let seq = 0;
+    const check = () => {
+      const mine = ++seq;
       void deviceTrust(client).then(
-        (t) => current && setTrust(t),
-        () => current && setTrust({ kind: "checking" }),
+        (t) => current && mine === seq && setTrust(t),
+        () => {},
       );
+    };
     check();
     client.on(CryptoEvent.UserTrustStatusChanged, check);
     client.on(CryptoEvent.KeysChanged, check);
     client.on(CryptoEvent.DevicesUpdated, check);
+    const off = onRecheck(check);
     return () => {
       current = false;
+      off();
       client.off(CryptoEvent.UserTrustStatusChanged, check);
       client.off(CryptoEvent.KeysChanged, check);
       client.off(CryptoEvent.DevicesUpdated, check);
     };
-  }, [client, n]);
-  return [trust, () => setN((x) => x + 1)];
+  }, [client, onRecheck]);
+  return trust;
 }
 
 // ---------------------------------------------------------------------------
@@ -102,15 +101,23 @@ export function useDeviceTrust(client: MatrixClient): [DeviceTrust, () => void] 
 
 export class RecoveryError extends Error {}
 
+/** What unlocking with the recovery key achieved: the device is verified; the backup key may have failed apart. */
+export interface RecoveryResult {
+  backupError?: string;
+}
+
 /**
  * Trust this device using the recovery key: unlock secret storage, take the
- * cross-signing keys from it, sign this device, and load the key backup's
- * key if it's stored there too. Refuses, rather than create new keys, if any
- * cross-signing key isn't in secret storage under this recovery key.
+ * cross-signing keys from it, and sign this device; then, apart, load the
+ * key backup's key if it's stored there under the same key. Refuses, rather
+ * than create new keys, if any cross-signing key isn't in secret storage
+ * under this recovery key. Safe to repeat: a device already holding the
+ * keys (an earlier attempt whose signature upload failed) is signed again.
  */
-export async function unlockWithRecovery(client: MatrixClient, input: string): Promise<void> {
+export async function unlockWithRecovery(client: MatrixClient, input: string): Promise<RecoveryResult> {
   const crypto = client.getCrypto();
-  if (!crypto) throw new RecoveryError("Encryption isn't running on this device.");
+  const deviceId = client.getDeviceId();
+  if (!crypto || !deviceId) throw new RecoveryError("Encryption isn't running on this device.");
   const keyId = await client.secretStorage.getDefaultKeyId();
   const tuple = keyId ? await client.secretStorage.getKey(keyId) : null;
   if (!keyId || !tuple) throw new RecoveryError("Your account has no recovery set up.");
@@ -132,6 +139,7 @@ export async function unlockWithRecovery(client: MatrixClient, input: string): P
     throw new RecoveryError("That recovery key or phrase doesn't match.");
   }
 
+  const me = client.getSafeUserId();
   unlocking.set(client, [keyId, key]);
   try {
     // Every cross-signing key must be in secret storage and open with this
@@ -150,9 +158,26 @@ export async function unlockWithRecovery(client: MatrixClient, input: string): P
         throw new RecoveryError("Aether doesn't replace your encryption identity.");
       },
     });
-    if (await client.secretStorage.isStored(BACKUP_SECRET as never)) {
-      await crypto.loadSessionBackupPrivateKeyFromSecretStorage();
+    // bootstrapCrossSigning does nothing when the keys are already here (an
+    // earlier attempt imported them, then failed to upload the signature):
+    // sign this device then, and check that it took.
+    if (!(await crypto.getDeviceVerificationStatus(me, deviceId))?.crossSigningVerified) {
+      await crypto.crossSignDevice(deviceId);
     }
+    if (!(await crypto.getDeviceVerificationStatus(me, deviceId))?.crossSigningVerified) {
+      throw new RecoveryError("This device couldn't be signed. Try again.");
+    }
+
+    // The backup's key, apart: the device is verified whatever happens here.
+    let backupError: string | undefined;
+    try {
+      const stored = await client.secretStorage.isStored(BACKUP_SECRET as never);
+      if (stored?.[keyId]) await crypto.loadSessionBackupPrivateKeyFromSecretStorage();
+      else if (stored) backupError = "Your key backup's key is stored under an older recovery key.";
+    } catch (err) {
+      backupError = (err as Error).message ?? String(err);
+    }
+    return { backupError };
   } finally {
     unlocking.delete(client);
   }
@@ -174,8 +199,15 @@ export async function restoreBackup(
   const crypto = client.getCrypto();
   if (!crypto) return null;
   const check = await crypto.checkKeyBackupAndEnable();
-  if (!check?.backupInfo || !check.trustInfo.trusted) return null;
-  if (!(await crypto.getSessionBackupPrivateKey())) return null;
+  const version = check?.backupInfo?.version;
+  // The key this device holds must be the current backup's: then the SDK
+  // trusts the backup whether or not it is signed. Re-filed under the
+  // current version, since restoring reads whichever version the key was
+  // filed under.
+  if (!check || !version || !check.trustInfo.matchesDecryptionKey) return null;
+  const key = await crypto.getSessionBackupPrivateKey();
+  if (!key) return null;
+  await crypto.storeSessionBackupPrivateKey(key, version);
   return crypto.restoreKeyBackup({
     progressCallback: (p: ImportRoomKeyProgressData) => {
       if (p.stage === ImportRoomKeyStage.LoadKeys) onProgress({ done: p.successes + p.failures, total: p.total });
@@ -184,74 +216,3 @@ export async function restoreBackup(
   });
 }
 
-// ---------------------------------------------------------------------------
-// Verifying with another device (emoji).
-
-export type VerificationView =
-  | { step: "waiting"; request: VerificationRequest } // Sent, or accepted: waiting for the other device.
-  | { step: "incoming"; request: VerificationRequest } // Another device asks.
-  | { step: "ready"; request: VerificationRequest } // Both ready, nobody has started comparing.
-  | { step: "emoji"; request: VerificationRequest; sas: ShowSasCallbacks }
-  | { step: "done" }
-  | { step: "cancelled"; reason: string };
-
-/**
- * Follow a verification request through to done or cancelled, reporting each
- * step. Starts emoji comparison once both sides are ready if this side asked.
- * Returns a function that stops following it (it doesn't cancel it).
- */
-export function followVerification(request: VerificationRequest, onView: (v: VerificationView) => void): () => void {
-  let verifying = false;
-  const watchVerifier = () => {
-    const verifier = request.verifier;
-    if (!verifier || verifying) return;
-    verifying = true;
-    const showSas = (sas: ShowSasCallbacks) => onView({ step: "emoji", request, sas });
-    verifier.on(VerifierEvent.ShowSas, showSas);
-    const existing = verifier.getShowSasCallbacks();
-    if (existing) showSas(existing);
-    verifier.verify().catch(() => {
-      // The request's phase says how it ended.
-    });
-  };
-  const update = () => {
-    switch (request.phase) {
-      case VerificationPhase.Unsent:
-      case VerificationPhase.Requested:
-        onView({ step: request.initiatedByMe || request.accepting ? "waiting" : "incoming", request });
-        break;
-      case VerificationPhase.Ready:
-        if (request.initiatedByMe && !request.verifier) {
-          onView({ step: "waiting", request });
-          void request.startVerification("m.sas.v1").then(watchVerifier, () => {});
-        } else onView({ step: "ready", request });
-        break;
-      case VerificationPhase.Started:
-        if (!request.verifier) onView({ step: "waiting", request });
-        watchVerifier();
-        break;
-      case VerificationPhase.Done:
-        onView({ step: "done" });
-        break;
-      case VerificationPhase.Cancelled:
-        onView({ step: "cancelled", reason: cancelReason(request) });
-        break;
-    }
-  };
-  request.on(VerificationRequestEvent.Change, update);
-  update();
-  return () => request.off(VerificationRequestEvent.Change, update);
-}
-
-function cancelReason(request: VerificationRequest): string {
-  switch (request.cancellationCode) {
-    case "m.mismatched_sas":
-      return "The emoji didn't match, so the devices weren't verified.";
-    case "m.timeout":
-      return "The other device didn't answer in time.";
-    case "m.user":
-      return "Verification was cancelled.";
-    default:
-      return "Verification was cancelled.";
-  }
-}
