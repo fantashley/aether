@@ -8,6 +8,7 @@ import {
   RoomMemberEvent,
   RoomStateEvent,
   SyncState,
+  type EventTimeline,
   type MatrixClient,
   type MatrixEvent,
   type Room,
@@ -120,8 +121,11 @@ export function useRoomList(client: MatrixClient): RoomSummary[] {
   }, [client, tick, spaceTick]);
 }
 
-/** Live timeline events for a room, re-read whenever the room changes. */
-export function useTimeline(client: MatrixClient, room: Room): MatrixEvent[] {
+/**
+ * A room's timeline events, re-read whenever the room changes: the live
+ * timeline, or `timeline` (a stretch of history loaded around a jump).
+ */
+export function useTimeline(client: MatrixClient, room: Room, timeline?: EventTimeline | null): MatrixEvent[] {
   const tick = useClientTick(
     client,
     [
@@ -142,9 +146,9 @@ export function useTimeline(client: MatrixClient, room: Room): MatrixEvent[] {
     },
   );
   return useMemo(
-    () => [...room.getLiveTimeline().getEvents()],
+    () => [...(timeline ?? room.getLiveTimeline()).getEvents()],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [room, tick],
+    [room, tick, timeline],
   );
 }
 

@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type UIEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type UIEvent } from "react";
+import { eventAt, timelineAround } from "../matrix/jump";
+import { JumpDateDialog, JumpMenu } from "./JumpToDate";
 import { quoteText } from "../matrix/quote";
 import { roomDisplayName, useRoomNames } from "../matrix/roomName";
-import { Direction, EventType, KnownMembership, type MatrixEvent, type Room } from "matrix-js-sdk";
+import { Direction, EventType, KnownMembership, type EventTimeline, type MatrixEvent, type Room } from "matrix-js-sdk";
 import { useClient, useTimeline, useTypingMembers } from "../matrix/hooks";
 import { canEdit, editableBody, describeState, formatDay, sameDay, timelineKind } from "../matrix/events";
 import { RoomAvatar } from "./Avatar";
@@ -19,7 +21,16 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
   const client = useClient();
   useRoomNames();
   const name = roomDisplayName(client, room);
-  const events = useTimeline(client, room);
+  // After a jump to a date: the stretch of history around it (null: the live timeline).
+  const [focus, setFocus] = useState<EventTimeline | null>(null);
+  const shown = focus ?? room.getLiveTimeline();
+  const events = useTimeline(client, room, focus);
+  // The jump to scroll to once rendered: the first message on or after `ts`.
+  const [landing, setLanding] = useState<{ ts: number; n: number } | null>(null);
+  const [jumpMenu, setJumpMenu] = useState<{ x: number; y: number; from: HTMLElement } | null>(null);
+  const [pickingDate, setPickingDate] = useState(false);
+  const [jumping, setJumping] = useState(false);
+  const [jumpError, setJumpError] = useState<string | null>(null);
   const typing = useTypingMembers(client, room);
   const [replyTo, setReplyTo] = useState<MatrixEvent | null>(null);
   const [editing, setEditing] = useState<MatrixEvent | null>(null);
@@ -56,7 +67,7 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
   const closeSearch = useCallback(() => setShowSearch(false), []);
   const scroller = useRef<HTMLDivElement>(null);
 
-  const canLoadOlder = room.getLiveTimeline().getPaginationToken(Direction.Backward) !== null;
+  const canLoadOlder = shown.getPaginationToken(Direction.Backward) !== null;
 
   const loadOlder = useCallback(
     async (retry = false) => {
@@ -64,15 +75,82 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
       setOlderFailed(false);
       setLoadingOlder(true);
       try {
-        await client.scrollback(room, 40);
+        if (focus) await client.paginateEventTimeline(focus, { backwards: true, limit: 40 });
+        else await client.scrollback(room, 40);
       } catch {
         setOlderFailed(true);
       } finally {
         setLoadingOlder(false);
       }
     },
-    [client, room, loadingOlder, canLoadOlder, olderFailed],
+    [client, room, focus, loadingOlder, canLoadOlder, olderFailed],
   );
+
+  // After a jump, newer messages load as you scroll down, keeping what's on
+  // screen in place (the scroller is anchored to its bottom).
+  const canLoadNewer = !!focus && focus.getPaginationToken(Direction.Forward) !== null;
+  const [loadingNewer, setLoadingNewer] = useState(false);
+  const keepInView = useRef<{ el: HTMLElement; top: number } | null>(null);
+  const loadNewer = useCallback(async () => {
+    const el = scroller.current;
+    if (!focus || loadingNewer || !el) return;
+    if (!canLoadNewer) {
+      // Caught up with the present: back to the live timeline.
+      setFocus(null);
+      return;
+    }
+    const bottom = el.getBoundingClientRect().bottom;
+    const anchor = [...el.querySelectorAll<HTMLElement>(".timeline > [id]")].reverse().find((n) => n.getBoundingClientRect().top < bottom);
+    if (anchor) keepInView.current = { el: anchor, top: anchor.getBoundingClientRect().top };
+    setLoadingNewer(true);
+    try {
+      await client.paginateEventTimeline(focus, { backwards: false, limit: 40 });
+    } catch {
+      keepInView.current = null;
+    } finally {
+      setLoadingNewer(false);
+    }
+  }, [client, focus, loadingNewer, canLoadNewer]);
+  useLayoutEffect(() => {
+    const k = keepInView.current;
+    const el = scroller.current;
+    if (!k || !el || !k.el.isConnected) return;
+    keepInView.current = null;
+    el.scrollTop += k.el.getBoundingClientRect().top - k.top;
+  }, [events]);
+
+  const jumpTo = useCallback(
+    async (ts: number) => {
+      setJumpMenu(null);
+      setPickingDate(false);
+      setJumpError(null);
+      setJumping(true);
+      try {
+        const id = await eventAt(client, room, ts);
+        if (!id) {
+          // Nothing since then: the latest messages are the closest.
+          setFocus(null);
+          scroller.current?.scrollTo({ top: 0 });
+          return;
+        }
+        const timeline = await timelineAround(client, room, id);
+        if (!timeline) throw new Error("not found");
+        setFocus(timeline === room.getLiveTimeline() ? null : timeline);
+        setLanding({ ts: room.findEventById(id)?.getTs() ?? timeline.getEvents().find((e) => e.getId() === id)?.getTs() ?? ts, n: Date.now() });
+      } catch {
+        setJumpError("Couldn't jump to that date.");
+      } finally {
+        setJumping(false);
+      }
+    },
+    [client, room],
+  );
+
+  const jumpToLatest = useCallback(() => {
+    setFocus(null);
+    setLanding(null);
+    requestAnimationFrame(() => scroller.current?.scrollTo({ top: 0, behavior: "smooth" }));
+  }, []);
 
   // Short rooms: keep paginating until the viewport is filled.
   useEffect(() => {
@@ -82,7 +160,7 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
 
   // Read receipt for the newest real event, but only once it has actually
   // been seen: window visible and focused, and the timeline scrolled to the bottom.
-  const newest = [...events].reverse().find((e) => e.getId() && !e.getId()!.startsWith("~") && !e.status);
+  const newest = focus ? undefined : [...events].reverse().find((e) => e.getId() && !e.getId()!.startsWith("~") && !e.status);
   const lastReceipt = useRef<string | null>(null);
   const markRead = useCallback(() => {
     if (!newest || newest.getSender() === client.getUserId()) return;
@@ -111,6 +189,7 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
   function onScroll(e: UIEvent<HTMLDivElement>) {
     const el = e.currentTarget;
     if (el.scrollHeight + el.scrollTop - el.clientHeight < 400) void loadOlder();
+    if (focus && Math.abs(el.scrollTop) < 400) void loadNewer();
     markRead();
   }
 
@@ -137,14 +216,28 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
   const rows: React.ReactNode[] = [];
   let prev: MatrixEvent | null = null;
   let lastTs: number | null = null;
+  // Where a jump lands: the first shown event on or after its time.
+  let landingId: string | null = null;
   for (const event of events) {
     const kind = timelineKind(event);
     if (kind === "hidden") continue;
     const ts = event.getTs();
+    if (landing && !landingId && ts >= landing.ts && event.getId()) landingId = event.getId()!;
     if (lastTs === null || !sameDay(lastTs, ts)) {
       rows.push(
         <div key={`day-${ts}`} className="day-divider" role="separator">
-          <span>{formatDay(ts)}</span>
+          <button
+            type="button"
+            className="day-jump"
+            aria-haspopup="menu"
+            aria-label={`${formatDay(ts)}: jump to a date`}
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              setJumpMenu({ x: r.left, y: r.bottom + 4, from: e.currentTarget });
+            }}
+          >
+            {formatDay(ts)}
+          </button>
         </div>,
       );
       prev = null;
@@ -152,7 +245,7 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
     lastTs = ts;
     if (kind === "state") {
       const line = describeStateSafely(room, event);
-      if (line) rows.push(<div key={event.getId()} className="state-line">{line}</div>);
+      if (line) rows.push(<div key={event.getId()} id={event.getId() ? `evt-${event.getId()}` : undefined} className="state-line">{line}</div>);
       prev = null;
       continue;
     }
@@ -166,6 +259,19 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
     );
     prev = event;
   }
+
+  // Once the jump's events are on screen: bring the landing message into
+  // view and mark it for a moment.
+  useLayoutEffect(() => {
+    if (!landing || !landingId) return;
+    const el = document.getElementById(`evt-${landingId}`);
+    if (!el) return;
+    setLanding(null);
+    el.scrollIntoView({ block: "center" });
+    el.classList.add("jump-target");
+    const t = window.setTimeout(() => el.classList.remove("jump-target"), 2500);
+    return () => window.clearTimeout(t);
+  }, [landing, landingId]);
 
   return (
     <section className="room" aria-label={name}>
@@ -182,6 +288,20 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
           <span className="pill" title={cryptoOff ?? "Messages here are end-to-end encrypted"}>
             Encrypted
           </span>
+        )}
+        {joined && (
+          <button
+            className="icon-btn"
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              setJumpMenu({ x: r.left, y: r.bottom + 4, from: e.currentTarget });
+            }}
+            aria-haspopup="menu"
+            aria-label="Jump to date"
+            data-tip="Jump to date"
+          >
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden><rect x="4" y="5.5" width="16" height="14.5" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.8"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/><circle cx="12" cy="14.8" r="1.6" fill="currentColor"/></svg>
+          </button>
         )}
         {joined && (
           <button className="icon-btn" onClick={() => setShowSearch(true)} title="Search" aria-label="Search">
@@ -204,6 +324,36 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
       {/* Only members may read the member list (an invite shows stripped state alone). */}
       {showPeople && joined && <MembersPanel room={room} onClose={closePeople} />}
 
+      {jumpMenu && (
+        <JumpMenu
+          x={jumpMenu.x}
+          y={jumpMenu.y}
+          returnFocus={jumpMenu.from}
+          onJump={(ts) => void jumpTo(ts)}
+          onPickDate={() => {
+            setJumpMenu(null);
+            setPickingDate(true);
+          }}
+          onClose={() => setJumpMenu(null)}
+        />
+      )}
+      {pickingDate && <JumpDateDialog onJump={(ts) => void jumpTo(ts)} onClose={() => setPickingDate(false)} />}
+      {(jumping || jumpError) && (
+        <div className="banner" role={jumpError ? "alert" : "status"}>
+          {jumpError ?? "Finding that date…"}
+          {jumpError && (
+            <button className="btn-link" onClick={() => setJumpError(null)}>
+              Dismiss
+            </button>
+          )}
+        </div>
+      )}
+      {focus && (
+        <button className="jump-latest btn btn-sm" onClick={jumpToLatest}>
+          Jump to latest ↓
+        </button>
+      )}
+
       <div className="timeline-scroller" ref={scroller} onScroll={onScroll}>
         <div className="timeline">
           {loadingOlder && <div className="state-line">Loading earlier messages…</div>}
@@ -217,6 +367,7 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
           )}
           {!canLoadOlder && <div className="timeline-start">This is the start of {name}.</div>}
           {rows}
+          {loadingNewer && <div className="state-line">Loading later messages…</div>}
         </div>
       </div>
 
