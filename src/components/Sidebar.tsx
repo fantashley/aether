@@ -1,10 +1,12 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { KnownMembership } from "matrix-js-sdk";
 import { useClient, type RoomGroup, type RoomSummary } from "../matrix/hooks";
 import { previewText, timelineKind } from "../matrix/events";
 import { Avatar, RoomAvatar } from "./Avatar";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { NewChat } from "./NewChat";
+import { ContextMenu, type MenuItem } from "./ContextMenu";
+import { FAVORITE, LOW_PRIORITY, hasTag, markRead, mentionsOnly, roomLink, setMentionsOnly, setSection } from "../matrix/roomActions";
 
 const GROUP_TITLES: Record<RoomGroup, string> = {
   invites: "Invites",
@@ -104,18 +106,98 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onSignO
   );
 }
 
+// A row's message (a failure, "Link copied") lives outside the row, by room:
+// a section change moves the room to another list, remounting its row,
+// and the message must still show there.
+type Note = { text: string; error?: boolean };
+const notes = new Map<string, Note>();
+const noteListeners = new Set<() => void>();
+const noteTimers = new Map<string, ReturnType<typeof setTimeout>>();
+function setRoomNote(roomId: string, note: Note | null) {
+  clearTimeout(noteTimers.get(roomId));
+  noteTimers.delete(roomId);
+  if (note) notes.set(roomId, note);
+  else notes.delete(roomId);
+  if (note && !note.error) noteTimers.set(roomId, setTimeout(() => setRoomNote(roomId, null), 2500));
+  for (const l of noteListeners) l();
+}
+function useRoomNote(roomId: string): Note | null {
+  return useSyncExternalStore(
+    (l) => {
+      noteListeners.add(l);
+      return () => noteListeners.delete(l);
+    },
+    () => notes.get(roomId) ?? null,
+  );
+}
+
 function RoomRow({ summary, selected, onSelect }: { summary: RoomSummary; selected: boolean; onSelect(id: string): void }) {
   const client = useClient();
   const { room, unread, highlight } = summary;
   const invite = room.getMyMembership() === KnownMembership.Invite;
   const last = [...room.getLiveTimeline().getEvents()].reverse().find((e) => timelineKind(e) === "message");
+  const row = useRef<HTMLButtonElement>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [leaving, setLeaving] = useState(false);
+  const note = useRoomNote(room.roomId);
+  const setNote = (n: Note | null) => setRoomNote(room.roomId, n);
+  const closeMenu = useCallback(() => setMenu(null), []);
+
+  async function run(work: () => Promise<unknown>, failure: string, done?: string) {
+    setNote(null);
+    try {
+      await work();
+      if (done) setNote({ text: done });
+    } catch {
+      setNote({ text: failure, error: true });
+    }
+  }
+
+  function items(): MenuItem[] {
+    if (invite) {
+      return [
+        { label: "Join", onSelect: () => void run(() => client.joinRoom(room.roomId), "Couldn't join. Try again.") },
+        { label: "Decline", danger: true, onSelect: () => void run(() => client.leave(room.roomId), "Couldn't decline. Try again.") },
+      ];
+    }
+    const fav = hasTag(room, FAVORITE);
+    const low = hasTag(room, LOW_PRIORITY);
+    const quiet = mentionsOnly(client, room);
+    const list: MenuItem[] = [
+      { label: fav ? "Remove from favorites" : "Favorite", onSelect: () => void run(() => setSection(client, room, FAVORITE, !fav), "Couldn't change favorites. Try again.") },
+      { label: low ? "Remove from low priority" : "Low priority", onSelect: () => void run(() => setSection(client, room, LOW_PRIORITY, !low), "Couldn't change low priority. Try again.") },
+    ];
+    if (unread > 0) list.push({ label: "Mark as read", onSelect: () => void run(() => markRead(client, room), "Couldn't mark it read. Try again.") });
+    list.push(
+      {
+        label: quiet ? "Notify for all messages" : "Notify for mentions only",
+        onSelect: () => void run(() => setMentionsOnly(client, room, !quiet), "Couldn't change notifications. Try again."),
+      },
+      {
+        label: "Copy link",
+        onSelect: () => void run(() => navigator.clipboard.writeText(roomLink(room)), "Couldn't copy the link.", "Link copied."),
+      },
+      { label: "Leave…", danger: true, separator: true, onSelect: () => setLeaving(true) },
+    );
+    return list;
+  }
 
   return (
     <li>
       <button
+        ref={row}
         className={`room-row ${selected ? "selected" : ""} ${unread ? "unread" : ""}`}
         onClick={() => onSelect(room.roomId)}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          // From the keyboard (the menu key, Shift+F10) there's no pointer: open at the row.
+          if (e.clientX === 0 && e.clientY === 0) {
+            const r = e.currentTarget.getBoundingClientRect();
+            setMenu({ x: r.left + 24, y: r.bottom - 4 });
+          } else setMenu({ x: e.clientX, y: e.clientY });
+        }}
         aria-current={selected ? "page" : undefined}
+        aria-haspopup="menu"
       >
         <RoomAvatar room={room} size={38} />
         <span className="room-row-text">
@@ -124,6 +206,22 @@ function RoomRow({ summary, selected, onSelect }: { summary: RoomSummary; select
         </span>
         {unread > 0 && <span className={`badge ${highlight ? "badge-hl" : ""}`}>{unread > 99 ? "99+" : unread}</span>}
       </button>
+      {menu && <ContextMenu x={menu.x} y={menu.y} label={`${room.name} options`} items={items()} onClose={closeMenu} returnFocus={row.current} />}
+      {note && (
+        <p className={`room-row-note ${note.error ? "error" : ""}`} role={note.error ? "alert" : "status"}>
+          {note.text}
+        </p>
+      )}
+      {leaving && (
+        <LeaveDialog
+          name={room.name}
+          onCancel={() => setLeaving(false)}
+          onLeave={() => {
+            setLeaving(false);
+            void run(() => client.leave(room.roomId), "Couldn't leave. Try again.");
+          }}
+        />
+      )}
       {invite && selected && (
         <div className="invite-actions">
           <button className="btn btn-primary btn-sm" onClick={() => client.joinRoom(room.roomId)}>Join</button>
@@ -131,5 +229,29 @@ function RoomRow({ summary, selected, onSelect }: { summary: RoomSummary; select
         </div>
       )}
     </li>
+  );
+}
+
+function LeaveDialog({ name, onCancel, onLeave }: { name: string; onCancel(): void; onLeave(): void }) {
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => e.key === "Escape" && onCancel();
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onCancel]);
+  return (
+    <div className="dialog-backdrop" role="dialog" aria-modal="true" aria-label={`Leave ${name}?`}>
+      <div className="dialog">
+        <h2>Leave {name}?</h2>
+        <p className="muted">You'll stop getting its messages. To come back to a private room, someone will have to invite you again.</p>
+        <div className="dialog-actions">
+          <button className="btn" onClick={onCancel} autoFocus>
+            Cancel
+          </button>
+          <button className="btn btn-danger" onClick={onLeave}>
+            Leave
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
