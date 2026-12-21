@@ -28,7 +28,7 @@ button.msg-sender:not(:disabled):hover { text-decoration: underline; }
 .rich p:last-child { margin-bottom: 0; }
 .rich ul, .rich ol { margin: 0.2em 0; padding-left: 1.4em; }
 .rich blockquote { margin: 0.3em 0; padding-left: 0.8em; border-left: 3px solid var(--line); color: var(--text-muted); }
-.rich code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0.88em; padding: 0.1em 0.35em; border-radius: 5px; background: color-mix(in srgb, var(--text) 10%, transparent); }
+.rich code { font-family: var(--font-code, ui-monospace, monospace); font-size: 0.88em; padding: 0.1em 0.35em; border-radius: 5px; background: color-mix(in srgb, var(--text) 10%, transparent); }
 .rich pre { margin: 0.4em 0; padding: 0.7em 0.9em; overflow-x: auto; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--text) 8%, transparent); }
 .rich pre code { padding: 0; background: none; }
 /* A mention of a person (a matrix.to link to them) shows as a pill. */
