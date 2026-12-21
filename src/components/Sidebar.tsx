@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type LiHTMLAttributes } from "react";
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore, type LiHTMLAttributes } from "react";
 import { KnownMembership, type Room } from "matrix-js-sdk";
 import { useClient, type RoomGroup, type RoomSummary } from "../matrix/hooks";
 import { previewText, timelineKind } from "../matrix/events";
@@ -7,6 +7,8 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { NewChat } from "./NewChat";
 import { roomDisplayName, useRoomNames } from "../matrix/roomName";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
+import { LeaveDialog } from "./LeaveDialog";
+import { useLongPress } from "./useLongPress";
 import { SectionDivider, stepsPast, useSectionOrder, useSectionPrefs, type SectionPref } from "./RoomSections";
 import { roomsInSpace, topLevelSpaces } from "../matrix/spaces";
 import { SpaceRail, type SpaceItem } from "./SpaceRail";
@@ -404,6 +406,13 @@ function RoomRow({
   const row = useRef<HTMLButtonElement>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [leaving, setLeaving] = useState(false);
+  // On a touch screen, press and hold opens the same menu as a right-click.
+  const longPress = useLongPress(
+    useCallback((at: { x: number; y: number }) => {
+      navigator.vibrate?.(10);
+      setMenu(at);
+    }, []),
+  );
   const note = useRoomNote(room.roomId);
   const setNote = (n: Note | null) => setRoomNote(room.roomId, n);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -452,6 +461,7 @@ function RoomRow({
   return (
     <li {...drag} className={[dropMark && `drop-${dropMark}`, dragged && "dragging"].filter(Boolean).join(" ") || undefined}>
       <button
+        {...longPress}
         ref={row}
         className={`room-row ${selected ? "selected" : ""} ${unread ? "unread" : ""}`}
         onClick={() => onSelect(room.roomId)}
@@ -506,26 +516,3 @@ function RoomRow({
   );
 }
 
-function LeaveDialog({ name, onCancel, onLeave }: { name: string; onCancel(): void; onLeave(): void }) {
-  useEffect(() => {
-    const onKey = (e: globalThis.KeyboardEvent) => e.key === "Escape" && onCancel();
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onCancel]);
-  return (
-    <div className="dialog-backdrop" role="dialog" aria-modal="true" aria-label={`Leave ${name}?`}>
-      <div className="dialog">
-        <h2>Leave {name}?</h2>
-        <p className="muted">You'll stop getting its messages. To come back to a private room, someone will have to invite you again.</p>
-        <div className="dialog-actions">
-          <button className="btn" onClick={onCancel} autoFocus>
-            Cancel
-          </button>
-          <button className="btn btn-danger" onClick={onLeave}>
-            Leave
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}

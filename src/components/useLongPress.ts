@@ -90,8 +90,15 @@ export function useLongPress(onLongPress: (at: { x: number; y: number }) => void
     [cancel],
   );
   // The tap that ends a hold isn't also a click on what's under it.
-  const onClickCapture = useCallback((e: { preventDefault(): void; stopPropagation(): void; target: EventTarget; currentTarget: EventTarget }) => {
-    if (!fired.current || !ownContent(e.currentTarget as Element, e.target)) return;
+  // A click from the keyboard (detail 0: Enter or Space) is never that tap,
+  // even when the browser sent no click after the hold.
+  const onClickCapture = useCallback((e: { preventDefault(): void; stopPropagation(): void; target: EventTarget; currentTarget: EventTarget; detail?: number }) => {
+    if (!fired.current) return;
+    if (e.detail === 0) {
+      fired.current = false;
+      return;
+    }
+    if (!ownContent(e.currentTarget as Element, e.target)) return;
     fired.current = false;
     e.preventDefault();
     e.stopPropagation();

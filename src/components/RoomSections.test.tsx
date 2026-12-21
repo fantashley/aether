@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useRef } from "react";
 import type { MatrixClient } from "matrix-js-sdk";
 import { ClientContext } from "../matrix/hooks";
@@ -218,5 +218,62 @@ describe("moving among the sections shown", () => {
     expect(stepsPast([...order], ["favorites", "rooms", "low"], "rooms", 1)).toBe(1);
     expect(stepsPast([...order], ["favorites", "rooms", "low"], "favorites", -1)).toBe(0);
     expect(stepsPast([...order], ["favorites", "rooms", "low"], "low", 1)).toBe(0);
+  });
+});
+
+describe("a room's menu on a touch screen", () => {
+  it("opens when you press and hold the room, not on a tap", () => {
+    vi.useFakeTimers();
+    try {
+      const room = {
+        roomId: "!r",
+        name: "Lounge",
+        tags: {},
+        getMyMembership: () => "join",
+        getLiveTimeline: () => ({ getEvents: () => [] }),
+        getCanonicalAlias: () => null,
+        getInvitedAndJoinedMemberCount: () => 3,
+        guessDMUserId: () => "",
+        getMxcAvatarUrl: () => null,
+        getAvatarFallbackMember: () => null,
+        getMember: () => null,
+        getTags: () => ({}),
+        getAccountData: () => null,
+        currentState: { getStateEvents: () => null },
+      };
+      const client = { getRoomPushRule: () => undefined, pushRules: {}, getAccountData: () => undefined, mxcUrlToHttp: () => null } as unknown as MatrixClient;
+      const onSelect = vi.fn();
+      render(
+        <ClientContext.Provider value={client}>
+          <RoomSection
+            group="rooms"
+            items={[{ room, unread: 0, highlight: false } as never]}
+            pref={{}}
+            filtering={false}
+            onChange={() => {}}
+            selectedId={null}
+            onSelect={onSelect}
+          />
+        </ClientContext.Provider>,
+      );
+      const row = screen.getByRole("button", { name: /Lounge/ });
+      fireEvent.pointerDown(row, { pointerType: "touch", isPrimary: true, clientX: 40, clientY: 60 });
+      vi.advanceTimersByTime(200);
+      fireEvent.pointerUp(row, { pointerType: "touch" });
+      fireEvent.click(row, { detail: 1 });
+      expect(onSelect).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("menu")).toBeNull();
+
+      fireEvent.pointerDown(row, { pointerType: "touch", isPrimary: true, clientX: 40, clientY: 60 });
+      act(() => vi.advanceTimersByTime(600));
+      expect(screen.getByRole("menu", { name: "Lounge options" })).toBeTruthy();
+      expect(screen.getByRole("menuitem", { name: "Leave…" })).toBeTruthy();
+      // The tap that ends the hold doesn't also open the room.
+      fireEvent.pointerUp(row, { pointerType: "touch" });
+      fireEvent.click(row, { detail: 1 });
+      expect(onSelect).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

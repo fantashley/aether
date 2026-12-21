@@ -37,13 +37,29 @@ describe("press and hold", () => {
     act(() => vi.advanceTimersByTime(60));
     expect(onLongPress).toHaveBeenCalledWith({ x: 50, y: 60 });
     fireEvent.pointerUp(msg, touch);
-    fireEvent.click(link);
+    fireEvent.click(link, { detail: 1 });
     expect(onClick).not.toHaveBeenCalled();
     // The next tap is a click again.
     fireEvent.pointerDown(link, touch);
     fireEvent.pointerUp(link, touch);
-    fireEvent.click(link);
+    fireEvent.click(link, { detail: 1 });
     expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it("never swallows a click from the keyboard, even when no tap followed the hold", () => {
+    const { onLongPress, onClick, msg, link } = setup();
+    fireEvent.pointerDown(link, touch);
+    act(() => vi.advanceTimersByTime(LONG_PRESS_MS + 10));
+    expect(onLongPress).toHaveBeenCalled();
+    fireEvent.pointerUp(msg, touch);
+    // No click after the hold (the browser held it back); then Enter.
+    fireEvent.click(link, { detail: 0 });
+    expect(onClick).toHaveBeenCalledTimes(1);
+    // And the next tap isn't swallowed either.
+    fireEvent.pointerDown(link, touch);
+    fireEvent.pointerUp(link, touch);
+    fireEvent.click(link, { detail: 1 });
+    expect(onClick).toHaveBeenCalledTimes(2);
   });
 
   it("doesn't fire when lifted early, moved away (scrolling) or cancelled", () => {
