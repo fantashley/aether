@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type UIEvent } from "react";
 import { eventAt, landingIndex } from "../matrix/jump";
+import { useIgnoredUsers } from "../matrix/ignore";
 import { JumpDateDialog, JumpMenu } from "./JumpToDate";
 import { quoteText } from "../matrix/quote";
 import { roomDisplayName, useRoomNames } from "../matrix/roomName";
@@ -38,6 +39,7 @@ export function RoomView({
   onTargetTaken?(): void;
 }) {
   const client = useClient();
+  const ignored = useIgnoredUsers(client);
   useRoomNames();
   const name = roomDisplayName(client, room);
   // The timeline is read through a view (see timelineView.ts): at the live
@@ -486,6 +488,8 @@ export function RoomView({
   for (const event of events) {
     const kind = timelineKind(event);
     if (kind === "hidden") continue;
+    // Messages from people you've ignored, already loaded before you did.
+    if (kind === "message" && ignored.has(event.getSender() ?? "")) continue;
     const ts = event.getTs();
     if (lastTs === null || !sameDay(lastTs, ts)) {
       rows.push(

@@ -179,6 +179,8 @@ const room = lenient({
 const other = lenient({ roomId: "!other:hs", getMyMembership: () => "join", getCanonicalAlias: () => "#other:hs", getAltAliases: () => [] }) as unknown as Room;
 const client = Object.assign(new EventEmitter(), {
   getUserId: () => "@me:hs",
+  getIgnoredUsers: () => [],
+  isUserIgnored: () => false,
   getRoom: (id: string) => (id === "!r" ? room : id === "!other:hs" ? other : null),
   getRooms: () => [room, other],
   sendReadReceipt: vi.fn(async () => ({})),
@@ -639,3 +641,25 @@ describe("jumping to the bottom (#130)", () => {
   });
 });
 
+
+describe("people you've ignored", () => {
+  afterEach(() => {
+    Object.assign(client, { getIgnoredUsers: () => [] });
+  });
+
+  it("hides their messages already loaded, and shows them again once unignored", async () => {
+    const theirs = Object.assign(Object.create(msg("$theirs")), { getSender: () => "@pest:hs" }) as MatrixEvent;
+    next.live = [msg("$live1"), theirs];
+    Object.assign(client, { getIgnoredUsers: () => ["@pest:hs"] });
+    show();
+    await flush();
+    expect(screen.getByText("$live1")).toBeTruthy();
+    expect(screen.queryByText("$theirs")).toBeNull();
+    Object.assign(client, { getIgnoredUsers: () => [] });
+    await act(async () => {
+      (client as unknown as EventEmitter).emit("accountData", { getType: () => "m.ignored_user_list" });
+      await new Promise((r) => requestAnimationFrame(r));
+    });
+    expect(screen.getByText("$theirs")).toBeTruthy();
+  });
+});

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type UIEvent } from "react";
 import { Direction, type MatrixEvent, type Room } from "matrix-js-sdk";
+import { useIgnoredUsers } from "../matrix/ignore";
 import { useClient } from "../matrix/hooks";
 import { canEdit, editableBody, timelineKind } from "../matrix/events";
 import { quoteText } from "../matrix/quote";
@@ -39,6 +40,7 @@ export function ThreadPanel({
   mention?: { userId: string; name: string } | null;
 }) {
   const client = useClient();
+  const ignored = useIgnoredUsers(client);
   useRoomNames();
   const { thread, events } = useThread(client, room, threadId);
   const root = thread?.rootEvent ?? room.findEventById(threadId) ?? null;
@@ -209,6 +211,7 @@ export function ThreadPanel({
   for (const event of events) {
     const kind = timelineKind(event);
     if (kind === "hidden" || kind === "state") continue;
+    if (ignored.has(event.getSender() ?? "")) continue;
     const continuation = !!prev && prev.getSender() === event.getSender() && event.getTs() - prev.getTs() < GROUP_WINDOW_MS && !event.isRedacted();
     rows.push(
       <ErrorBoundary key={event.getTxnId() ?? event.getId()} fallback={<div className="state-line">This message couldn't be shown.</div>}>
@@ -243,7 +246,9 @@ export function ThreadPanel({
             }
           }}
         >
-          {root ? (
+          {root && ignored.has(root.getSender() ?? "") ? (
+            <div className="state-line">A message from someone you've ignored.</div>
+          ) : root ? (
             <ErrorBoundary fallback={<div className="state-line">This message couldn't be shown.</div>}>
               <Message anchorPrefix={THREAD_ANCHOR} room={room} event={root} continuation={false} onReply={reply} onQuote={quoteMessage} onEdit={startEdit} onOpenPerson={onOpenPerson} />
             </ErrorBoundary>
