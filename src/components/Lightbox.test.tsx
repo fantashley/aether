@@ -101,6 +101,44 @@ describe("image viewer", () => {
     expect(stage().classList).toContain("fit");
   });
 
+  it("fits again when a bigger window catches up with the zoom", () => {
+    const { stage } = open();
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    expect(stage().classList).toContain("actual");
+    const size = { w: window.innerWidth, h: window.innerHeight };
+    try {
+      // Fits at 50% now: the 34% zoom is below that.
+      Object.assign(window, { innerWidth: 2048, innerHeight: 1580 });
+      act(() => {
+        window.dispatchEvent(new Event("resize"));
+      });
+      expect(stage().classList).toContain("fit");
+      expect(screen.getByRole("button", { name: "Actual size" }).textContent).toBe("50%");
+    } finally {
+      Object.assign(window, { innerWidth: size.w, innerHeight: size.h });
+    }
+  });
+
+  it("leaves a touchscreen pinch (Safari's gesture events) to the browser, but zooms on a trackpad's", () => {
+    const pinch = () => {
+      const e = Object.assign(new Event("gesturestart", { cancelable: true, bubbles: true }), { scale: 1, clientX: 0, clientY: 0 });
+      screen.getByRole("dialog").dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    const before = window.matchMedia;
+    try {
+      window.matchMedia = ((q: string) => ({ matches: q === "(pointer: coarse)" })) as unknown as typeof window.matchMedia;
+      open();
+      expect(pinch()).toBe(false);
+      cleanup();
+      window.matchMedia = (() => ({ matches: false })) as unknown as typeof window.matchMedia;
+      open();
+      expect(pinch()).toBe(true);
+    } finally {
+      window.matchMedia = before;
+    }
+  });
+
   it("offers no zoom for an image that already fits", () => {
     natural = { w: 200, h: 100 };
     const { img, stage, onClose } = open();
@@ -290,5 +328,13 @@ describe("zoomStep", () => {
     expect(zoomStep(4 / 3, 0.25, -1)).toBe(1);
     expect(zoomStep(0.375, 0.25, -1)).toBeNull();
     expect(zoomStep(0.3, 0.25, -1)).toBeNull();
+  });
+
+  it("keeps actual size a stop for an image barely bigger than the screen", () => {
+    const fit = 1200 / 1201;
+    expect(zoomStep(null, fit, 1)).toBe(1);
+    expect(zoomStep(1, fit, 1)).toBe(1.5);
+    expect(zoomStep(1.5, fit, -1)).toBe(1);
+    expect(zoomStep(1, fit, -1)).toBeNull();
   });
 });

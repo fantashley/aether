@@ -648,7 +648,9 @@ export function zoomStep(current: number | null, fit: number, dir: 1 | -1): numb
 
 /** A zoom kept between fitted (null) and MAX_ZOOM. */
 export function clampZoom(scale: number, fit: number): number | null {
-  if (scale <= fit * 1.001) return null;
+  // Only a rounding error's tolerance, so actual size stays a stop even for
+  // an image a pixel bigger than the screen.
+  if (fit >= 1 || scale <= fit * (1 + 1e-9)) return null;
   return Math.min(MAX_ZOOM, scale);
 }
 
@@ -726,7 +728,11 @@ export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string;
     const el = img.current;
     if (!el || !el.naturalWidth) return;
     // The stage fills the window, less the fitted image's padding.
-    setFit(Math.min(1, (window.innerWidth - 48) / el.naturalWidth, (window.innerHeight - 80) / el.naturalHeight));
+    const next = Math.min(1, (window.innerWidth - 48) / el.naturalWidth, (window.innerHeight - 80) / el.naturalHeight);
+    setFit(next);
+    // A zoom the new fitted size has caught up with (or a window the image
+    // now fits) is the fitted view again.
+    setScale((s) => (s === null ? null : clampZoom(s, next)));
   }, []);
 
   // The point of the image at (x, y) on screen, default the stage's middle.
@@ -797,8 +803,13 @@ export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string;
       zoomTo(clampZoom(gestureFrom * g.scale, fitNow.current), g.clientX, g.clientY);
     };
     el.addEventListener("wheel", onWheel, { passive: false });
-    el.addEventListener("gesturestart", onGestureStart);
-    el.addEventListener("gesturechange", onGestureChange);
+    // Safari's gesture events come from a touchscreen pinch on iOS too:
+    // there, leave pinching to the browser, as before.
+    const touch = window.matchMedia?.("(pointer: coarse)").matches ?? false;
+    if (!touch) {
+      el.addEventListener("gesturestart", onGestureStart);
+      el.addEventListener("gesturechange", onGestureChange);
+    }
     return () => {
       el.removeEventListener("wheel", onWheel);
       el.removeEventListener("gesturestart", onGestureStart);
