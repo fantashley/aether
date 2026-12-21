@@ -8,15 +8,17 @@
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <meta name="theme-color" content="#151B36" />
     <meta name="apple-mobile-web-app-title" content="Aether" />
-    <!-- Installed on an iPhone's home screen: the status bar overlays the
-         page, which keeps clear of it by the safe-area padding (base.css). -->
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <!-- No apple-mobile-web-app-status-bar-style: installed on an iPhone, the
+         page then starts below the status bar, and iOS paints the strip
+         behind it in the colour of the .top-edge element (base.css) instead
+         of blurring the page there. black-translucent kept the blur. -->
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Aether</title>
   </head>
   <body>
+    <div class="top-edge" aria-hidden="true"></div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
