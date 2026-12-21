@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { EmojiPicker } from "./EmojiPicker";
+import { ContextMenu, type MenuItem } from "./ContextMenu";
+import { useLongPress } from "./useLongPress";
 import { EventStatus, EventType, MsgType, RelationType, type MatrixEvent, type Room } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
 import { downloadMxc, encryptedFileOf, useMxcMedia, type MediaSource } from "../matrix/media";
 import {
   canEdit,
+  editableBody,
   memberColorSlot,
   failedEdits,
   formatTime,
@@ -46,6 +49,21 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit }:
   const canAct = !!eventId && !eventId.startsWith("~") && !event.isRedacted() && !event.status;
 
   const [actionError, setActionError] = useState<{ text: string; retry(): void } | null>(null);
+  // On a touchscreen, pressing and holding a message opens its actions.
+  const article = useRef<HTMLElement>(null);
+  const [touchMenu, setTouchMenu] = useState<{ x: number; y: number } | null>(null);
+  const [pickerAnchor, setPickerAnchor] = useState<HTMLElement | null>(null);
+  const longPress = useLongPress(
+    useCallback(
+      (at: { x: number; y: number }) => {
+        if (!canAct) return;
+        window.getSelection()?.removeAllRanges();
+        navigator.vibrate?.(10);
+        setTouchMenu(at);
+      },
+      [canAct],
+    ),
+  );
 
   /**
    * Run a reaction or deletion. These have local echoes that the timeline
@@ -74,6 +92,7 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit }:
 
   function react(key: string) {
     setAllEmoji(false);
+    setPickerAnchor(null);
     if (!eventId) return;
     const mine = myReaction(room, eventId, key, client.getUserId()!);
     if (mine?.getId() && !mine.status) {
@@ -90,9 +109,29 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit }:
     }
   }
 
+  const quotable = !!onQuote && QUOTABLE.has(event.getContent().msgtype as string) && !event.isRedacted();
+  const editable = canEdit(event, client.getUserId());
+  function deleteMessage() {
+    if (confirm("Delete this message for everyone?"))
+      void act("Couldn't delete this message.", (txnId) => client.redactEvent(room.roomId, eventId!, txnId));
+  }
+  const body = event.getContent().body;
+  const touchItems: MenuItem[] = [
+    { label: "React…", onSelect: () => setPickerAnchor(article.current) },
+    { label: "Reply", onSelect: () => onReply(event) },
+    ...(quotable ? [{ label: "Quote", onSelect: () => onQuote!(event) }] : []),
+    ...(typeof body === "string" && body
+      ? [{ label: "Copy text", onSelect: () => void navigator.clipboard?.writeText(editableBody(event)) }]
+      : []),
+    ...(editable ? [{ label: "Edit", onSelect: () => onEdit(event) }] : []),
+    ...(own ? [{ label: "Delete", onSelect: deleteMessage, danger: true, separator: true }] : []),
+  ];
+
   const slot = memberColorSlot(room, sender, client.getUserId());
   return (
     <article
+      ref={article}
+      {...longPress}
       id={eventId ? `evt-${eventId}` : undefined}
       className={`msg ${own ? "own" : "other"} ${continuation ? "cont" : ""} ${sending ? "sending" : ""} ${failed ? "failed" : ""}`}
       style={{ ["--sender-c" as string]: `var(--avatar-${slot})` }}
@@ -164,12 +203,12 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit }:
           <button className="icon-btn" onClick={() => onReply(event)} aria-label="Reply" data-tip="Reply">
             <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M10 7L5 12l5 5M5.5 12H14a5 5 0 0 1 5 5v1" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
           </button>
-          {onQuote && QUOTABLE.has(event.getContent().msgtype as string) && !event.isRedacted() && (
-            <button className="icon-btn" onClick={() => onQuote(event)} aria-label="Quote" data-tip="Quote">
+          {quotable && (
+            <button className="icon-btn" onClick={() => onQuote!(event)} aria-label="Quote" data-tip="Quote">
               <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M5 17.5c0-4 1.2-7.3 4.5-9.5M12.5 17.5c0-4 1.2-7.3 4.5-9.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/><circle cx="7" cy="16" r="2.2" fill="currentColor"/><circle cx="14.5" cy="16" r="2.2" fill="currentColor"/></svg>
             </button>
           )}
-          {canEdit(event, client.getUserId()) && (
+          {editable && (
             <button className="icon-btn" onClick={() => onEdit(event)} aria-label="Edit" data-tip="Edit">
               <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M5 19l1-4L15.5 5.5a2.1 2.1 0 0 1 3 3L9 18l-4 1zM13.5 7.5l3 3" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
             </button>
@@ -177,10 +216,7 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit }:
           {own && (
             <button
               className="icon-btn danger"
-              onClick={() => {
-                if (confirm("Delete this message for everyone?"))
-                  void act("Couldn't delete this message.", (txnId) => client.redactEvent(room.roomId, eventId!, txnId));
-              }}
+              onClick={deleteMessage}
               aria-label="Delete"
               data-tip="Delete"
             >
@@ -197,6 +233,25 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit }:
             />
           )}
         </div>
+      )}
+      {touchMenu && (
+        <ContextMenu
+          x={touchMenu.x}
+          y={touchMenu.y}
+          label="Message actions"
+          items={touchItems}
+          onClose={() => setTouchMenu(null)}
+          returnFocus={article.current}
+        />
+      )}
+      {pickerAnchor && (
+        <EmojiPicker
+          anchor={pickerAnchor}
+          label="React with an emoji"
+          quick={QUICK_REACTIONS}
+          onPick={react}
+          onClose={() => setPickerAnchor(null)}
+        />
       )}
     </article>
   );
