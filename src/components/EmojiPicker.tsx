@@ -100,6 +100,13 @@ export function EmojiPicker({ anchor, onPick, onClose, stayOpen, returnFocus, la
     return m;
   }, [all]);
 
+  // Recently used, less any this system can't draw (kept in the stored list).
+  const shownRecent = useMemo(() => {
+    if (!all) return recent;
+    const drawable = new Set(all.flatMap((e) => [e.unicode, ...(e.skins ?? [])]));
+    return recent.filter((u) => drawable.has(u));
+  }, [all, recent]);
+
   function pick(unicode: string) {
     rememberEmoji(unicode);
     setRecent(recentEmoji());
@@ -180,7 +187,7 @@ export function EmojiPicker({ anchor, onPick, onClose, stayOpen, returnFocus, la
       </div>
       {!results && all && (
         <nav className="emoji-tabs" aria-label="Emoji categories">
-          {recent.length > 0 && (
+          {shownRecent.length > 0 && (
             <button type="button" title="Recently used" aria-label="Recently used" onClick={() => body.current?.querySelector("#emoji-recent")?.scrollIntoView()}>
               🕘
             </button>
@@ -210,10 +217,10 @@ export function EmojiPicker({ anchor, onPick, onClose, stayOpen, returnFocus, la
           )
         ) : (
           <>
-            {recent.length > 0 && (
+            {shownRecent.length > 0 && (
               <section id="emoji-recent">
                 <h4>Recently used</h4>
-                <div className="emoji-grid">{recent.map((u) => cell(u, u, `r${u}`))}</div>
+                <div className="emoji-grid">{shownRecent.map((u) => cell(u, u, `r${u}`))}</div>
               </section>
             )}
             {GROUPS.map((g) => (

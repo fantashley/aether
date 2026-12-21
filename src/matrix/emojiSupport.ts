@@ -70,14 +70,20 @@ export function canvasDrawable(): Drawable | null {
  * before the first that doesn't. Infinity when all do, or when it can't be
  * told (no canvas), so nothing is hidden then.
  */
-export function newestDrawableVersion(drawable: Drawable | null = canvasDrawable()): number {
-  if (!drawable) return Infinity;
-  let newest = 5;
-  for (const [version, emoji] of SAMPLES) {
-    const ok = drawable(emoji);
-    if (ok === null) return Infinity;
-    if (!ok) return newest;
-    newest = version;
+export function newestDrawableVersion(drawable?: Drawable | null): number {
+  // Any failure (a canvas whose pixels can't be read, say) hides nothing.
+  try {
+    const draws = drawable === undefined ? canvasDrawable() : drawable;
+    if (!draws) return Infinity;
+    let newest = 5;
+    for (const [version, emoji] of SAMPLES) {
+      const ok = draws(emoji);
+      if (ok === null) return Infinity;
+      if (!ok) return newest;
+      newest = version;
+    }
+    return Infinity;
+  } catch {
+    return Infinity;
   }
-  return Infinity;
 }

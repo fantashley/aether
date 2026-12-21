@@ -92,3 +92,21 @@ describe("quick choices", () => {
     expect(onPick).toHaveBeenCalledWith("🎉");
   });
 });
+
+describe("recently used", () => {
+  it("leaves out ones this system can't draw, keeping the rest", async () => {
+    localStorage.clear();
+    const { rememberEmoji } = await import("../matrix/emoji");
+    rememberEmoji("🎉");
+    rememberEmoji("\u{10FFFD}"); // not an emoji at all: stands in for one too new to draw
+    const anchor = document.createElement("button");
+    document.body.append(anchor);
+    render(<EmojiPicker anchor={anchor} onPick={() => {}} onClose={() => {}} />);
+    const section = await waitFor(() => {
+      const s = document.querySelector("#emoji-recent");
+      expect(s?.querySelectorAll("button").length).toBe(1);
+      return s!;
+    });
+    expect(section.textContent).toContain("🎉");
+  });
+});

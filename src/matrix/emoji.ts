@@ -38,7 +38,7 @@ interface RawEmoji {
   /** The Unicode emoji version it arrived in. */
   version?: number;
   tags?: string[];
-  skins?: { hexcode: string; unicode?: string; emoji?: string; tone?: number | number[] }[];
+  skins?: { hexcode: string; unicode?: string; emoji?: string; tone?: number | number[]; version?: number }[];
 }
 
 const charOf = (e: { unicode?: string; emoji?: string }) => e.unicode ?? e.emoji ?? "";
@@ -78,7 +78,7 @@ export function toEmoji(raw: RawEmoji[], shortcodes: Record<string, string | str
         name: e.label.toLowerCase(),
         shortcodes: (Array.isArray(codes) ? codes : codes ? [codes] : []).map((c) => c.toLowerCase()),
         tags: (e.tags ?? []).map((t) => t.toLowerCase()),
-        skins: toneVariants(e.skins),
+        skins: toneVariants(e.skins, newestVersion),
       };
     });
 }
@@ -90,16 +90,19 @@ const TONE_MODIFIERS = ["1F3FB", "1F3FC", "1F3FD", "1F3FE", "1F3FF"];
  * dark). Two-person emoji also come in mixed pairs, which are left out;
  * same-tone pairs repeat one modifier and count as that tone.
  */
-function toneVariants(skins: RawEmoji["skins"]): string[] | undefined {
+function toneVariants(skins: RawEmoji["skins"], newestVersion = Infinity): string[] | undefined {
   if (!skins) return undefined;
-  const byTone: (string | undefined)[] = [];
+  const byTone: (string | undefined)[] = [undefined, undefined, undefined, undefined, undefined];
   for (const s of skins) {
+    // A variant can be newer than its emoji: then the emoji has no tones here.
+    if ((s.version ?? 0) > newestVersion || !charOf(s)) continue;
     const mods = new Set(s.hexcode.split("-").filter((p) => TONE_MODIFIERS.includes(p)));
     if (mods.size !== 1) continue;
     const tone = TONE_MODIFIERS.indexOf([...mods][0]);
     byTone[tone] ??= charOf(s);
   }
-  return byTone.length === 5 && byTone.every(Boolean) ? (byTone as string[]) : undefined;
+  // Each of the five, checked by index (a sparse array's holes would pass every()).
+  return byTone.every((v) => typeof v === "string") ? (byTone as string[]) : undefined;
 }
 
 /**
