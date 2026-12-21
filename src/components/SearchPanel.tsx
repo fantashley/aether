@@ -13,7 +13,7 @@ export const TYPING_PAUSE_MS = 300;
 const MIN_CHARS = 2;
 
 /** Search this room's messages. */
-export function SearchPanel({ room, onClose }: { room: Room; onClose(): void }) {
+export function SearchPanel({ room, onClose, onJump }: { room: Room; onClose(): void; onJump?(eventId: string): void }) {
   const client = useClient();
   const panel = useRef<HTMLElement>(null);
   const [term, setTerm] = useState("");
@@ -124,6 +124,13 @@ export function SearchPanel({ room, onClose }: { room: Room; onClose(): void }) 
             <ul className="member-list">
               {results.hits.map((h) => (
                 <li key={h.id} className="search-hit">
+                  <button
+                    type="button"
+                    className="search-hit-jump"
+                    disabled={!onJump}
+                    onClick={() => onJump?.(h.id)}
+                    aria-label={`${senderName(room, h.sender)}, ${formatDay(h.ts)}, ${formatTime(h.ts)}: ${h.body}. Jump to this message`}
+                  >
                   <Avatar id={h.sender} name={senderName(room, h.sender)} mxc={room.getMember(h.sender)?.getMxcAvatarUrl()} size={28} slot={memberColorSlot(room, h.sender, client.getUserId())} />
                   <span className="member-text">
                     <span className="member-name">
@@ -135,6 +142,7 @@ export function SearchPanel({ room, onClose }: { room: Room; onClose(): void }) 
                     </span>
                     <span className="search-body">{h.body}</span>
                   </span>
+                  </button>
                 </li>
               ))}
             </ul>

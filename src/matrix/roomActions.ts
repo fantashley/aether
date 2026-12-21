@@ -95,10 +95,14 @@ export async function markRead(client: MatrixClient, room: Room): Promise<void> 
   if (newest) await client.sendReadReceipt(newest);
 }
 
-/** A matrix.to link to the room: by its alias if it has one, else its id with servers to join through. */
-export function roomLink(room: Room): string {
+/**
+ * A matrix.to link to the room, or to a message in it: by the room's alias
+ * if it has one, else its id with servers to join through.
+ */
+export function roomLink(room: Room, eventId?: string): string {
+  const event = eventId ? `/${encodeURIComponent(eventId)}` : "";
   const alias = room.getCanonicalAlias();
-  if (alias) return `https://matrix.to/#/${encodeURIComponent(alias)}`;
+  if (alias) return `https://matrix.to/#/${encodeURIComponent(alias)}${event}`;
   const servers = new Set<string>();
   const me = room.myUserId.split(":").slice(1).join(":");
   if (me) servers.add(me);
@@ -108,5 +112,5 @@ export function roomLink(room: Room): string {
     if (servers.size >= 3) break;
   }
   const via = [...servers].map((s) => `via=${encodeURIComponent(s)}`).join("&");
-  return `https://matrix.to/#/${encodeURIComponent(room.roomId)}${via ? `?${via}` : ""}`;
+  return `https://matrix.to/#/${encodeURIComponent(room.roomId)}${event}${via ? `?${via}` : ""}`;
 }

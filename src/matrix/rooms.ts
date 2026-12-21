@@ -52,26 +52,45 @@ const isUserId = (s: string) => isId(s, "@", /^[\x21-\x39\x3B-\x7E]+$/);
 const isAlias = (s: string) => isId(s, "#", /^[^:\s]+$/);
 const isRoomId = (s: string) => isId(s, "!", /^[A-Za-z0-9._~+/=-]+$/, true);
 
-/** A matrix.to link's target ("#/…") and its via servers, if `input` is one. */
-function fromMatrixTo(input: string): { target: string; via: string[] } | null {
+/** A matrix.to link's target ("#/…"), any event in it, and its via servers, if `input` is one. */
+function fromMatrixTo(input: string): { target: string; eventId?: string; via: string[] } | null {
   let url: URL;
   try {
     url = new URL(input);
   } catch {
     return null;
   }
-  if (url.protocol !== "https:" || url.hostname !== "matrix.to" || !url.hash.startsWith("#/")) return null;
+  if (url.protocol !== "https:" || url.hostname !== "matrix.to" || url.pathname !== "/" || !url.hash.startsWith("#/")) return null;
   const [path, query = ""] = url.hash.slice(2).split("?");
   let target: string;
+  let eventId: string | undefined;
   try {
-    target = decodeURIComponent(path.split("/")[0]);
+    const parts = path.split("/");
+    // A target, and at most an event in it.
+    if (parts.length > 2) return null;
+    const [first, second] = parts;
+    target = decodeURIComponent(first);
+    if (second) eventId = decodeURIComponent(second);
   } catch {
     return null; // A broken escape (or one typed half-way).
   }
+  if (eventId !== undefined && !/^\$[^\s]+$/.test(eventId)) return null;
   const via = new URLSearchParams(query).getAll("via");
   // A link that names servers wrongly is refused, not quietly trimmed.
   if (!via.every(isServerName)) return null;
-  return { target, via };
+  return { target, eventId, via };
+}
+
+/**
+ * A matrix.to link to a room, or to a message in one: the room's alias or
+ * ID, the message's event ID if any, and servers to join through. Null if
+ * `href` isn't such a link.
+ */
+export function parseMatrixLink(href: string): { idOrAlias: string; eventId?: string; via: string[] } | null {
+  if (!href.startsWith("https://matrix.to/")) return null;
+  const t = fromMatrixTo(href);
+  if (!t || (!isAlias(t.target) && !isRoomId(t.target))) return null;
+  return { idOrAlias: t.target, eventId: t.eventId, via: t.via };
 }
 
 /** A matrix.to link, or what was typed if it isn't one; null for a matrix.to link that's broken. */

@@ -13,12 +13,26 @@ import { Composer } from "./Composer";
 import { MembersPanel } from "./MembersPanel";
 import { RoomSettingsPanel } from "./RoomSettingsPanel";
 import { SearchPanel } from "./SearchPanel";
+import { joinedRoomFor, useNavigate } from "./navigate";
+import { parseMatrixLink } from "../matrix/rooms";
 import { encryptionUnavailable } from "../matrix/crypto";
 import { ErrorBoundary } from "./ErrorBoundary";
 
 const GROUP_WINDOW_MS = 5 * 60_000;
 
-export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
+export function RoomView({
+  room,
+  onBack,
+  target,
+  onTargetTaken,
+}: {
+  room: Room;
+  onBack(): void;
+  /** A message to jump to (from a link); `n` tells one request from the next. */
+  target?: { eventId: string; n: number } | null;
+  /** Called once the jump to `target` has started, so it's never replayed. */
+  onTargetTaken?(): void;
+}) {
   const client = useClient();
   useRoomNames();
   const name = roomDisplayName(client, room);
@@ -60,7 +74,9 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
   const [landing, setLanding] = useState<string | null>(null);
   const [jumpMenu, setJumpMenu] = useState<{ x: number; y: number; from: HTMLElement } | null>(null);
   const [pickingDate, setPickingDate] = useState(false);
-  const [jumping, setJumping] = useState(false);
+  // Opened at a message: jumping from the first render, so nothing is
+  // marked read in the live view shown while it loads.
+  const [jumping, setJumping] = useState(!!target);
   const [jumpError, setJumpError] = useState<string | null>(null);
   const typing = useTypingMembers(client, room);
   const [replyTo, setReplyTo] = useState<MatrixEvent | null>(null);
@@ -179,15 +195,19 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
     noteAnchor();
   }, [events, noteAnchor]);
 
-  const jumpTo = useCallback(
-    async (ts: number) => {
+  /**
+   * Jump to the event `find` gives (null: the latest), loading the history
+   * around it. `failure` is shown if it can't be found or loaded.
+   */
+  const jump = useCallback(
+    async (find: () => Promise<string | null>, failure: string) => {
       const gen = ++jumpGen.current;
       setJumpMenu(null);
       setPickingDate(false);
       setJumpError(null);
       setJumping(true);
       try {
-        const id = await eventAt(client, room, ts);
+        const id = await find();
         if (gen !== jumpGen.current) return;
         // A view of its own, so a slower earlier jump never touches the one shown.
         const v = id ? newView(client, room) : liveView(client, room);
@@ -210,12 +230,46 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
         // Nothing since then: the latest messages are the closest.
         else requestAnimationFrame(() => scroller.current?.scrollTo({ top: 0 }));
       } catch {
-        if (gen === jumpGen.current) setJumpError("Couldn't jump to that date.");
+        if (gen === jumpGen.current) setJumpError(failure);
       } finally {
         if (gen === jumpGen.current) setJumping(false);
       }
     },
     [client, room],
+  );
+  const jumpTo = useCallback(
+    (ts: number) => jump(() => eventAt(client, room, ts), "Couldn't jump to that date."),
+    [client, room, jump],
+  );
+  // To a message: loading its context fails if it isn't in this room or
+  // can't be seen.
+  const jumpToEvent = useCallback(
+    (eventId: string) => jump(async () => eventId, "Couldn't find that message."),
+    [jump],
+  );
+  useEffect(() => {
+    if (!target) return;
+    void jumpToEvent(target.eventId);
+    onTargetTaken?.();
+    // Each request once (n), not again when the callback changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [target?.n]);
+
+  // Links to rooms we're in, or to messages in them, open here rather than
+  // at matrix.to.
+  const navigate = useNavigate();
+  const followLink = useCallback(
+    (e: React.MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const a = (e.target as Element).closest?.("a[href]");
+      const link = a && parseMatrixLink(a.getAttribute("href")!);
+      const to = link && joinedRoomFor(client, link.idOrAlias);
+      if (!link || !to) return;
+      e.preventDefault();
+      if (to.roomId === room.roomId && link.eventId) void jumpToEvent(link.eventId);
+      else navigate({ roomId: to.roomId, eventId: link.eventId });
+    },
+    [client, room, navigate, jumpToEvent],
   );
 
   const jumpToLatest = useCallback(() => {
@@ -270,7 +324,8 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
 
   // Read receipt for the newest real event, but only once it has actually
   // been seen: window visible and focused, and the timeline scrolled to the bottom.
-  const newest = !atPresent ? undefined : [...events].reverse().find((e) => e.getId() && !e.getId()!.startsWith("~") && !e.status);
+  // Not while a jump loads: the view on screen is about to be replaced.
+  const newest = !atPresent || jumping ? undefined : [...events].reverse().find((e) => e.getId() && !e.getId()!.startsWith("~") && !e.status);
   const lastReceipt = useRef<string | null>(null);
   const markRead = useCallback(() => {
     if (!newest || newest.getSender() === client.getUserId()) return;
@@ -454,7 +509,16 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
         )}
       </header>
       {showSettings && joined && <RoomSettingsPanel room={room} onClose={closeSettings} />}
-      {showSearch && joined && <SearchPanel room={room} onClose={closeSearch} />}
+      {showSearch && joined && (
+        <SearchPanel
+          room={room}
+          onClose={closeSearch}
+          onJump={(id) => {
+            closeSearch();
+            void jumpToEvent(id);
+          }}
+        />
+      )}
       {/* Only members may read the member list (an invite shows stripped state alone). */}
       {showPeople && joined && <MembersPanel room={room} onClose={closePeople} />}
 
@@ -489,7 +553,7 @@ export function RoomView({ room, onBack }: { room: Room; onBack(): void }) {
       )}
 
       <div className="timeline-scroller" ref={scroller} onScroll={onScroll}>
-        <div className="timeline">
+        <div className="timeline" onClick={followLink}>
           {loadingOlder && <div className="state-line">Loading earlier messages…</div>}
           {olderFailed && !loadingOlder && (
             <div className="state-line" role="alert">

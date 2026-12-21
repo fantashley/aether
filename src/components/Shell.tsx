@@ -7,6 +7,7 @@ import { useClient, useRoomList, useSyncState } from "../matrix/hooks";
 import { Splash } from "../App";
 import { Sidebar } from "./Sidebar";
 import { RoomView } from "./RoomView";
+import { NavigateContext, type Target } from "./navigate";
 import { AppearancePanel } from "./AppearancePanel";
 import { SecurityBanner } from "./Security";
 import { SidebarResizer, useSidebarWidth } from "./SidebarResizer";
@@ -21,7 +22,16 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
   const { roomId, setRoomId, room, space, chooseSpace } = useSelection(client);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [sidebarWidth, setSidebarWidth, sidebarMax] = useSidebarWidth();
-
+  // A message to jump to in a room being opened (from a link, say); each
+  // request is new, even for the same message.
+  const [target, setTarget] = useState<{ roomId: string; eventId: string; n: number } | null>(null);
+  const navigate = useCallback(
+    (t: Target) => {
+      setRoomId(t.roomId);
+      setTarget(t.eventId ? { roomId: t.roomId, eventId: t.eventId, n: Date.now() } : null);
+    },
+    [setRoomId],
+  );
 
   // Notifications skip the room on screen; clicking one opens its room.
   const viewing = useRef(roomId);
@@ -66,7 +76,15 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
       <main className="stage">
         {sync === SyncState.Reconnecting && <div className="banner">Connection lost. Reconnecting…</div>}
         {room ? (
-          <RoomView key={room.roomId} room={room} onBack={() => setRoomId(null)} />
+          <NavigateContext.Provider value={navigate}>
+            <RoomView
+              key={room.roomId}
+              room={room}
+              onBack={() => setRoomId(null)}
+              target={target?.roomId === room.roomId ? target : null}
+              onTargetTaken={() => setTarget(null)}
+            />
+          </NavigateContext.Provider>
         ) : (
           <div className="empty-stage">
             <p>Pick a conversation from the list to start reading.</p>

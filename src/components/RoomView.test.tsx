@@ -3,10 +3,19 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { EventEmitter } from "events";
 import type { MatrixClient, MatrixEvent, Room } from "matrix-js-sdk";
 import { ClientContext } from "../matrix/hooks";
+import { NavigateContext, type Target } from "./navigate";
 
 // The room view's children aren't under test: messages are bare rows.
 vi.mock("./Message", () => ({
-  Message: ({ event }: { event: MatrixEvent }) => <article id={`evt-${event.getId()}`}>{event.getId()}</article>,
+  Message: ({ event }: { event: MatrixEvent }) => {
+    const link = (event.getContent() as { link?: string }).link;
+    return (
+      <article id={`evt-${event.getId()}`}>
+        {event.getId()}
+        {link && <a href={link}>a link</a>}
+      </article>
+    );
+  },
 }));
 vi.mock("./Composer", () => ({ Composer: () => null }));
 vi.mock("./Avatar", () => ({ RoomAvatar: () => null }));
@@ -46,10 +55,10 @@ const { lookups, windows, next, released, roomListeners, FakeWindow, msg, lenien
   // arriving (the SDK giving up, its token moving on); "caught-up": the
   // server says nothing follows (its token stays). `hold`: its load waits
   // until released.
-  const next: { forward: MatrixEvent[][] | null | "caught-up"; hold: boolean } = { forward: [], hold: false };
+  const next: { forward: MatrixEvent[][] | null | "caught-up"; hold: boolean; live?: MatrixEvent[] } = { forward: [], hold: false };
   const released: (() => void)[] = [];
   const roomListeners: unknown[] = [];
-  const liveEvents = () => [msg("$live1"), msg("$live2")];
+  const liveEvents = () => next.live ?? [msg("$live1"), msg("$live2")];
   class FakeWindow {
     events: MatrixEvent[] = [];
     forward: MatrixEvent[][] | null | "caught-up" = [];
@@ -106,8 +115,16 @@ vi.mock("matrix-js-sdk", async (actual) => ({ ...(await actual<typeof import("ma
 const { RoomView } = await import("./RoomView");
 
 const live = [msg("$live1"), msg("$live2")];
+// A message holding a link (the fake Message renders it).
+const linking = (href: string) => {
+  const e = msg("$linker");
+  (e as unknown as { getContent(): unknown }).getContent = () => ({ msgtype: "m.text", body: href, link: href });
+  return e;
+};
 const room = lenient({
   roomId: "!r",
+  getCanonicalAlias: () => null,
+  getAltAliases: () => [],
   getLiveTimeline: () => ({ getEvents: () => live, getPaginationToken: () => null }),
   getUnfilteredTimelineSet: () => ({
     getTimelineForEvent: (id: string) => {
@@ -126,8 +143,11 @@ const room = lenient({
   currentState: { getStateEvents: () => undefined },
   relations: { getChildEventsForEvent: () => undefined },
 }) as unknown as Room;
+const other = lenient({ roomId: "!other:hs", getMyMembership: () => "join", getCanonicalAlias: () => "#other:hs", getAltAliases: () => [] }) as unknown as Room;
 const client = Object.assign(new EventEmitter(), {
   getUserId: () => "@me:hs",
+  getRoom: (id: string) => (id === "!r" ? room : id === "!other:hs" ? other : null),
+  getRooms: () => [room, other],
   sendReadReceipt: vi.fn(async () => ({})),
 }) as unknown as MatrixClient;
 
@@ -136,6 +156,7 @@ beforeEach(() => {
   windows.length = 0;
   next.forward = [[msg("$more")]];
   next.hold = false;
+  next.live = undefined;
   released.length = 0;
   roomListeners.length = 0;
   Element.prototype.scrollIntoView = vi.fn();
@@ -147,12 +168,16 @@ afterEach(cleanup);
 function show() {
   showWith();
 }
-function showWith() {
-  return render(
+function showWith(props: { target?: { eventId: string; n: number } | null; navigate?: (t: Target) => void; onTargetTaken?: () => void } = {}) {
+  const tree = (p: typeof props) => (
     <ClientContext.Provider value={client}>
-      <RoomView room={room} onBack={() => {}} />
-    </ClientContext.Provider>,
+      <NavigateContext.Provider value={p.navigate ?? (() => {})}>
+        <RoomView room={room} onBack={() => {}} target={p.target} onTargetTaken={p.onTargetTaken} />
+      </NavigateContext.Provider>
+    </ClientContext.Provider>
   );
+  const r = render(tree(props));
+  return { ...r, rerenderWith: (p: typeof props) => r.rerender(tree(p)) };
 }
 
 async function jumpVia(label: string) {
@@ -301,5 +326,68 @@ describe("jumping to a date", () => {
     // Only for the live timeline's newest, never for an event in history.
     const ids = (client.sendReadReceipt as ReturnType<typeof vi.fn>).mock.calls.map(([e]) => (e as MatrixEvent).getId());
     expect(ids.every((id) => id === "$live2")).toBe(true);
+  });
+});
+
+describe("links to messages", () => {
+  beforeEach(() => {
+    next.forward = null; // a jump stays in history
+  });
+
+  it("jumps to the message a link opened the room at, and again for a new request", async () => {
+    const taken = vi.fn();
+    const { rerenderWith } = showWith({ target: { eventId: "$linked", n: 1 }, onTargetTaken: taken });
+    await flush();
+    // Taken once, so reopening the room later doesn't jump again.
+    expect(taken).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("$linked")).toBeTruthy();
+    expect(screen.queryByText("$live1")).toBeNull();
+    fireEvent.click(latestButton()!);
+    await flush();
+    expect(screen.getByText("$live1")).toBeTruthy();
+    rerenderWith({ target: { eventId: "$again", n: 2 } });
+    await flush();
+    expect(screen.getByText("$again")).toBeTruthy();
+  });
+
+  it("marks nothing read in the live view shown while a link's message loads", async () => {
+    next.hold = true;
+    (client.sendReadReceipt as ReturnType<typeof vi.fn>).mockClear();
+    showWith({ target: { eventId: "$old", n: 1 } });
+    window.dispatchEvent(new Event("focus"));
+    await flush();
+    expect(client.sendReadReceipt).not.toHaveBeenCalled();
+    await act(async () => released[0]());
+    await flush();
+    expect(screen.getByText("$old")).toBeTruthy();
+    expect(client.sendReadReceipt).not.toHaveBeenCalled();
+  });
+
+  it("follows a link to a message here in place, and to another room we're in through the app", async () => {
+    const navigate = vi.fn();
+    next.live = [msg("$live1"), linking("https://matrix.to/#/!r/$here")];
+    showWith({ navigate });
+    fireEvent.click(screen.getByText("a link"));
+    await flush();
+    expect(screen.getByText("$here")).toBeTruthy();
+    expect(navigate).not.toHaveBeenCalled();
+
+    cleanup();
+    next.live = [msg("$live1"), linking("https://matrix.to/#/%23other%3Ahs/%24there")];
+    showWith({ navigate });
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+    screen.getByText("a link").dispatchEvent(click);
+    expect(click.defaultPrevented).toBe(true);
+    expect(navigate).toHaveBeenCalledWith({ roomId: "!other:hs", eventId: "$there" });
+  });
+
+  it("leaves links to rooms we're not in, and other links, to the browser", () => {
+    const navigate = vi.fn();
+    next.live = [linking("https://matrix.to/#/!elsewhere:hs/$x")];
+    showWith({ navigate });
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+    screen.getByText("a link").dispatchEvent(click);
+    expect(click.defaultPrevented).toBe(false);
+    expect(navigate).not.toHaveBeenCalled();
   });
 });
