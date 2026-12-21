@@ -1,0 +1,221 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { createPortal } from "react-dom";
+import {
+  GROUPS,
+  loadEmoji,
+  recentEmoji,
+  rememberEmoji,
+  savedTone,
+  saveTone,
+  searchEmoji,
+  withSkin,
+  type Emoji,
+} from "../matrix/emoji";
+
+const TONES = ["✋", "✋🏻", "✋🏼", "✋🏽", "✋🏾", "✋🏿"];
+const WIDTH = 344;
+const HEIGHT = 420;
+
+interface Props {
+  /** The button it opened from: the picker sits beside it, inside the window. */
+  anchor: HTMLElement;
+  onPick(unicode: string): void;
+  onClose(): void;
+  /** Stay open after a pick (for typing several into a message). */
+  stayOpen?: boolean;
+  label?: string;
+}
+
+/** Every emoji, searchable by name, tag or :shortcode:, with recent ones first and a skin tone. */
+export function EmojiPicker({ anchor, onPick, onClose, stayOpen, label = "Emoji" }: Props) {
+  const [all, setAll] = useState<Emoji[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [query, setQuery] = useState("");
+  const [tone, setTone] = useState(savedTone);
+  const [recent, setRecent] = useState(recentEmoji);
+  const [hovered, setHovered] = useState<string | null>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let live = true;
+    setFailed(false);
+    loadEmoji().then(
+      (e) => live && setAll(e),
+      () => live && setFailed(true),
+    );
+    return () => {
+      live = false;
+    };
+  }, [attempt]);
+
+  // Beside the anchor: above it if there's room, else below; inside the window.
+  useLayoutEffect(() => {
+    const place = () => {
+      const r = anchor.getBoundingClientRect();
+      const w = Math.min(WIDTH, window.innerWidth - 16);
+      const h = Math.min(HEIGHT, window.innerHeight - 16);
+      const left = Math.min(Math.max(8, r.right - w), window.innerWidth - w - 8);
+      const top = r.top - h - 6 >= 8 ? r.top - h - 6 : Math.min(r.bottom + 6, window.innerHeight - h - 8);
+      setPos({ left, top: Math.max(8, top) });
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [anchor]);
+
+  // Close on Escape, or a click outside (the anchor toggles it itself).
+  useEffect(() => {
+    search.current?.focus();
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Node;
+      if (!box.current?.contains(t) && !anchor.contains(t)) onClose();
+    };
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onClose();
+        anchor.focus();
+      }
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("keydown", onKey, true);
+    };
+  }, [anchor, onClose]);
+
+  const results = useMemo(() => (all && query.trim() ? searchEmoji(all, query) : null), [all, query]);
+  const byGroup = useMemo(() => {
+    const m = new Map<number, Emoji[]>();
+    for (const e of all ?? []) m.set(e.group, [...(m.get(e.group) ?? []), e]);
+    return m;
+  }, [all]);
+
+  function pick(unicode: string) {
+    rememberEmoji(unicode);
+    setRecent(recentEmoji());
+    onPick(unicode);
+    if (!stayOpen) onClose();
+  }
+
+  function onSearchKey(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "Enter" && results?.[0]) {
+      e.preventDefault();
+      pick(withSkin(results[0], tone));
+    }
+  }
+
+  const cell = (unicode: string, name: string, key: string) => (
+    <button
+      key={key}
+      type="button"
+      className="emoji-cell"
+      onClick={() => pick(unicode)}
+      onMouseEnter={() => setHovered(name)}
+      onFocus={() => setHovered(name)}
+      aria-label={name}
+      title={name}
+    >
+      {unicode}
+    </button>
+  );
+  const grid = (list: Emoji[]) => list.map((e) => cell(withSkin(e, tone), e.label, e.unicode));
+
+  if (!pos) return null;
+  return createPortal(
+    <div
+      ref={box}
+      className="emoji-picker"
+      role="dialog"
+      aria-label={label}
+      style={{ left: pos.left, top: pos.top, width: Math.min(WIDTH, window.innerWidth - 16), height: Math.min(HEIGHT, window.innerHeight - 16) }}
+    >
+      <div className="emoji-top">
+        <input
+          ref={search}
+          type="search"
+          className="search"
+          placeholder="Search emoji"
+          aria-label="Search emoji"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={onSearchKey}
+        />
+        <div className="emoji-tones" role="radiogroup" aria-label="Skin tone">
+          {TONES.map((t, i) => (
+            <button
+              key={t}
+              type="button"
+              role="radio"
+              aria-checked={tone === i}
+              aria-label={i === 0 ? "Default skin tone" : `Skin tone ${i}`}
+              className={tone === i ? "active" : ""}
+              onClick={() => {
+                setTone(i);
+                saveTone(i);
+              }}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+      </div>
+      {!results && all && (
+        <nav className="emoji-tabs" aria-label="Emoji categories">
+          {recent.length > 0 && (
+            <button type="button" title="Recently used" aria-label="Recently used" onClick={() => body.current?.querySelector("#emoji-recent")?.scrollIntoView()}>
+              🕘
+            </button>
+          )}
+          {GROUPS.map((g) => (
+            <button key={g.id} type="button" title={g.name} aria-label={g.name} onClick={() => body.current?.querySelector(`#emoji-g${g.id}`)?.scrollIntoView()}>
+              {g.icon}
+            </button>
+          ))}
+        </nav>
+      )}
+      <div className="emoji-body" ref={body}>
+        {failed ? (
+          <p className="muted">
+            Couldn't load emoji.{" "}
+            <button className="btn-link" onClick={() => setAttempt((n) => n + 1)}>
+              Try again
+            </button>
+          </p>
+        ) : !all ? (
+          <p className="muted">Loading emoji…</p>
+        ) : results ? (
+          results.length ? (
+            <div className="emoji-grid">{grid(results)}</div>
+          ) : (
+            <p className="muted">No emoji match “{query.trim()}”.</p>
+          )
+        ) : (
+          <>
+            {recent.length > 0 && (
+              <section id="emoji-recent">
+                <h4>Recently used</h4>
+                <div className="emoji-grid">{recent.map((u) => cell(u, u, `r${u}`))}</div>
+              </section>
+            )}
+            {GROUPS.map((g) => (
+              <section key={g.id} id={`emoji-g${g.id}`}>
+                <h4>{g.name}</h4>
+                <div className="emoji-grid">{grid(byGroup.get(g.id) ?? [])}</div>
+              </section>
+            ))}
+          </>
+        )}
+      </div>
+      <div className="emoji-foot" aria-hidden>
+        {hovered ?? " "}
+      </div>
+    </div>,
+    document.body,
+  );
+}

@@ -1,0 +1,56 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { EmojiPicker } from "./EmojiPicker";
+
+afterEach(cleanup);
+beforeEach(() => localStorage.clear());
+
+function open(props: { stayOpen?: boolean } = {}) {
+  const anchor = document.createElement("button");
+  document.body.append(anchor);
+  const onPick = vi.fn();
+  const onClose = vi.fn();
+  render(<EmojiPicker anchor={anchor} onPick={onPick} onClose={onClose} {...props} />);
+  return { anchor, onPick, onClose };
+}
+
+describe("emoji picker", () => {
+  it("loads every emoji, and picks one", async () => {
+    const { onPick, onClose } = open();
+    // The real data set: well over a thousand.
+    await waitFor(() => expect(screen.getAllByRole("button", { name: /./ }).length).toBeGreaterThan(1500));
+    fireEvent.click(screen.getByRole("button", { name: "red heart" }));
+    expect(onPick).toHaveBeenCalledWith("❤️");
+    expect(onClose).toHaveBeenCalled();
+    expect(JSON.parse(localStorage.getItem("aether.emoji.recent")!)).toEqual(["❤️"]);
+  });
+
+  it("finds by search, and Enter picks the best match", async () => {
+    const { onPick } = open({ stayOpen: true });
+    await waitFor(() => screen.getByRole("button", { name: "red heart" }));
+    const search = screen.getByRole("searchbox", { name: "Search emoji" });
+    fireEvent.change(search, { target: { value: ":thumbsup:" } });
+    expect(screen.getByRole("button", { name: "thumbs up" })).toBeTruthy();
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(onPick).toHaveBeenCalledWith("👍");
+  });
+
+  it("uses the chosen skin tone, and remembers it", async () => {
+    const { onPick } = open({ stayOpen: true });
+    await waitFor(() => screen.getByRole("button", { name: "waving hand" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Skin tone 5" }));
+    fireEvent.click(screen.getByRole("button", { name: "waving hand" }));
+    expect(onPick).toHaveBeenCalledWith("👋🏿");
+    expect(localStorage.getItem("aether.emoji.tone")).toBe("5");
+  });
+
+  it("closes on Escape or a click outside, but not on its own button", async () => {
+    const { anchor, onClose } = open();
+    fireEvent.pointerDown(anchor);
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.pointerDown(document.body);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+});

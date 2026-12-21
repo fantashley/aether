@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { EmojiPicker } from "./EmojiPicker";
 import { EventStatus, EventType, MsgType, RelationType, type MatrixEvent, type Room } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
 import { downloadMxc, encryptedFileOf, useMxcMedia, type MediaSource } from "../matrix/media";
@@ -30,6 +31,8 @@ interface Props {
 export function Message({ room, event, continuation, onReply, onEdit }: Props) {
   const client = useClient();
   const [picking, setPicking] = useState(false);
+  const moreButton = useRef<HTMLButtonElement>(null);
+  const [allEmoji, setAllEmoji] = useState(false);
   const sender = event.getSender() ?? "";
   const own = sender === client.getUserId();
   const member = room.getMember(sender);
@@ -68,6 +71,7 @@ export function Message({ room, event, continuation, onReply, onEdit }: Props) {
 
   function react(key: string) {
     setPicking(false);
+    setAllEmoji(false);
     if (!eventId) return;
     const mine = myReaction(room, eventId, key, client.getUserId()!);
     if (mine?.getId() && !mine.status) {
@@ -174,7 +178,25 @@ export function Message({ room, event, continuation, onReply, onEdit }: Props) {
                   {r}
                 </button>
               ))}
+              <button
+                ref={moreButton}
+                className="quick-more"
+                onClick={() => setAllEmoji((o) => !o)}
+                aria-label="All emoji"
+                title="All emoji"
+                aria-expanded={allEmoji}
+              >
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><circle cx="6" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="18" cy="12" r="1.6" fill="currentColor"/></svg>
+              </button>
             </div>
+          )}
+          {picking && allEmoji && moreButton.current && (
+            <EmojiPicker
+              anchor={moreButton.current}
+              label="React with an emoji"
+              onPick={react}
+              onClose={() => setAllEmoji(false)}
+            />
           )}
         </div>
       )}

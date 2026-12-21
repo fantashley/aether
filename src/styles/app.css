@@ -345,3 +345,41 @@ body.resizing { cursor: col-resize; user-select: none; }
 
 .search-hit { display: flex; align-items: flex-start; gap: 10px; padding: 8px 4px; border-radius: var(--radius-sm); }
 .search-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* ---- emoji picker ------------------------------------------------------- */
+
+.emoji-picker {
+  position: fixed; z-index: 30;
+  display: flex; flex-direction: column;
+  background: var(--bg-elev); border: 1px solid var(--line);
+  border-radius: var(--radius-md); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.28);
+  overflow: hidden; animation: fade 120ms ease-out;
+}
+.emoji-top { display: grid; gap: 8px; padding: 10px 10px 6px; }
+.emoji-tones { display: flex; gap: 2px; }
+.emoji-tones button, .emoji-tabs button {
+  border: 0; background: none; border-radius: var(--radius-sm);
+  font-size: 18px; width: 30px; height: 30px; cursor: pointer;
+}
+.emoji-tones button.active { background: var(--surface-hover); outline: 1px solid var(--accent); }
+.emoji-tabs { display: flex; justify-content: space-between; padding: 0 8px 4px; border-bottom: 1px solid var(--line); }
+.emoji-tabs button:hover, .emoji-tones button:hover { background: var(--surface-hover); }
+.emoji-body {
+  flex: 1; overflow-y: auto; padding: 4px 8px 8px;
+  scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: transparent transparent;
+}
+.emoji-body:hover { scrollbar-color: color-mix(in srgb, var(--text-muted) 45%, transparent) transparent; }
+.emoji-body h4 {
+  position: sticky; top: 0; margin: 0; padding: 8px 2px 4px; background: var(--bg-elev);
+  font-size: 12px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em;
+}
+.emoji-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(36px, 1fr)); }
+.emoji-cell {
+  border: 0; background: none; border-radius: var(--radius-sm);
+  font-size: 24px; line-height: 1; height: 38px; cursor: pointer;
+}
+.emoji-cell:hover, .emoji-cell:focus-visible { background: var(--surface-hover); outline: none; }
+.emoji-foot {
+  padding: 6px 12px; border-top: 1px solid var(--line); font-size: 13px; color: var(--text-muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 1.4em;
+}

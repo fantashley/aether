@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
+import { EmojiPicker } from "./EmojiPicker";
 import { MsgType, type MatrixEvent, type Room } from "matrix-js-sdk";
 import type { RoomMessageEventContent } from "matrix-js-sdk/lib/@types/events";
 import { useClient } from "../matrix/hooks";
@@ -24,6 +25,10 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
   const input = useRef<HTMLTextAreaElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const typingSent = useRef(0);
+  const emojiButton = useRef<HTMLButtonElement>(null);
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  // Where the caret was when focus left the text box for the picker.
+  const caret = useRef<{ start: number; end: number } | null>(null);
 
   useEffect(() => {
     if (replyTo) input.current?.focus();
@@ -120,6 +125,17 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
       typingSent.current = 0;
       client.sendTyping(room.roomId, false, 0).catch(() => {});
     }
+  }
+
+  /** Put an emoji where the caret was (or at the end), leaving the caret after it. */
+  function insertEmoji(emoji: string) {
+    const box = input.current;
+    const at = caret.current ?? { start: text.length, end: text.length };
+    const next = text.slice(0, at.start) + emoji + text.slice(at.end);
+    const after = at.start + emoji.length;
+    caret.current = { start: after, end: after };
+    setText(next);
+    requestAnimationFrame(() => box?.setSelectionRange(after, after));
   }
 
   function onChange(e: ChangeEvent<HTMLTextAreaElement>) {
@@ -220,10 +236,35 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
           value={text}
           onChange={onChange}
           onKeyDown={onKeyDown}
-          onBlur={stopTyping}
+          onBlur={(e) => {
+            caret.current = { start: e.target.selectionStart, end: e.target.selectionEnd };
+            stopTyping();
+          }}
           placeholder={`Message ${room.name}`}
           aria-label={`Message ${room.name}`}
         />
+        <button
+          ref={emojiButton}
+          className="icon-btn"
+          onClick={() => setEmojiOpen((o) => !o)}
+          aria-label="Emoji"
+          title="Emoji"
+          aria-expanded={emojiOpen}
+        >
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" strokeWidth="1.8"/><path d="M8.5 14a4 4 0 0 0 7 0" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/><circle cx="9.3" cy="10" r="1.1" fill="currentColor"/><circle cx="14.7" cy="10" r="1.1" fill="currentColor"/></svg>
+        </button>
+        {emojiOpen && emojiButton.current && (
+          <EmojiPicker
+            anchor={emojiButton.current}
+            stayOpen
+            label="Insert emoji"
+            onPick={insertEmoji}
+            onClose={() => {
+              setEmojiOpen(false);
+              input.current?.focus();
+            }}
+          />
+        )}
         <button
           className="send-btn"
           onClick={() => void (editing ? saveEdit(editing) : send())}
