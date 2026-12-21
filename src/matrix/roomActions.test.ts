@@ -142,4 +142,9 @@ describe("room links", () => {
   it("otherwise links the id, with up to three servers to join through", () => {
     expect(roomLink(room())).toBe("https://matrix.to/#/!abc%3Ahs.one?via=hs.one&via=hs.two&via=hs.three");
   });
+
+  it("links a message after the room", () => {
+    expect(roomLink(room({ getCanonicalAlias: () => "#lounge:hs.one" }), "$ev:hs.one")).toBe("https://matrix.to/#/%23lounge%3Ahs.one/%24ev%3Ahs.one");
+    expect(roomLink(room(), "$ev")).toBe("https://matrix.to/#/!abc%3Ahs.one/%24ev?via=hs.one&via=hs.two&via=hs.three");
+  });
 });

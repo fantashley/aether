@@ -343,7 +343,13 @@ body.resizing { cursor: col-resize; user-select: none; }
 
 /* ---- search ------------------------------------------------------------- */
 
-.search-hit { display: flex; align-items: flex-start; gap: 10px; padding: 8px 4px; border-radius: var(--radius-sm); }
+.search-hit { display: block; }
+.search-hit-jump {
+  display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 8px 4px;
+  border: 0; border-radius: var(--radius-sm); background: none; color: inherit; font: inherit; text-align: left;
+}
+.search-hit-jump:not(:disabled) { cursor: pointer; }
+.search-hit-jump:not(:disabled):hover { background: var(--surface); }
 .search-body { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* ---- emoji picker ------------------------------------------------------- */

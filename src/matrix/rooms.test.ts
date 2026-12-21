@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { MatrixClient } from "matrix-js-sdk";
-import { createRoom, existingDm, joinByAddress, parseRoomAddress, parseUserId, startDm, StartError } from "./rooms";
+import { createRoom, existingDm, joinByAddress, parseMatrixLink, parseRoomAddress, parseUserId, startDm, StartError } from "./rooms";
 
 describe("reading what people type", () => {
   it("takes user IDs and matrix.to links to them", () => {
@@ -180,5 +180,23 @@ describe("rooms", () => {
     expect(f.client.joinRoom).toHaveBeenLastCalledWith("!abc:hs", { viaServers: ["hs"] });
     expect(await joinByAddress(f.client, "#lounge:hs")).toBe("!joined:hs");
     await expect(joinByAddress(f.client, "lounge")).rejects.toBeInstanceOf(StartError);
+  });
+});
+
+describe("matrix.to links in messages", () => {
+  it("reads a room, a message in it, and its via servers", () => {
+    expect(parseMatrixLink("https://matrix.to/#/!abc:example.org/$ev123?via=a.org")).toEqual({ idOrAlias: "!abc:example.org", eventId: "$ev123", via: ["a.org"] });
+    expect(parseMatrixLink("https://matrix.to/#/%23lounge%3Aexample.org/%24ev%3Aexample.org")).toEqual({
+      idOrAlias: "#lounge:example.org",
+      eventId: "$ev:example.org",
+      via: [],
+    });
+    expect(parseMatrixLink("https://matrix.to/#/%23lounge%3Aexample.org")).toEqual({ idOrAlias: "#lounge:example.org", eventId: undefined, via: [] });
+  });
+
+  it("refuses other links, people, and a second part that isn't an event", () => {
+    expect(parseMatrixLink("https://example.org/#/!abc:example.org")).toBeNull();
+    expect(parseMatrixLink("https://matrix.to/#/@bob:example.org")).toBeNull();
+    expect(parseMatrixLink("https://matrix.to/#/!abc:example.org/notanevent")).toBeNull();
   });
 });

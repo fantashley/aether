@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEv
 import { EmojiPicker } from "./EmojiPicker";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { useLongPress } from "./useLongPress";
+import { roomLink } from "../matrix/roomActions";
 import { EventStatus, EventType, MsgType, RelationType, type MatrixEvent, type Room } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
 import { downloadMxc, encryptedFileOf, useMxcMedia, type MediaSource } from "../matrix/media";
@@ -115,6 +116,21 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit }:
     if (confirm("Delete this message for everyone?"))
       void act("Couldn't delete this message.", (txnId) => client.redactEvent(room.roomId, eventId!, txnId));
   }
+  // A matrix.to link to this message, copied; the button says so for a moment.
+  const [copied, setCopied] = useState(false);
+  const copiedTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(copiedTimer.current), []);
+  function copyLink() {
+    if (!eventId) return;
+    void navigator.clipboard?.writeText(roomLink(room, eventId)).then(
+      () => {
+        setCopied(true);
+        window.clearTimeout(copiedTimer.current);
+        copiedTimer.current = window.setTimeout(() => setCopied(false), 1500);
+      },
+      () => setActionError({ text: "Couldn't copy the link.", retry: copyLink }),
+    );
+  }
   const body = event.getContent().body;
   const touchItems: MenuItem[] = [
     { label: "React…", onSelect: () => setPickerAnchor(article.current) },
@@ -123,6 +139,7 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit }:
     ...(typeof body === "string" && body
       ? [{ label: "Copy text", onSelect: () => void navigator.clipboard?.writeText(editableBody(event)) }]
       : []),
+    { label: "Copy link", onSelect: copyLink },
     ...(editable ? [{ label: "Edit", onSelect: () => onEdit(event) }] : []),
     ...(own ? [{ label: "Delete", onSelect: deleteMessage, danger: true, separator: true }] : []),
   ];
@@ -208,6 +225,9 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit }:
               <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M5 17.5c0-4 1.2-7.3 4.5-9.5M12.5 17.5c0-4 1.2-7.3 4.5-9.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/><circle cx="7" cy="16" r="2.2" fill="currentColor"/><circle cx="14.5" cy="16" r="2.2" fill="currentColor"/></svg>
             </button>
           )}
+          <button className="icon-btn" onClick={copyLink} aria-label={copied ? "Link copied" : "Copy link"} data-tip={copied ? "Link copied" : "Copy link"}>
+            <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
+          </button>
           {editable && (
             <button className="icon-btn" onClick={() => onEdit(event)} aria-label="Edit" data-tip="Edit">
               <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M5 19l1-4L15.5 5.5a2.1 2.1 0 0 1 3 3L9 18l-4 1zM13.5 7.5l3 3" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>

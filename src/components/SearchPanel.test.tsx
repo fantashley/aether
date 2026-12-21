@@ -11,7 +11,7 @@ const hit = (id: string, body: string) => ({
   result: { event_id: id, room_id: "!r", sender: "@bob:hs", origin_server_ts: 1000, type: "m.room.message", content: { msgtype: "m.text", body } },
 });
 
-function setup(search: MatrixClient["search"]) {
+function setup(search: MatrixClient["search"], onJump?: (id: string) => void) {
   const room = {
     roomId: "!r",
     name: "Lounge",
@@ -23,7 +23,7 @@ function setup(search: MatrixClient["search"]) {
   const client = { search: vi.fn(search), mxcUrlToHttp: () => null, getUserId: () => "@me:hs" } as unknown as MatrixClient;
   render(
     <ClientContext.Provider value={client}>
-      <SearchPanel room={room} onClose={() => {}} />
+      <SearchPanel room={room} onClose={() => {}} onJump={onJump} />
     </ClientContext.Provider>,
   );
   const searchFor = (term: string) => {
@@ -57,6 +57,15 @@ describe("search drawer", () => {
     const { searchFor } = setup((async () => ({ search_categories: { room_events: { results: [hit("$m", "first line\nsecond has the needle")] } } })) as never);
     searchFor("needle");
     await waitFor(() => expect(screen.getByText(/second has the needle/)).toBeTruthy());
+  });
+
+  it("jumps to a match's message when it's clicked", async () => {
+    const onJump = vi.fn();
+    const { searchFor } = setup((async () => ({ search_categories: { room_events: { results: [hit("$m", "the needle")] } } })) as never, onJump);
+    searchFor("needle");
+    await waitFor(() => expect(screen.getByText("the needle")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: /Jump to this message/ }));
+    expect(onJump).toHaveBeenCalledWith("$m");
   });
 
   it("loads older matches onto the end", async () => {
