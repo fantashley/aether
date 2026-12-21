@@ -1,4 +1,5 @@
 import {
+  ClientEvent,
   KnownMembership,
   MatrixEventEvent,
   RoomEvent,
@@ -10,6 +11,7 @@ import {
 } from "matrix-js-sdk";
 import { settledRoomName } from "./roomName";
 import { previewText, senderName, timelineKind } from "./events";
+import { threadsOn, viewingThread } from "./threads";
 
 // Desktop notifications, as Element shows them: for new messages your push
 // rules say to notify about (DMs, mentions, keywords, rooms set to all
@@ -63,11 +65,16 @@ export function shouldNotify(client: MatrixClient, event: MatrixEvent, room: Roo
 /**
  * Show notifications for this client until the returned function is called.
  * `isViewing(roomId)` says whether the person is looking at that room now;
- * `onOpen` opens a room (a notification was clicked).
+ * `onOpen` opens a room, and the message when it's a thread reply (a
+ * notification was clicked).
+ *
+ * Messages in the room's own timeline are seen as they arrive in it. A
+ * thread's replies are seen as they arrive from sync instead: a thread adds
+ * replies to its timeline as live when it's first loaded, old ones included.
  */
 export function watchNotifications(
   client: MatrixClient,
-  { isViewing, onOpen }: { isViewing(roomId: string): boolean; onOpen(roomId: string): void },
+  { isViewing, onOpen }: { isViewing(roomId: string): boolean; onOpen(target: { roomId: string; eventId?: string }): void },
 ): () => void {
   const seen = new Set<string>();
   // Per room, the newest notification scheduled: one room shares one
@@ -85,21 +92,24 @@ export function watchNotifications(
 
   // Never let a notification problem reach the SDK's sync handling.
   const report = (err: unknown) => console.warn("Couldn't show a notification", err);
-  const show = (event: MatrixEvent, room: Room) => {
+  const show = (event: MatrixEvent, room: Room, threadId?: string) => {
     try {
-      display(event, room);
+      display(event, room, threadId);
     } catch (err) {
       report(err);
     }
   };
 
-  const viewing = (room: Room) => isViewing(room.roomId) && document.visibilityState === "visible" && document.hasFocus();
+  // A thread reply is skipped only while that thread's latest replies are
+  // on screen; looking at the room isn't looking at its threads.
+  const viewing = (room: Room, threadId?: string) =>
+    (threadId ? viewingThread(room.roomId, threadId) : isViewing(room.roomId)) && document.visibilityState === "visible" && document.hasFocus();
 
-  const display = (event: MatrixEvent, room: Room) => {
+  const display = (event: MatrixEvent, room: Room, threadId?: string) => {
     const id = event.getId();
     if (stopped || !id || seen.has(id) || !notificationsOn()) return;
     if (!shouldNotify(client, event, room)) return;
-    if (viewing(room)) return;
+    if (viewing(room, threadId)) return;
     seen.add(id);
     const prev = latest.get(room.roomId);
     const mine = { n: arrival.get(event) ?? ++arrivals };
@@ -109,18 +119,18 @@ export function watchNotifications(
     // display name is being looked up, wait briefly for it, then check
     // again that the notification is still wanted.
     const title = settledRoomName(client, room);
-    if (typeof title === "string") return present(event, room, title);
+    if (typeof title === "string") return present(event, room, title, threadId);
     title
       .then((t) => {
-        if (stopped || !notificationsOn() || viewing(room)) return;
+        if (stopped || !notificationsOn() || viewing(room, threadId)) return;
         // A newer message in the room was notified meanwhile.
         if (latest.get(room.roomId) !== mine) return;
-        present(event, room, t);
+        present(event, room, t, threadId);
       })
       .catch(report);
   };
 
-  const present = (event: MatrixEvent, room: Room, title: string) => {
+  const present = (event: MatrixEvent, room: Room, title: string, threadId?: string) => {
     const sender = senderName(room, event.getSender() ?? "");
     const direct = room.getJoinedMemberCount() <= 2;
     let n: Notification;
@@ -137,7 +147,8 @@ export function watchNotifications(
     n.onclose = () => open.delete(n);
     n.onclick = () => {
       window.focus();
-      onOpen(room.roomId);
+      // A thread reply opens its thread, at the reply.
+      onOpen(threadId ? { roomId: room.roomId, eventId: event.getId()! } : { roomId: room.roomId });
       n.close();
     };
   };
@@ -151,24 +162,40 @@ export function watchNotifications(
   ) => {
     // Only what arrives live while syncing: not history, nor the first sync's backlog.
     if (!room || toStart || removed || !data.liveEvent || client.getSyncState() !== SyncState.Syncing) return;
+    // A thread's timeline: its replies are seen from sync (onSync).
+    if (data.timeline?.getTimelineSet().thread) return;
+    arrived(event, room);
+  };
+
+  // Each event a sync delivers: here, only a thread's replies.
+  const onSync = (event: MatrixEvent) => {
+    if (client.getSyncState() !== SyncState.Syncing || event.isState() || !threadsOn(client)) return;
+    const room = client.getRoom(event.getRoomId());
+    if (!room) return;
+    const where = room.eventShouldLiveIn(event);
+    if (where.shouldLiveInRoom || !where.threadId) return;
+    arrived(event, room, where.threadId);
+  };
+
+  const arrived = (event: MatrixEvent, room: Room, threadId?: string) => {
     if (!arrival.has(event)) arrival.set(event, ++arrivals);
     if (event.isBeingDecrypted() || event.shouldAttemptDecryption() || event.isDecryptionFailure()) {
-      awaitDecryption(event, room);
+      awaitDecryption(event, room, threadId);
       return;
     }
-    show(event, room);
+    show(event, room, threadId);
   };
 
   // Push rules look at the content, so an encrypted message is judged once
   // it decrypts. A failure (a missing key, say) can be followed by a retry
   // when the key arrives: keep listening through failures until the message
   // is too old to notify about anyway.
-  const awaitDecryption = (event: MatrixEvent, room: Room) => {
+  const awaitDecryption = (event: MatrixEvent, room: Room, threadId?: string) => {
     if (waiting.has(event)) return;
     const onDecrypted = () => {
       if (event.isDecryptionFailure()) return;
       done();
-      show(event, room);
+      show(event, room, threadId);
     };
     const remaining = Math.max(0, event.getTs() + MAX_AGE_MS - Date.now());
     const timer = setTimeout(() => done(), remaining);
@@ -182,9 +209,11 @@ export function watchNotifications(
   };
 
   client.on(RoomEvent.Timeline, onTimeline);
+  client.on(ClientEvent.Event, onSync);
   return () => {
     stopped = true;
     client.off(RoomEvent.Timeline, onTimeline);
+    client.off(ClientEvent.Event, onSync);
     for (const done of [...waiting.values()]) done();
     for (const n of open) n.close();
   };

@@ -19,7 +19,7 @@ import { parseMatrixLink } from "../matrix/rooms";
 import { encryptionUnavailable } from "../matrix/crypto";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { ThreadPanel } from "./ThreadPanel";
-import { threadIdOf, threadsOn, useRoomThreads } from "../matrix/threads";
+import { mainTimelineAt, placeOf, threadIdOf, threadsOn, useRoomThreads } from "../matrix/threads";
 
 const GROUP_WINDOW_MS = 5 * 60_000;
 
@@ -125,8 +125,13 @@ export function RoomView({
   const closeSearch = useCallback(() => setShowSearch(false), []);
   // The thread open beside the room (its root's id), if any.
   const [threadId, setThreadId] = useState<string | null>(null);
+  // A reply in it to show (from a link, a search hit or a notification).
+  const [threadFocus, setThreadFocus] = useState<{ eventId: string; n: number } | null>(null);
   const closeThread = useCallback(() => setThreadId(null), []);
-  const openThread = useCallback((rootId: string) => setThreadId(rootId), []);
+  const openThread = useCallback((rootId: string) => {
+    setThreadFocus(null);
+    setThreadId(rootId);
+  }, []);
   // The lines under thread roots follow their threads.
   useRoomThreads(room);
   const threads = threadsOn(client);
@@ -218,7 +223,7 @@ export function RoomView({
    * around it. `failure` is shown if it can't be found or loaded.
    */
   const jump = useCallback(
-    async (find: () => Promise<string | null>, failure: string) => {
+    async (find: () => Promise<string | null>, failure: string, found?: () => void) => {
       const gen = ++jumpGen.current;
       setJumpMenu(null);
       setPickingDate(false);
@@ -227,6 +232,8 @@ export function RoomView({
       try {
         const id = await find();
         if (gen !== jumpGen.current) return;
+        // Still the jump wanted: what it found can take effect.
+        found?.();
         // A view of its own, so a slower earlier jump never touches the one shown.
         const v = id ? newView(client, room) : liveView(client, room);
         try {
@@ -256,14 +263,33 @@ export function RoomView({
     [client, room],
   );
   const jumpTo = useCallback(
-    (ts: number) => jump(() => eventAt(client, room, ts), "Couldn't jump to that date."),
+    (ts: number) => jump(() => mainTimelineAt(client, room, ts, (t) => eventAt(client, room, t)), "Couldn't jump to that date."),
     [client, room, jump],
   );
   // To a message: loading its context fails if it isn't in this room or
   // can't be seen.
+  // A reply in a thread opens its thread, showing the reply, with the room
+  // at the thread's root: the room's timeline doesn't hold thread replies.
+  // Search hits, links and notifications all come here.
+  // The lookup is part of the jump, so a newer jump (or leaving) drops it.
   const jumpToEvent = useCallback(
-    (eventId: string) => jump(async () => eventId, "Couldn't find that message."),
-    [jump],
+    (eventId: string) => {
+      let threadOf: string | null = null;
+      return jump(
+        async () => {
+          if (!threadsOn(client)) return eventId;
+          threadOf = (await placeOf(client, room, eventId))?.threadId ?? null;
+          return threadOf ?? eventId;
+        },
+        "Couldn't find that message.",
+        () => {
+          if (!threadOf) return;
+          setThreadId(threadOf);
+          setThreadFocus({ eventId, n: Date.now() });
+        },
+      );
+    },
+    [client, room, jump],
   );
   useEffect(() => {
     if (!target) return;
@@ -539,7 +565,7 @@ export function RoomView({
         )}
       </header>
       {threadId && joined && (
-        <ThreadPanel key={threadId} room={room} threadId={threadId} onClose={closeThread} onOpenPerson={openPerson} />
+        <ThreadPanel key={threadId} room={room} threadId={threadId} focus={threadFocus} onClose={closeThread} onOpenPerson={openPerson} />
       )}
       {showSettings && joined && <RoomSettingsPanel room={room} onClose={closeSettings} />}
       {showSearch && joined && (

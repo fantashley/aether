@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { EventEmitter } from "events";
 import { EventStatus, MatrixEvent, NotificationCountType, Room, type MatrixClient, type Thread } from "matrix-js-sdk";
-import { canReplyInThread, newestReply, summarize, threadIdOf, threadUnread, threadsOn } from "./threads";
+import { MAX_THREAD_SKIPS, canReplyInThread, mainTimelineAt, newestReply, placeOf, summarize, threadIdOf, threadUnread, threadsOn } from "./threads";
+import { vi } from "vitest";
 import { noteThreadEcho, threadEchoes } from "./threadEchoes";
 import { failedEdits } from "./events";
 
@@ -186,5 +187,47 @@ describe("a thread's local echoes", () => {
     expect(room.getLiveTimeline().getEvents()).toContain(failed);
     expect(threadEchoes(room, "$root")).toEqual([]);
     expect(failedEdits(room, room.findEventById("$reply")!)).toEqual({ retry: failed, stale: [] });
+  });
+});
+
+describe("where a message is", () => {
+  const roomWith = (known: MatrixEvent[] = []) => ({ roomId: "!r:hs", findEventById: (id: string) => known.find((e) => e.getId() === id) }) as unknown as Room;
+  it("knows a reply's thread from memory, or from the server's copy", async () => {
+    const fetchRoomEvent = vi.fn(async (_r: string, id: string) =>
+      id === "$far"
+        ? { event_id: "$far", origin_server_ts: 77, content: { "m.relates_to": { rel_type: "m.thread", event_id: "$root" } } }
+        : { event_id: id, origin_server_ts: 88, content: { body: "plain" } },
+    );
+    const client = { fetchRoomEvent } as unknown as MatrixClient;
+    expect(await placeOf(client, roomWith([message("$near", { thread: "$root", ts: 5 })]), "$near")).toEqual({ threadId: "$root", ts: 5 });
+    expect(fetchRoomEvent).not.toHaveBeenCalled();
+    expect(await placeOf(client, roomWith(), "$far")).toEqual({ threadId: "$root", ts: 77 });
+    expect(await placeOf(client, roomWith(), "$main")).toEqual({ threadId: null, ts: 88 });
+    const failing = { fetchRoomEvent: async () => Promise.reject(new Error("404")) } as unknown as MatrixClient;
+    expect(await placeOf(failing, roomWith(), "$gone")).toBeNull();
+  });
+
+  it("jumps to a date in the room's own timeline, stepping past thread replies", async () => {
+    // The server's answer for 100 is a reply sent at 10 (clocks differ): never step backwards.
+    const at: Record<number, string> = { 100: "$r1", 101: "$r2", 102: "$main" };
+    const known = [message("$r1", { thread: "$root", ts: 10 }), message("$r2", { thread: "$root", ts: 20 }), message("$main", { ts: 30 })];
+    const find = vi.fn(async (ts: number) => at[ts] ?? null);
+    expect(await mainTimelineAt(withThreads, roomWith(known), 100, find)).toBe("$main");
+    expect(find.mock.calls.map(([t]) => t)).toEqual([100, 101, 102]);
+    // With threads off, the first answer stands.
+    const off = { supportsThreads: () => false } as unknown as MatrixClient;
+    expect(await mainTimelineAt(off, roomWith(known), 100, find)).toBe("$r1");
+  });
+
+  it("gives up after stepping past many replies", async () => {
+    let n = 0;
+    const known: MatrixEvent[] = [];
+    const find = async (ts: number) => {
+      const id = `$r${n++}`;
+      known.push(message(id, { thread: "$root", ts }));
+      return id;
+    };
+    expect(await mainTimelineAt(withThreads, roomWith(known), 1, find)).toBeNull();
+    expect(n).toBe(MAX_THREAD_SKIPS + 1);
   });
 });
