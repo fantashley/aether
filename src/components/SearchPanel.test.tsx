@@ -51,6 +51,12 @@ describe("search drawer", () => {
     expect(screen.queryByText("stale result")).toBeNull();
   });
 
+  it("shows the whole message, so a match on a later line is visible", async () => {
+    const { searchFor } = setup((async () => ({ search_categories: { room_events: { results: [hit("$m", "first line\nsecond has the needle")] } } })) as never);
+    searchFor("needle");
+    await waitFor(() => expect(screen.getByText(/second has the needle/)).toBeTruthy());
+  });
+
   it("loads older matches onto the end", async () => {
     const { client, searchFor } = setup((async (req: unknown) => {
       const nb = (req as { next_batch?: string }).next_batch;

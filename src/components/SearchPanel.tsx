@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { MatrixEvent, Room } from "matrix-js-sdk";
+import type { Room } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
-import { formatDay, formatTime, previewText, senderName } from "../matrix/events";
-import { searchRoom, searchUnavailable, SearchError } from "../matrix/search";
+import { formatDay, formatTime, senderName } from "../matrix/events";
+import { searchRoom, searchUnavailable, SearchError, type SearchHit } from "../matrix/search";
 import { Avatar } from "./Avatar";
 
-type Results = { term: string; hits: MatrixEvent[]; nextBatch?: string; count?: number };
+type Results = { term: string; hits: SearchHit[]; nextBatch?: string; count?: number };
 
 /** Search this room's messages. */
 export function SearchPanel({ room, onClose }: { room: Room; onClose(): void }) {
@@ -41,7 +41,8 @@ export function SearchPanel({ room, onClose }: { room: Room; onClose(): void }) 
       if (current.current !== controller) return;
       setResults({
         term: searchTerm,
-        hits: more ? [...more.hits, ...page.hits] : page.hits,
+        // A message can turn up on two pages (an edit on one, itself on another).
+        hits: more ? [...more.hits, ...page.hits.filter((h) => !more.hits.some((m) => m.id === h.id))] : page.hits,
         nextBatch: page.nextBatch,
         count: page.count,
       });
@@ -101,17 +102,18 @@ export function SearchPanel({ room, onClose }: { room: Room; onClose(): void }) 
                   : "Matches"}
             </h3>
             <ul className="member-list">
-              {results.hits.map((e) => (
-                <li key={e.getId()} className="search-hit">
-                  <Avatar id={e.getSender() ?? ""} name={senderName(room, e.getSender() ?? "")} mxc={room.getMember(e.getSender() ?? "")?.getMxcAvatarUrl()} size={28} />
+              {results.hits.map((h) => (
+                <li key={h.id} className="search-hit">
+                  <Avatar id={h.sender} name={senderName(room, h.sender)} mxc={room.getMember(h.sender)?.getMxcAvatarUrl()} size={28} />
                   <span className="member-text">
                     <span className="member-name">
-                      {senderName(room, e.getSender() ?? "")}{" "}
+                      {senderName(room, h.sender)}{" "}
                       <span className="member-id">
-                        {formatDay(e.getTs())}, {formatTime(e.getTs())}
+                        {formatDay(h.ts)}, {formatTime(h.ts)}
+                        {h.edited && " (edited)"}
                       </span>
                     </span>
-                    <span className="search-body">{previewText(e)}</span>
+                    <span className="search-body">{h.body}</span>
                   </span>
                 </li>
               ))}
