@@ -135,12 +135,14 @@ export function failedEdits(room: Room, original: MatrixEvent): { retry: MatrixE
 }
 
 /** An edit of `original` to `body`: m.new_content, with a "* " fallback for clients without edits. */
-export function editContent(original: MatrixEvent, body: string): Record<string, unknown> {
+export function editContent(original: MatrixEvent, body: string, html: string | null = null): Record<string, unknown> {
   const msgtype = original.getContent().msgtype as string;
+  const formatted = html ? { format: "org.matrix.custom.html", formatted_body: html } : {};
   return {
     msgtype,
     body: `* ${body}`,
-    "m.new_content": { msgtype, body },
+    ...(html ? { format: "org.matrix.custom.html", formatted_body: `* ${html}` } : {}),
+    "m.new_content": { msgtype, body, ...formatted },
     "m.relates_to": { rel_type: RelationType.Replace, event_id: original.getId() },
   };
 }

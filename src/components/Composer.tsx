@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
 import { EmojiPicker } from "./EmojiPicker";
+import { insertQuote } from "../matrix/quote";
+import { inCodeFence, markdownHtml } from "../matrix/markdown";
 import { MsgType, type MatrixEvent, type Room } from "matrix-js-sdk";
 import type { RoomMessageEventContent } from "matrix-js-sdk/lib/@types/events";
 import { useClient } from "../matrix/hooks";
@@ -15,9 +17,11 @@ interface Props {
   onEdit(event: MatrixEvent | null): void;
   /** Start editing your last message (Up in an empty composer); false if there's none. */
   onEditLast(): boolean;
+  /** A quote to insert at the caret; a new object each time Quote is pressed. */
+  quote?: { text: string } | null;
 }
 
-export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEditLast }: Props) {
+export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEditLast, quote }: Props) {
   const client = useClient();
   const [text, setText] = useState("");
   const [uploading, setUploading] = useState<string | null>(null);
@@ -87,7 +91,7 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
     // (NOT_SENT), and the message offers to retry or discard it, even if
     // this composer is gone or busy with something else by then.
     try {
-      await client.sendMessage(room.roomId, editContent(original, body) as unknown as RoomMessageEventContent);
+      await client.sendMessage(room.roomId, editContent(original, body, markdownHtml(body)) as unknown as RoomMessageEventContent);
     } catch {
       // Shown on the message (failedEdits).
     }
@@ -112,7 +116,10 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
     setText("");
     onCancelReply();
     stopTyping();
-    const content: RoomMessageEventContent = { msgtype: MsgType.Text, body };
+    const html = markdownHtml(body);
+    const content: RoomMessageEventContent = html
+      ? { msgtype: MsgType.Text, body, format: "org.matrix.custom.html", formatted_body: html }
+      : { msgtype: MsgType.Text, body };
     try {
       await client.sendMessage(room.roomId, withReply(content));
     } catch {
@@ -126,6 +133,24 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
       client.sendTyping(room.roomId, false, 0).catch(() => {});
     }
   }
+
+  // Quote: insert at the caret (or the end), on lines of its own, then type after it.
+  useEffect(() => {
+    if (!quote) return;
+    const box = input.current;
+    const at = box && document.activeElement === box
+      ? { start: box.selectionStart, end: box.selectionEnd }
+      : caret.current ?? { start: text.length, end: text.length };
+    const next = insertQuote(text, at, quote.text);
+    caret.current = { start: next.caret, end: next.caret };
+    setText(next.text);
+    requestAnimationFrame(() => {
+      box?.focus();
+      box?.setSelectionRange(next.caret, next.caret);
+    });
+    // Only a new quote request inserts; the text it read is the current one.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quote]);
 
   /** Put an emoji where the caret was (or at the end), leaving the caret after it. */
   function insertEmoji(emoji: string) {
@@ -149,7 +174,9 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+    // Inside an open ``` block, Enter is a new line of code.
+    const inFence = e.key === "Enter" && inCodeFence(e.currentTarget.value.slice(0, e.currentTarget.selectionStart));
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !inFence) {
       e.preventDefault();
       if (editing) void saveEdit(editing);
       else void send();
