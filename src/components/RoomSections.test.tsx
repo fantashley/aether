@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useRef } from "react";
 import type { MatrixClient } from "matrix-js-sdk";
 import { ClientContext } from "../matrix/hooks";
-import { MIN_SECTION_HEIGHT, SectionDivider, useSectionPrefs } from "./RoomSections";
+import { MIN_SECTION_HEIGHT, SectionDivider, parsePrefs, useSectionPrefs } from "./RoomSections";
 import { RoomSection } from "./Sidebar";
 
 beforeEach(() => localStorage.clear());
@@ -65,6 +65,37 @@ describe("resizing a section", () => {
   });
 });
 
+describe("remembered settings", () => {
+  it("keeps only well-formed ones, so nothing stored can hide a section", () => {
+    expect(parsePrefs('{"people":{"height":0},"rooms":{"height":"0px","collapsed":"false"},"low":{"height":120,"collapsed":true}}')).toEqual({
+      low: { height: 120, collapsed: true },
+    });
+    expect(parsePrefs('{"favorites":{"height":1e400}}')).toEqual({});
+    expect(parsePrefs("[1]")).toEqual({});
+    expect(parsePrefs("not json")).toEqual({});
+    expect(parsePrefs('{"other":{"collapsed":true}}')).toEqual({});
+  });
+
+  it("still resizes when storage refuses to save", () => {
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("QuotaExceeded");
+    });
+    render(<Harness />);
+    fireEvent.keyDown(divider(), { key: "Home" });
+    expect(height()).toBe(String(MIN_SECTION_HEIGHT));
+    vi.restoreAllMocks();
+  });
+
+  it("reads out its size as a share of full height", () => {
+    render(<Harness />);
+    expect(divider().getAttribute("aria-valuenow")).toBe("100");
+    expect(divider().getAttribute("aria-valuetext")).toBe("Full height");
+    fireEvent.keyDown(divider(), { key: "Home" });
+    expect(divider().getAttribute("aria-valuenow")).toBe(String(Math.round((MIN_SECTION_HEIGHT / 400) * 100)));
+    expect(divider().getAttribute("aria-valuetext")).toBe(`${MIN_SECTION_HEIGHT} pixels`);
+  });
+});
+
 describe("collapsing a section", () => {
   function section(props: { filtering?: boolean; collapsed?: boolean; onChange?: (c: unknown) => void } = {}) {
     return render(
@@ -96,6 +127,7 @@ describe("collapsing a section", () => {
     cleanup();
     section({ collapsed: true, filtering: true });
     expect(screen.getByRole("list")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "People" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByRole("separator")).toBeNull();
   });
 });

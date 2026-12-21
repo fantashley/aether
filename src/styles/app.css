@@ -112,7 +112,8 @@ body.resizing { cursor: col-resize; user-select: none; }
 }
 .room-group ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; align-content: start; }
 /* A section held to a height scrolls within it. */
-.room-group ul.held { overflow-y: auto; overscroll-behavior: contain; }
+/* (Scrolling past its end carries on into the list as a whole.) */
+.room-group ul.held { overflow-y: auto; }
 .room-group-toggle {
   display: flex; align-items: center; gap: 6px; width: 100%; padding: 0;
   border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;

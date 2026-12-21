@@ -193,6 +193,8 @@ export function RoomSection({
           className="room-group-toggle"
           aria-expanded={!collapsed}
           aria-controls={listId}
+          // While filtering, every match shows: collapsing waits until then.
+          disabled={filtering}
           onClick={() => onChange({ collapsed: !pref.collapsed })}
         >
           <svg className="room-group-chevron" viewBox="0 0 24 24" width="12" height="12" aria-hidden><path d="M8 10l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/></svg>

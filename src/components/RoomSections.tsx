@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
 import type { RoomGroup } from "../matrix/hooks";
 
 const KEY = "aether.sections";
@@ -13,19 +13,44 @@ export interface SectionPref {
 }
 type Prefs = Partial<Record<RoomGroup, SectionPref>>;
 
-function load(): Prefs {
+const GROUPS: RoomGroup[] = ["invites", "favorites", "people", "rooms", "low"];
+
+/** What's stored, checked field by field: anything odd is dropped, so no section is ever hidden by it. */
+export function parsePrefs(raw: string | null): Prefs {
+  let v: unknown;
   try {
-    const v = JSON.parse(localStorage.getItem(KEY) ?? "{}");
-    return v && typeof v === "object" && !Array.isArray(v) ? (v as Prefs) : {};
+    v = JSON.parse(raw ?? "{}");
   } catch {
     return {};
+  }
+  if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+  const prefs: Prefs = {};
+  for (const g of GROUPS) {
+    const p = (v as Record<string, unknown>)[g];
+    if (!p || typeof p !== "object") continue;
+    const { collapsed, height } = p as Record<string, unknown>;
+    const pref: SectionPref = {};
+    if (collapsed === true) pref.collapsed = true;
+    if (typeof height === "number" && Number.isFinite(height) && height >= MIN_SECTION_HEIGHT) pref.height = Math.round(height);
+    if (Object.keys(pref).length) prefs[g] = pref;
+  }
+  return prefs;
+}
+
+function load(): Prefs {
+  try {
+    return parsePrefs(localStorage.getItem(KEY));
+  } catch {
+    return {}; // Storage blocked.
   }
 }
 
 /** Each room-list section's collapsed state and height, remembered across visits. */
 export function useSectionPrefs(): [Prefs, (group: RoomGroup, change: SectionPref) => void] {
   const [prefs, setPrefs] = useState(load);
+  const changed = useRef(false);
   const update = useCallback((group: RoomGroup, change: SectionPref) => {
+    changed.current = true;
     setPrefs((p) => {
       const merged: SectionPref = { ...p[group], ...change };
       // An unset height is dropped, not stored as undefined.
@@ -33,10 +58,18 @@ export function useSectionPrefs(): [Prefs, (group: RoomGroup, change: SectionPre
       if (!merged.collapsed) delete merged.collapsed;
       const next: Prefs = { ...p, [group]: merged };
       if (!Object.keys(merged).length) delete next[group];
-      localStorage.setItem(KEY, JSON.stringify(next));
       return next;
     });
   }, []);
+  // Saved after a change; if storage refuses, the change still holds for now.
+  useEffect(() => {
+    if (!changed.current) return;
+    try {
+      localStorage.setItem(KEY, JSON.stringify(prefs));
+    } catch {
+      // Blocked or full: not remembered.
+    }
+  }, [prefs]);
   return [prefs, update];
 }
 
@@ -59,6 +92,13 @@ export function SectionDivider({
   onResize(height: number | undefined): void;
 }) {
   const drag = useRef<{ y: number; from: number } | null>(null);
+  // The section's full height, for the value read out: a share of it, in percent.
+  const [full, setFull] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const h = list.current?.scrollHeight ?? null;
+    if (h !== full) setFull(h);
+  });
+  const percent = height === undefined || !full ? 100 : Math.max(1, Math.min(100, Math.round((height / full) * 100)));
 
   // A height within bounds; at or past the list's full height, none.
   const settle = useCallback(
@@ -100,8 +140,10 @@ export function SectionDivider({
       role="separator"
       aria-orientation="horizontal"
       aria-label={`Resize ${label}`}
-      aria-valuenow={height}
-      aria-valuemin={MIN_SECTION_HEIGHT}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={percent}
+      aria-valuetext={height === undefined ? "Full height" : `${height} pixels`}
       tabIndex={0}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
