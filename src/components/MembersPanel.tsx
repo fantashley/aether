@@ -7,7 +7,7 @@ import { StartError } from "../matrix/rooms";
 import { Avatar } from "./Avatar";
 
 /** The room's members, and inviting someone (when you may). */
-export function MembersPanel({ room, onClose }: { room: Room; onClose(): void }) {
+export function MembersPanel({ room, onClose, onOpenPerson }: { room: Room; onClose(): void; onOpenPerson?(userId: string): void }) {
   const client = useClient();
   const members = useMembers(client, room);
   const panel = useRef<HTMLElement>(null);
@@ -45,9 +45,9 @@ export function MembersPanel({ room, onClose }: { room: Room; onClose(): void })
         )}
         {members.status === "ready" && (
           <>
-            <MemberList room={room} title={`In the room (${members.joined.length})`} members={members.joined} me={me} />
+            <MemberList room={room} title={`In the room (${members.joined.length})`} members={members.joined} me={me} onOpen={onOpenPerson} />
             {members.invited.length > 0 && (
-              <MemberList room={room} title={`Invited (${members.invited.length})`} members={members.invited} me={me} />
+              <MemberList room={room} title={`Invited (${members.invited.length})`} members={members.invited} me={me} onOpen={onOpenPerson} />
             )}
           </>
         )}
@@ -56,13 +56,26 @@ export function MembersPanel({ room, onClose }: { room: Room; onClose(): void })
   );
 }
 
-function MemberList({ room, title, members, me }: { room: Room; title: string; members: Member[]; me: string | null }) {
+function MemberList({
+  room,
+  title,
+  members,
+  me,
+  onOpen,
+}: {
+  room: Room;
+  title: string;
+  members: Member[];
+  me: string | null;
+  onOpen?(userId: string): void;
+}) {
   return (
     <section className="setting">
       <h3 className="member-heading">{title}</h3>
       <ul className="member-list">
         {members.map((m) => (
-          <li key={m.userId} className="member">
+          <li key={m.userId}>
+            <button type="button" className="member" onClick={() => onOpen?.(m.userId)} disabled={!onOpen}>
             <Avatar id={m.userId} name={m.name} mxc={m.avatar} size={32} slot={memberColorSlot(room, m.userId, me)} />
             <span className="member-text">
               <span className="member-name">
@@ -72,6 +85,7 @@ function MemberList({ room, title, members, me }: { room: Room; title: string; m
               <span className="member-id">{m.userId}</span>
             </span>
             {m.role && <span className="pill">{m.role}</span>}
+            </button>
           </li>
         ))}
       </ul>

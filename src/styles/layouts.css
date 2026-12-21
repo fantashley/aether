@@ -3,6 +3,13 @@
 .msg { position: relative; }
 .msg.sending { opacity: 0.6; }
 .msg-sender { font-family: var(--font-display); font-weight: 650; color: var(--sender-c); }
+/* The sender's name and avatar open their details: buttons that look as before. */
+button.msg-sender, .msg-person {
+  padding: 0; border: 0; background: none; font-size: inherit; line-height: inherit; text-align: left;
+}
+button.msg-sender:not(:disabled), .msg-person:not(:disabled) { cursor: pointer; }
+button.msg-sender:not(:disabled):hover { text-decoration: underline; }
+.msg-person { display: block; border-radius: 50%; color: inherit; }
 .msg-time, .msg-gutter-time, .msg-compact-time { color: var(--text-muted); font-size: 0.78em; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .msg-compact-time { display: none; }
 .msg-gutter-time { visibility: hidden; }
@@ -179,6 +186,9 @@ button.msg-file:disabled { cursor: progress; }
 /* The toolbar sits on the bubble's side: beside the avatar for others,
    at the right for your own, so it's clear which message it acts on. */
 [data-layout="bubbles"] .msg:not(.own) .msg-actions { right: auto; left: 45px; }
+/* Where the sender's name shows, the toolbar sits just above it, so the
+   name (which opens their details) is never under it, at any width. */
+[data-layout="bubbles"] .msg:not(.own):not(.cont) .msg-actions { top: -36px; }
 
 /* ==== Cards ============================================================== */
 

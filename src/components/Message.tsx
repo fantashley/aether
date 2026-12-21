@@ -31,12 +31,14 @@ interface Props {
   onReply(event: MatrixEvent): void;
   /** Quote this message in the composer. */
   onQuote?(event: MatrixEvent): void;
+  /** Show the details of a person (the sender, when their name or avatar is clicked). */
+  onOpenPerson?(userId: string): void;
   onEdit(event: MatrixEvent): void;
 }
 
 const QUOTABLE = new Set(["m.text", "m.notice", "m.emote"]);
 
-export function Message({ room, event, continuation, onReply, onQuote, onEdit }: Props) {
+export function Message({ room, event, continuation, onReply, onQuote, onEdit, onOpenPerson }: Props) {
   const client = useClient();
   const moreButton = useRef<HTMLButtonElement>(null);
   const [allEmoji, setAllEmoji] = useState(false);
@@ -153,6 +155,57 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit }:
     ...(own ? [{ label: "Delete", onSelect: deleteMessage, danger: true, separator: true }] : []),
   ];
 
+  const toolbar = canAct && (
+    <div className="msg-actions" role="toolbar" aria-label="Message actions">
+      {/* One React button: the picker it opens has the quick reactions along its top. */}
+      <button
+        ref={moreButton}
+        className="icon-btn"
+        onClick={() => setAllEmoji((o) => !o)}
+        aria-label="React"
+        data-tip="React"
+        aria-expanded={allEmoji}
+      >
+        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" strokeWidth="1.7"/><path d="M8.5 14.2a4.2 4.2 0 0 0 7 0" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/><circle cx="9.3" cy="10" r="1.1" fill="currentColor"/><circle cx="14.7" cy="10" r="1.1" fill="currentColor"/></svg>
+      </button>
+      <button className="icon-btn" onClick={() => onReply(event)} aria-label="Reply" data-tip="Reply">
+        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M10 7L5 12l5 5M5.5 12H14a5 5 0 0 1 5 5v1" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
+      </button>
+      {quotable && (
+        <button className="icon-btn" onClick={() => onQuote!(event)} aria-label="Quote" data-tip="Quote">
+          <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M5 17.5c0-4 1.2-7.3 4.5-9.5M12.5 17.5c0-4 1.2-7.3 4.5-9.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/><circle cx="7" cy="16" r="2.2" fill="currentColor"/><circle cx="14.5" cy="16" r="2.2" fill="currentColor"/></svg>
+        </button>
+      )}
+      <button className="icon-btn" onClick={copyLink} aria-label={copied ? "Link copied" : "Copy link"} data-tip={copied ? "Link copied" : "Copy link"}>
+        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
+      </button>
+      {editable && (
+        <button className="icon-btn" onClick={() => onEdit(event)} aria-label="Edit" data-tip="Edit">
+          <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M5 19l1-4L15.5 5.5a2.1 2.1 0 0 1 3 3L9 18l-4 1zM13.5 7.5l3 3" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
+        </button>
+      )}
+      {own && (
+        <button
+          className="icon-btn danger"
+          onClick={deleteMessage}
+          aria-label="Delete"
+          data-tip="Delete"
+        >
+          <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
+        </button>
+      )}
+      {allEmoji && moreButton.current && (
+        <EmojiPicker
+          anchor={moreButton.current}
+          label="React with an emoji"
+          quick={QUICK_REACTIONS}
+          onPick={react}
+          onClose={() => setAllEmoji(false)}
+        />
+      )}
+    </div>
+  );
+
   const slot = memberColorSlot(room, sender, client.getUserId());
   return (
     <article
@@ -166,14 +219,18 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit }:
         {continuation ? (
           <time className="msg-gutter-time">{formatTime(event.getTs())}</time>
         ) : (
-          <Avatar id={sender} name={name} mxc={member?.getMxcAvatarUrl()} size={36} slot={slot} />
+          <button type="button" className="msg-person" onClick={() => onOpenPerson?.(sender)} disabled={!onOpenPerson} aria-label={`About ${name}`} tabIndex={-1}>
+            <Avatar id={sender} name={name} mxc={member?.getMxcAvatarUrl()} size={36} slot={slot} />
+          </button>
         )}
       </div>
 
       <div className="msg-main">
         {!continuation && (
           <header className="msg-head">
-            <span className="msg-sender">{name}</span>
+            <button type="button" className="msg-sender" onClick={() => onOpenPerson?.(sender)} disabled={!onOpenPerson}>
+              {name}
+            </button>
             <time className="msg-time" dateTime={new Date(event.getTs()).toISOString()}>
               {formatTime(event.getTs())}
             </time>
@@ -213,56 +270,7 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit }:
         {eventId && <Reactions room={room} eventId={eventId} onToggle={react} />}
       </div>
 
-      {canAct && (
-        <div className="msg-actions" role="toolbar" aria-label="Message actions">
-          {/* One React button: the picker it opens has the quick reactions along its top. */}
-          <button
-            ref={moreButton}
-            className="icon-btn"
-            onClick={() => setAllEmoji((o) => !o)}
-            aria-label="React"
-            data-tip="React"
-            aria-expanded={allEmoji}
-          >
-            <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" strokeWidth="1.7"/><path d="M8.5 14.2a4.2 4.2 0 0 0 7 0" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/><circle cx="9.3" cy="10" r="1.1" fill="currentColor"/><circle cx="14.7" cy="10" r="1.1" fill="currentColor"/></svg>
-          </button>
-          <button className="icon-btn" onClick={() => onReply(event)} aria-label="Reply" data-tip="Reply">
-            <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M10 7L5 12l5 5M5.5 12H14a5 5 0 0 1 5 5v1" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
-          </button>
-          {quotable && (
-            <button className="icon-btn" onClick={() => onQuote!(event)} aria-label="Quote" data-tip="Quote">
-              <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M5 17.5c0-4 1.2-7.3 4.5-9.5M12.5 17.5c0-4 1.2-7.3 4.5-9.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/><circle cx="7" cy="16" r="2.2" fill="currentColor"/><circle cx="14.5" cy="16" r="2.2" fill="currentColor"/></svg>
-            </button>
-          )}
-          <button className="icon-btn" onClick={copyLink} aria-label={copied ? "Link copied" : "Copy link"} data-tip={copied ? "Link copied" : "Copy link"}>
-            <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
-          </button>
-          {editable && (
-            <button className="icon-btn" onClick={() => onEdit(event)} aria-label="Edit" data-tip="Edit">
-              <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M5 19l1-4L15.5 5.5a2.1 2.1 0 0 1 3 3L9 18l-4 1zM13.5 7.5l3 3" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
-            </button>
-          )}
-          {own && (
-            <button
-              className="icon-btn danger"
-              onClick={deleteMessage}
-              aria-label="Delete"
-              data-tip="Delete"
-            >
-              <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
-            </button>
-          )}
-          {allEmoji && moreButton.current && (
-            <EmojiPicker
-              anchor={moreButton.current}
-              label="React with an emoji"
-              quick={QUICK_REACTIONS}
-              onPick={react}
-              onClose={() => setAllEmoji(false)}
-            />
-          )}
-        </div>
-      )}
+      {toolbar}
       {touchMenu && (
         <ContextMenu
           x={touchMenu.x}

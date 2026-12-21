@@ -327,8 +327,21 @@ body.resizing { cursor: col-resize; user-select: none; }
 
 .member-heading { font-size: 13px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; margin: 0 0 8px; }
 .member-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-.member { display: flex; align-items: center; gap: 10px; padding: 6px 4px; border-radius: var(--radius-sm); }
+.member {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 4px; border-radius: var(--radius-sm);
+  border: 0; background: none; color: inherit; font: inherit; text-align: left;
+}
+.member:not(:disabled) { cursor: pointer; }
 .member:hover { background: var(--surface-hover); }
+
+/* A person's details. */
+.person-card { display: grid; justify-items: center; gap: 6px; text-align: center; padding: 8px 0 4px; }
+.person-name { font-size: 22px; margin: 8px 0 0; overflow-wrap: anywhere; }
+.person-id { margin: 0; color: var(--text-muted); overflow-wrap: anywhere; }
+.person-facts { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin: 6px 0 0; }
+.person-sessions { margin: 0; font-size: 13px; }
+.person-actions { display: flex; justify-content: center; gap: 8px; margin-top: 16px; }
+.pill-ok { color: var(--ok, var(--accent)); border-color: currentColor; }
 .member-text { display: grid; min-width: 0; flex: 1; }
 .member-name, .member-id { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .member-id { font-size: 12px; color: var(--text-muted); }
