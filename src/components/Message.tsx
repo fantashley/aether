@@ -2,9 +2,11 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { ReadReceipts } from "./ReadReceipts";
 import type { Reader } from "../matrix/receipts";
 import { EmojiPicker } from "./EmojiPicker";
-import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { useLongPress } from "./useLongPress";
 import { hapticTap } from "./haptics";
+import { ActionIcon } from "./actionIcons";
+import { MessageSheet, quickReactions, type SheetAction } from "./MessageSheet";
+import { recentEmoji } from "../matrix/emoji";
 import { roomLink } from "../matrix/roomActions";
 import { EventStatus, EventType, MsgType, RelationType, type MatrixEvent, type Room } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
@@ -175,23 +177,24 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
   function copyImage(source: MediaSource) {
     copyImageMxc(client, source).catch(() => setActionError({ text: "Couldn't copy the image.", retry: () => copyImage(source) }));
   }
-  const touchItems: MenuItem[] = [
-    { label: "React…", onSelect: () => setPickerAnchor(article.current) },
-    { label: "Reply", onSelect: () => onReply(event) },
-    ...(threadable ? [{ label: "Reply in thread", onSelect: () => onOpenThread!(eventId!) }] : []),
-    ...(quotable ? [{ label: "Quote", onSelect: () => onQuote!(event) }] : []),
+  // On a touch screen, press and hold opens these in a sheet (MessageSheet),
+  // under a row of quick reactions.
+  const sheetActions: SheetAction[] = [
+    { label: "Reply", icon: "reply", onSelect: () => onReply(event) },
+    ...(threadable ? [{ label: "Reply in thread", icon: "thread" as const, onSelect: () => onOpenThread!(eventId!) }] : []),
+    ...(quotable ? [{ label: "Quote", icon: "quote" as const, onSelect: () => onQuote!(event) }] : []),
     ...(imageSource
       ? canCopyImages()
-        ? [{ label: "Copy image", onSelect: () => copyImage(imageSource) }]
+        ? [{ label: "Copy image", icon: "copy" as const, onSelect: () => copyImage(imageSource) }]
         : []
       : typeof body === "string" && body
-        ? [{ label: "Copy text", onSelect: () => void navigator.clipboard?.writeText(editableBody(event)) }]
+        ? [{ label: "Copy text", icon: "copy" as const, onSelect: () => void navigator.clipboard?.writeText(editableBody(event)) }]
         : []),
-    { label: "Copy link", onSelect: copyLink },
-    ...(forwardable ? [{ label: "Forward…", onSelect: () => setForwarding(true) }] : []),
-    ...(pinnable ? [{ label: pinned ? "Unpin" : "Pin", onSelect: togglePin }] : []),
-    ...(editable ? [{ label: "Edit", onSelect: () => onEdit(event) }] : []),
-    ...(own ? [{ label: "Delete", onSelect: deleteMessage, danger: true, separator: true }] : []),
+    { label: "Copy link", icon: "link", onSelect: copyLink },
+    ...(forwardable ? [{ label: "Forward", icon: "forward" as const, onSelect: () => setForwarding(true) }] : []),
+    ...(pinnable ? [{ label: pinned ? "Unpin" : "Pin", icon: "pin" as const, onSelect: togglePin }] : []),
+    ...(editable ? [{ label: "Edit", icon: "edit" as const, onSelect: () => onEdit(event) }] : []),
+    ...(own ? [{ label: "Delete", icon: "delete" as const, onSelect: deleteMessage, danger: true }] : []),
   ];
 
   const toolbar = canAct && (
@@ -205,37 +208,37 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
         data-tip="React"
         aria-expanded={allEmoji}
       >
-        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" strokeWidth="1.7"/><path d="M8.5 14.2a4.2 4.2 0 0 0 7 0" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/><circle cx="9.3" cy="10" r="1.1" fill="currentColor"/><circle cx="14.7" cy="10" r="1.1" fill="currentColor"/></svg>
+        <ActionIcon name="react" />
       </button>
       <button className="icon-btn" onClick={() => onReply(event)} aria-label="Reply" data-tip="Reply">
-        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M10 7L5 12l5 5M5.5 12H14a5 5 0 0 1 5 5v1" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
+        <ActionIcon name="reply" />
       </button>
       {threadable && (
         <button className="icon-btn" onClick={() => onOpenThread!(eventId!)} aria-label="Reply in thread" data-tip="Reply in thread">
-          <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M5 6.5A2.5 2.5 0 0 1 7.5 4h9A2.5 2.5 0 0 1 19 6.5v6a2.5 2.5 0 0 1-2.5 2.5H11l-4 3.5V15h0.5A2.5 2.5 0 0 1 5 12.5z" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round"/><path d="M9 8.5h6M9 11.5h4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/></svg>
+          <ActionIcon name="thread" />
         </button>
       )}
       {quotable && (
         <button className="icon-btn" onClick={() => onQuote!(event)} aria-label="Quote" data-tip="Quote">
-          <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M5 17.5c0-4 1.2-7.3 4.5-9.5M12.5 17.5c0-4 1.2-7.3 4.5-9.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/><circle cx="7" cy="16" r="2.2" fill="currentColor"/><circle cx="14.5" cy="16" r="2.2" fill="currentColor"/></svg>
+          <ActionIcon name="quote" />
         </button>
       )}
       {forwardable && (
         <button className="icon-btn" onClick={() => setForwarding(true)} aria-label="Forward" data-tip="Forward">
-          <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M14 7l5 5-5 5M18.5 12H10a5 5 0 0 0-5 5v1" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
+          <ActionIcon name="forward" />
         </button>
       )}
       {pinnable && (
         <button className="icon-btn" onClick={togglePin} aria-label={pinned ? "Unpin" : "Pin"} data-tip={pinned ? "Unpin" : "Pin"} aria-pressed={pinned}>
-          <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3-1-5zM12 14v6" fill={pinned ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
+          <ActionIcon name="pin" filled={pinned} />
         </button>
       )}
       <button className="icon-btn" onClick={copyLink} aria-label={copied ? "Link copied" : "Copy link"} data-tip={copied ? "Link copied" : "Copy link"}>
-        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
+        <ActionIcon name="link" />
       </button>
       {editable && (
         <button className="icon-btn" onClick={() => onEdit(event)} aria-label="Edit" data-tip="Edit">
-          <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M5 19l1-4L15.5 5.5a2.1 2.1 0 0 1 3 3L9 18l-4 1zM13.5 7.5l3 3" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
+          <ActionIcon name="edit" />
         </button>
       )}
       {own && (
@@ -245,7 +248,7 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
           aria-label="Delete"
           data-tip="Delete"
         >
-          <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
+          <ActionIcon name="delete" />
         </button>
       )}
       {allEmoji && moreButton.current && (
@@ -329,14 +332,16 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
 
       {toolbar}
       {touchMenu && (
-        <ContextMenu
-          x={touchMenu.x}
-          y={touchMenu.y}
-          label="Message actions"
-          items={touchItems}
+        <MessageSheet
+          sender={own ? "You" : name}
+          preview={imageSource ? "Image" : typeof body === "string" ? body.slice(0, 300) : ""}
+          reactions={quickReactions(recentEmoji(), QUICK_REACTIONS)}
+          mine={(key) => !!eventId && !!myReaction(room, eventId, key, client.getUserId()!)}
+          onReact={react}
+          onMoreReactions={() => setPickerAnchor(article.current)}
+          actions={sheetActions}
           onClose={() => setTouchMenu(null)}
           returnFocus={article.current}
-          touch
         />
       )}
       {pickerAnchor && (
