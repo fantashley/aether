@@ -7,7 +7,10 @@ vi.mock("../matrix/media", async (actual) => ({
   ...(await actual<typeof import("../matrix/media")>()),
   useMxcMedia: () => ({ status: "ready", url: "blob:full", broken: () => {} }),
   downloadMxc: vi.fn(async () => {}),
+  canCopyImages: () => true,
+  copyImageMxc: vi.fn(async () => {}),
 }));
+const media = await import("../matrix/media");
 
 const { Lightbox } = await import("./Message");
 
@@ -103,5 +106,18 @@ describe("image viewer", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(3);
+  });
+
+  it("says on screen whether Copy image worked, since touchscreens show no tooltips", async () => {
+    open();
+    const status = screen.getByRole("status");
+    expect(status.textContent).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Copy image" }));
+    await act(async () => {});
+    expect(status.textContent).toBe("Image copied");
+    vi.mocked(media.copyImageMxc).mockRejectedValueOnce(new Error("no"));
+    fireEvent.click(screen.getByRole("button", { name: /copied|Copy image/ }));
+    await act(async () => {});
+    expect(status.textContent).toBe("Couldn't copy the image.");
   });
 });

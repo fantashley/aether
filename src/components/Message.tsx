@@ -523,15 +523,22 @@ export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string;
   const copyTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(copyTimer.current), []);
   function copyOriginal() {
+    window.clearTimeout(copyTimer.current);
+    setCopy("idle");
     copyImageMxc(client, mxc).then(
-      () => {
-        setCopy("copied");
-        window.clearTimeout(copyTimer.current);
-        copyTimer.current = window.setTimeout(() => setCopy("idle"), 1500);
-      },
+      () => setCopy("copied"),
       () => setCopy("failed"),
     );
   }
+  // The result shows for a moment (a failure for longer): tooltips don't
+  // show on touchscreens, so it's said on screen, and to screen readers.
+  useEffect(() => {
+    if (copy === "idle") return;
+    copyTimer.current = window.setTimeout(() => setCopy("idle"), copy === "failed" ? 4000 : 1500);
+    return () => window.clearTimeout(copyTimer.current);
+  }, [copy]);
+  const status =
+    copy === "copied" ? "Image copied" : copy === "failed" ? "Couldn't copy the image." : download === "failed" ? "Couldn't save the image." : "";
   const [actual, setActual] = useState(false);
   // Whether the image is bigger than the screen, so zooming does something.
   const [zoomable, setZoomable] = useState(false);
@@ -658,6 +665,10 @@ export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string;
               className={actual ? "zoom-out" : zoomable ? "zoom-in" : ""}
             />
             </div>
+          </div>
+          {/* Always there, so screen readers announce what appears in it. */}
+          <div className="lightbox-status" role="status">
+            {status && <span>{status}</span>}
           </div>
           <div className="lightbox-tools" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
             {zoomable && (
