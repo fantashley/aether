@@ -13,6 +13,7 @@ import {
   type Room,
 } from "matrix-js-sdk";
 import { catchUp, type TimelineView } from "./timelineView";
+import { lastActive } from "./roomActivity";
 
 export const ClientContext = createContext<MatrixClient | null>(null);
 
@@ -94,6 +95,13 @@ export function useRoomList(client: MatrixClient): RoomSummary[] {
 
   return useMemo(() => {
     const direct = directRoomIds(client);
+    // Most recently active first, thread replies included.
+    const active = new Map<Room, number>();
+    const activeAt = (room: Room) => {
+      let ts = active.get(room);
+      if (ts === undefined) active.set(room, (ts = lastActive(room)));
+      return ts;
+    };
     return client
       .getVisibleRooms()
       // Spaces aren't rooms to read; an invitation to one shows with the other invites.
@@ -116,7 +124,7 @@ export function useRoomList(client: MatrixClient): RoomSummary[] {
           highlight: room.getUnreadNotificationCount("highlight" as never) ?? 0,
         };
       })
-      .sort((a, b) => b.room.getLastActiveTimestamp() - a.room.getLastActiveTimestamp());
+      .sort((a, b) => activeAt(b.room) - activeAt(a.room));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client, tick, spaceTick]);
 }

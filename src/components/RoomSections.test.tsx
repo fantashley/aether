@@ -277,3 +277,32 @@ describe("a room's menu on a touch screen", () => {
     }
   });
 });
+
+describe("a room's preview", () => {
+  it("shows a newer thread reply, marked as one", async () => {
+    const { MatrixEvent } = await import("matrix-js-sdk");
+    const reply = new MatrixEvent({ type: "m.room.message", event_id: "$t", sender: "@a:x", origin_server_ts: 300, content: { msgtype: "m.text", body: "see thread" } });
+    const older = new MatrixEvent({ type: "m.room.message", event_id: "$m", sender: "@a:x", origin_server_ts: 100, content: { msgtype: "m.text", body: "older" } });
+    const room = {
+      roomId: "!r",
+      name: "Lounge",
+      tags: {},
+      getMyMembership: () => "join",
+      getLiveTimeline: () => ({ getEvents: () => [older] }),
+      getThreads: () => [{ id: "$root", replyToEvent: reply }],
+      getCanonicalAlias: () => null,
+      getInvitedAndJoinedMemberCount: () => 3,
+      guessDMUserId: () => "",
+      getMxcAvatarUrl: () => null,
+      getAvatarFallbackMember: () => null,
+      getMember: () => null,
+      currentState: { getStateEvents: () => null },
+    };
+    render(
+      <ClientContext.Provider value={{ mxcUrlToHttp: () => null } as unknown as MatrixClient}>
+        <RoomSection group="rooms" items={[{ room, unread: 0, highlight: false } as never]} pref={{}} filtering={false} onChange={() => {}} selectedId={null} onSelect={() => {}} />
+      </ClientContext.Provider>,
+    );
+    expect(screen.getByText("In a thread: see thread")).toBeTruthy();
+  });
+});
