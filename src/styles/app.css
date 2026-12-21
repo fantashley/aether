@@ -66,13 +66,13 @@ body.resizing { cursor: col-resize; user-select: none; }
 /* Scrollbars show only while the pointer is over the area they scroll (or
    keyboard focus is in it: not mouse focus, which stays after the pointer
    leaves); the gutter stays so content doesn't shift. */
-.room-list, .timeline-scroller, .drawer, .dialog {
+.room-list, .room-group ul.held, .timeline-scroller, .drawer, .dialog {
   scrollbar-gutter: stable;
   scrollbar-width: thin;
   scrollbar-color: transparent transparent;
   transition: scrollbar-color 160ms ease-out;
 }
-.room-list:hover, .timeline-scroller:hover, .drawer:hover, .dialog:hover,
+.room-list:hover, .room-group ul.held:hover, .timeline-scroller:hover, .drawer:hover, .dialog:hover,
 .room-list:has(:focus-visible), .timeline-scroller:has(:focus-visible), .drawer:has(:focus-visible), .dialog:has(:focus-visible),
 .drawer:focus-visible, .timeline-scroller:focus-visible {
   scrollbar-color: color-mix(in srgb, var(--text-muted) 45%, transparent) transparent;
@@ -110,7 +110,30 @@ body.resizing { cursor: col-resize; user-select: none; }
   color: var(--text-muted);
   padding: 6px 8px;
 }
-.room-group ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.room-group ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; align-content: start; }
+/* A section held to a height scrolls within it. */
+/* (Scrolling past its end carries on into the list as a whole.) */
+.room-group ul.held { overflow-y: auto; }
+.room-group-toggle {
+  display: flex; align-items: center; gap: 6px; width: 100%; padding: 0;
+  border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.room-group-chevron { flex: none; transition: transform 120ms ease-out; }
+.room-group.collapsed .room-group-chevron { transform: rotate(-90deg); }
+.room-group-unread {
+  margin-left: auto; padding: 0 7px; border-radius: 999px; font-size: 11px; line-height: 18px;
+  background: var(--accent); color: var(--accent-text, #fff);
+}
+/* The handle under a section: a thin line that thickens on hover or focus. */
+.section-divider {
+  height: 10px; margin: 2px 8px -4px; cursor: row-resize; touch-action: none; position: relative;
+}
+.section-divider::after {
+  content: ""; position: absolute; left: 0; right: 0; top: 4px; height: 2px; border-radius: 1px;
+  background: transparent; transition: background 120ms ease-out;
+}
+.section-divider:hover::after, .section-divider:focus-visible::after { background: var(--line); }
+.section-divider:focus-visible { outline: none; }
 .room-list-empty { color: var(--text-muted); padding: 16px 8px; font-size: 14px; }
 
 .room-row {
