@@ -1,0 +1,107 @@
+import { describe, expect, it, vi } from "vitest";
+import type { MatrixClient } from "matrix-js-sdk";
+import { createRoom, existingDm, joinByAddress, parseRoomAddress, parseUserId, startDm, StartError } from "./rooms";
+
+describe("reading what people type", () => {
+  it("takes user IDs and matrix.to links to them", () => {
+    expect(parseUserId(" @bob:example.org ")).toBe("@bob:example.org");
+    expect(parseUserId("https://matrix.to/#/@bob:example.org")).toBe("@bob:example.org");
+    expect(parseUserId("https://matrix.to/#/%40bob%3Aexample.org")).toBe("@bob:example.org");
+    for (const bad of ["bob", "@bob", "@bob:", "@bo b:example.org", "#room:example.org", "https://evil.example/#/@bob:x", "http://matrix.to/#/@bob:x"]) {
+      expect(parseUserId(bad)).toBeNull();
+    }
+  });
+
+  it("takes room aliases, IDs and links with their via servers", () => {
+    expect(parseRoomAddress("#lounge:example.org")).toEqual({ idOrAlias: "#lounge:example.org", via: [] });
+    expect(parseRoomAddress("!abc:example.org")).toEqual({ idOrAlias: "!abc:example.org", via: [] });
+    expect(parseRoomAddress("https://matrix.to/#/!abc:example.org?via=a.org&via=b.org")).toEqual({
+      idOrAlias: "!abc:example.org",
+      via: ["a.org", "b.org"],
+    });
+    expect(parseRoomAddress("https://matrix.to/#/%23lounge%3Aexample.org")).toEqual({ idOrAlias: "#lounge:example.org", via: [] });
+    for (const bad of ["lounge", "#lounge", "@bob:example.org", "https://example.org/#/#lounge:x"]) {
+      expect(parseRoomAddress(bad)).toBeNull();
+    }
+  });
+});
+
+function fakeClient(opts: { direct?: Record<string, unknown>; rooms?: Record<string, { mine: string; theirs?: string }>; profile?: "ok" | "missing" | "hidden" } = {}) {
+  let direct = opts.direct ?? {};
+  const client = {
+    getUserId: () => "@me:hs",
+    getAccountData: vi.fn(() => ({ getContent: () => direct })),
+    setAccountData: vi.fn(async (_t: string, c: Record<string, unknown>) => {
+      direct = c;
+    }),
+    getRoom: (id: string) => {
+      const r = opts.rooms?.[id];
+      return r ? { getMyMembership: () => r.mine, getMember: () => (r.theirs ? { membership: r.theirs } : null) } : null;
+    },
+    getProfileInfo: vi.fn(async () => {
+      if (opts.profile === "missing") throw Object.assign(new Error("404"), { data: { errcode: "M_NOT_FOUND" } });
+      if (opts.profile === "hidden") throw Object.assign(new Error("403"), { data: { errcode: "M_FORBIDDEN" } });
+      return {};
+    }),
+    createRoom: vi.fn(async () => ({ room_id: "!new:hs" })),
+    joinRoom: vi.fn(async (id: string) => ({ roomId: id.startsWith("!") ? id : "!joined:hs" })),
+  } as unknown as MatrixClient;
+  return { client, direct: () => direct };
+}
+
+describe("direct messages", () => {
+  it("reuses a DM you're both still in", () => {
+    const { client } = fakeClient({
+      direct: { "@bob:hs": ["!left:hs", "!gone:hs", "!dm:hs"] },
+      rooms: { "!left:hs": { mine: "leave", theirs: "join" }, "!gone:hs": { mine: "join", theirs: "leave" }, "!dm:hs": { mine: "join", theirs: "invite" } },
+    });
+    expect(existingDm(client, "@bob:hs")).toBe("!dm:hs");
+  });
+
+  it("creates an encrypted DM, inviting them, and records it beside the others", async () => {
+    const f = fakeClient({ direct: { "@carol:hs": ["!c:hs"], "@bob:hs": ["!old:hs"] } });
+    expect(await startDm(f.client, "@bob:hs")).toBe("!new:hs");
+    expect(f.client.createRoom).toHaveBeenCalledWith({
+      preset: "trusted_private_chat",
+      is_direct: true,
+      invite: ["@bob:hs"],
+      initial_state: [{ type: "m.room.encryption", state_key: "", content: { algorithm: "m.megolm.v1.aes-sha2" } }],
+    });
+    expect(f.direct()).toEqual({ "@carol:hs": ["!c:hs"], "@bob:hs": ["!old:hs", "!new:hs"] });
+  });
+
+  it("refuses someone who doesn't exist, or yourself, before creating anything", async () => {
+    const f = fakeClient({ profile: "missing" });
+    await expect(startDm(f.client, "@nobody:hs")).rejects.toBeInstanceOf(StartError);
+    await expect(startDm(f.client, "@me:hs")).rejects.toBeInstanceOf(StartError);
+    expect(f.client.createRoom).not.toHaveBeenCalled();
+  });
+
+  it("goes on when the server just won't share profiles", async () => {
+    const f = fakeClient({ profile: "hidden" });
+    expect(await startDm(f.client, "@bob:hs")).toBe("!new:hs");
+  });
+});
+
+describe("rooms", () => {
+  it("makes private rooms encrypted, and public ones not", async () => {
+    const f = fakeClient();
+    await createRoom(f.client, { name: " Plans ", topic: " ", isPublic: false });
+    expect(f.client.createRoom).toHaveBeenLastCalledWith({
+      name: "Plans",
+      preset: "private_chat",
+      initial_state: [{ type: "m.room.encryption", state_key: "", content: { algorithm: "m.megolm.v1.aes-sha2" } }],
+    });
+    await createRoom(f.client, { name: "Lounge", topic: "hi", isPublic: true });
+    expect(f.client.createRoom).toHaveBeenLastCalledWith({ name: "Lounge", topic: "hi", preset: "public_chat" });
+    await expect(createRoom(f.client, { name: "  ", isPublic: false })).rejects.toBeInstanceOf(StartError);
+  });
+
+  it("joins by address, with a link's via servers", async () => {
+    const f = fakeClient();
+    expect(await joinByAddress(f.client, "https://matrix.to/#/!abc:hs?via=hs")).toBe("!abc:hs");
+    expect(f.client.joinRoom).toHaveBeenLastCalledWith("!abc:hs", { viaServers: ["hs"] });
+    expect(await joinByAddress(f.client, "#lounge:hs")).toBe("!joined:hs");
+    await expect(joinByAddress(f.client, "lounge")).rejects.toBeInstanceOf(StartError);
+  });
+});
