@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type UIEvent } from "react";
+import { ContextMenu } from "./ContextMenu";
 import { placeReceipts, useReceiptsVersion } from "../matrix/receipts";
 import { eventAt, landingIndex } from "../matrix/jump";
 import { PinsContext, setPinned, usePins } from "../matrix/pins";
@@ -86,6 +87,7 @@ export function RoomView({
   // The event a jump found; it lands on the first message from there.
   const [landing, setLanding] = useState<string | null>(null);
   const [jumpMenu, setJumpMenu] = useState<{ x: number; y: number; from: HTMLElement } | null>(null);
+  const [moreMenu, setMoreMenu] = useState<{ x: number; y: number; from: HTMLElement } | null>(null);
   const [pickingDate, setPickingDate] = useState(false);
   // Opened at a message: jumping from the first render, so nothing is
   // marked read in the live view shown while it loads.
@@ -611,13 +613,14 @@ export function RoomView({
           {topic ? <p title={topic}>{topic}</p> : <p>{room.getJoinedMemberCount()} members</p>}
         </div>
         {encrypted && (
-          <span className="pill" title={cryptoOff ?? "Messages here are end-to-end encrypted"}>
-            Encrypted
+          <span className="pill head-encrypted" title={cryptoOff ?? "Messages here are end-to-end encrypted"}>
+            <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden><rect x="5" y="10.5" width="14" height="10" rx="2.5" fill="none" stroke="currentColor" strokeWidth="2"/><path d="M8.5 10.5V8a3.5 3.5 0 017 0v2.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
+            <span className="pill-text">Encrypted</span>
           </span>
         )}
         {joined && (
           <button
-            className="icon-btn"
+            className="icon-btn head-wide"
             onClick={(e) => {
               const r = e.currentTarget.getBoundingClientRect();
               setJumpMenu({ x: r.left, y: r.bottom + 4, from: e.currentTarget });
@@ -640,11 +643,47 @@ export function RoomView({
         </button>
         )}
         {joined && (
-          <button className="icon-btn" onClick={() => setShowSettings(true)} data-tip="Room settings" aria-label="Room settings">
+          <button className="icon-btn head-wide" onClick={() => setShowSettings(true)} data-tip="Room settings" aria-label="Room settings">
             <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden><path d="M18.43 9.49 L20.99 10.03 L20.99 13.97 L18.43 14.51 L18.32 14.77 L19.75 16.96 L16.96 19.75 L14.77 18.32 L14.51 18.43 L13.97 20.99 L10.03 20.99 L9.49 18.43 L9.23 18.32 L7.04 19.75 L4.25 16.96 L5.68 14.77 L5.57 14.51 L3.01 13.97 L3.01 10.03 L5.57 9.49 L5.68 9.23 L4.25 7.04 L7.04 4.25 L9.23 5.68 L9.49 5.57 L10.03 3.01 L13.97 3.01 L14.51 5.57 L14.77 5.68 L16.96 4.25 L19.75 7.04 L18.32 9.23Z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"/><circle cx="12" cy="12" r="2.8" fill="none" stroke="currentColor" strokeWidth="1.6"/></svg>
           </button>
         )}
+        {joined && (
+          // On a narrow screen, jump to date and room settings fold into
+          // this menu, so the room's name keeps most of the row.
+          <button
+            className="icon-btn head-narrow"
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              setMoreMenu({ x: r.right, y: r.bottom + 4, from: e.currentTarget });
+            }}
+            aria-haspopup="menu"
+            aria-label="More room options"
+          >
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden><circle cx="5.5" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="18.5" cy="12" r="1.7" fill="currentColor"/></svg>
+          </button>
+        )}
       </header>
+      {moreMenu && (
+        <ContextMenu
+          x={moreMenu.x}
+          y={moreMenu.y}
+          label="More room options"
+          returnFocus={moreMenu.from}
+          trigger={moreMenu.from}
+          onClose={() => setMoreMenu(null)}
+          items={[
+            {
+              label: "Jump to date",
+              onSelect: () => {
+                const from = moreMenu.from;
+                const r = from.getBoundingClientRect();
+                setJumpMenu({ x: r.right, y: r.bottom + 4, from });
+              },
+            },
+            { label: "Room settings", onSelect: () => setShowSettings(true) },
+          ]}
+        />
+      )}
       {joined && <PinnedBar room={room} ids={pins.ids} onJump={(id) => void jumpToEvent(id)} />}
       {threadId && joined && (
         <ThreadPanel key={threadId} room={room} threadId={threadId} focus={threadFocus} onClose={closeThread} onOpenPerson={openPersonInThread} mention={mention && mention.thread === threadId ? mention : null} />
