@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { EventEmitter } from "events";
 import type { MatrixClient, Room } from "matrix-js-sdk";
 import { ClientContext } from "../matrix/hooks";
@@ -17,9 +17,17 @@ vi.mock("./Avatar", () => ({ Avatar: ({ name }: { name: string }) => <span>{name
 const rooms = await import("../matrix/rooms");
 const { PersonPanel } = await import("./PersonPanel");
 
+// Your ignore list, as the fake client's account data has it.
+let ignoredList: string[] = [];
+const setIgnoredUsers = vi.fn(async (list: string[]) => {
+  ignoredList = list;
+  return {};
+});
+
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  ignoredList = [];
 });
 
 function show(
@@ -47,6 +55,9 @@ function show(
   const act_ = () => vi.fn(async () => (opts.fail ? Promise.reject(new Error("no")) : {}));
   const client = Object.assign(new EventEmitter(), {
     getUserId: () => "@me:hs",
+    getIgnoredUsers: () => ignoredList,
+    isUserIgnored: (u: string) => ignoredList.includes(u),
+    setIgnoredUsers: setIgnoredUsers,
     getCrypto: () => (opts.crypto === false ? undefined : crypto),
     kick: act_(),
     ban: act_(),
@@ -287,3 +298,42 @@ describe("a person's details", () => {
     });
   });
 });
+
+describe("ignoring a person", () => {
+  it("asks first, then adds them to your list, keeping the others", async () => {
+    ignoredList = ["@carol:hs"];
+    const { client } = show();
+    fireEvent.click(screen.getByRole("button", { name: "Ignore" }));
+    const dialog = screen.getByRole("dialog", { name: "Ignore Bob?" });
+    expect(setIgnoredUsers).not.toHaveBeenCalled();
+    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Ignore" })));
+    expect(setIgnoredUsers).toHaveBeenCalledWith(["@carol:hs", "@bob:hs"]);
+    expect(screen.getByRole("status").textContent).toBe("Ignoring Bob.");
+    // The account data comes back from the server: the button follows it.
+    await act(async () => {
+      (client as unknown as EventEmitter).emit("accountData", { getType: () => "m.ignored_user_list" });
+      await new Promise((r) => requestAnimationFrame(r));
+    });
+    expect(screen.getByRole("button", { name: "Unignore" })).toBeTruthy();
+  });
+
+  it("unignores without asking, and isn't offered for yourself", async () => {
+    ignoredList = ["@bob:hs", "@carol:hs"];
+    show();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Unignore" })));
+    expect(setIgnoredUsers).toHaveBeenCalledWith(["@carol:hs"]);
+    cleanup();
+    show({ userId: "@me:hs" });
+    expect(screen.queryByRole("button", { name: "Ignore" })).toBeNull();
+  });
+
+  it("keeps the dialog open with the error when it fails", async () => {
+    setIgnoredUsers.mockRejectedValueOnce(new Error("no"));
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Ignore" }));
+    const dialog = screen.getByRole("dialog", { name: "Ignore Bob?" });
+    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Ignore" })));
+    expect(within(dialog).getByRole("alert").textContent).toContain("Couldn't ignore them");
+  });
+});
+

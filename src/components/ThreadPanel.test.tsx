@@ -70,7 +70,7 @@ function setup(
     thread.emit("Room.timeline", page[0], undefined);
     return true;
   });
-  const client = Object.assign(new EventEmitter(), { getUserId: () => "@me:hs", sendReadReceipt, paginateEventTimeline }) as unknown as MatrixClient;
+  const client = Object.assign(new EventEmitter(), { getUserId: () => "@me:hs", getIgnoredUsers: () => [], sendReadReceipt, paginateEventTimeline }) as unknown as MatrixClient;
   const onClose = vi.fn();
   const tree = (focus?: { eventId: string; n: number }) => (
     <ClientContext.Provider value={client}>
@@ -259,5 +259,24 @@ describe("the thread panel", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("someone you've ignored, in a thread", () => {
+  it("hides their root and replies, keeps the others', and shows them again once unignored", async () => {
+    const { client } = setup({ replies: [message("$1", "@b:hs", "$root"), message("$2", "@a:hs", "$root")] });
+    // The root and $2 are from @a:hs.
+    Object.assign(client, { getIgnoredUsers: () => ["@a:hs"] });
+    const changed = () =>
+      act(async () => {
+        (client as unknown as EventEmitter).emit("accountData", { getType: () => "m.ignored_user_list" });
+        await new Promise((r) => requestAnimationFrame(r));
+      });
+    await changed();
+    expect(screen.getAllByTestId("msg").map((m) => m.textContent)).toEqual(["$1"]);
+    expect(screen.getByText("A message from someone you've ignored.")).toBeTruthy();
+    Object.assign(client, { getIgnoredUsers: () => [] });
+    await changed();
+    expect(screen.getAllByTestId("msg").map((m) => m.textContent)).toEqual(["$root", "$1", "$2"]);
   });
 });

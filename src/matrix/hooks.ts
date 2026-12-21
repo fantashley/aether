@@ -24,7 +24,7 @@ export function useClient(): MatrixClient {
 }
 
 /** Re-render (at most once per frame) whenever any of the given client events fire. */
-function useClientTick(client: MatrixClient, events: string[], filter?: (...args: unknown[]) => boolean) {
+export function useClientTick(client: MatrixClient, events: string[], filter?: (...args: unknown[]) => boolean) {
   const [tick, bump] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
     let frame = 0;

@@ -3,6 +3,7 @@ import { EventType, KnownMembership, RoomMemberEvent, RoomStateEvent, type Matri
 import { useClient } from "../matrix/hooks";
 import { memberColorSlot } from "../matrix/events";
 import { startDm, StartError } from "../matrix/rooms";
+import { setIgnored, useIgnored } from "../matrix/ignore";
 import { ROLES, levelOf, powersOver } from "../matrix/moderation";
 import { Avatar } from "./Avatar";
 import { useNavigate } from "./navigate";
@@ -178,6 +179,7 @@ export function PersonPanel({
           <button className="btn btn-sm" onClick={copyLink}>
             Copy link
           </button>
+          {!isMe && <IgnoreButton userId={userId} name={name} onNote={setNote} />}
         </div>
         {note && (
           <p className={note.error ? "form-error" : "muted"} role={note.error ? "alert" : "status"}>
@@ -307,6 +309,63 @@ function Moderation({ room, userId, name }: { room: Room; userId: string; name: 
         />
       )}
     </section>
+  );
+}
+
+/**
+ * Ignore a person, as in Element: their messages and invitations are hidden
+ * everywhere. Asks first, since the server then drops what they sent from
+ * your view. Unignoring needs no asking.
+ */
+function IgnoreButton({ userId, name, onNote }: { userId: string; name: string; onNote(note: { error: boolean; text: string } | null): void }) {
+  const client = useClient();
+  const ignored = useIgnored(client, userId);
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function change(to: boolean) {
+    setBusy(true);
+    setError(null);
+    onNote(null);
+    try {
+      await setIgnored(client, userId, to);
+      setAsking(false);
+      onNote({ error: false, text: to ? `Ignoring ${name}.` : `No longer ignoring ${name}.` });
+    } catch {
+      const text = to ? "Couldn't ignore them. Try again." : "Couldn't stop ignoring them. Try again.";
+      if (to) setError(text);
+      else onNote({ error: true, text });
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      {ignored ? (
+        <button className="btn btn-sm" onClick={() => void change(false)} disabled={busy}>
+          {busy ? "Working…" : "Unignore"}
+        </button>
+      ) : (
+        <button className="btn btn-sm" onClick={() => setAsking(true)} disabled={busy}>
+          Ignore
+        </button>
+      )}
+      {asking && (
+        <ConfirmDialog
+          title={`Ignore ${name}?`}
+          text="You won't see their messages or invitations anywhere. Messages they've already sent are hidden too, and stay hidden until you stop ignoring them."
+          action="Ignore"
+          danger
+          busy={busy}
+          error={error}
+          onCancel={() => {
+            setAsking(false);
+            setError(null);
+          }}
+          onConfirm={() => void change(true)}
+        />
+      )}
+    </>
   );
 }
 

@@ -27,6 +27,7 @@ import { canReplyInThread, threadIdOf, threadsOn } from "../matrix/threads";
 import { ThreadSummaryLine } from "./ThreadSummary";
 import { ForwardDialog } from "./ForwardDialog";
 import { canForward } from "../matrix/forward";
+import { useIgnoredUsers } from "../matrix/ignore";
 
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "😮", "🙏"];
 
@@ -368,9 +369,18 @@ export function Reactions({ room, eventId, onToggle }: { room: Room; eventId: st
 
 function ReplyQuote({ room, event, anchorPrefix }: { room: Room; event: MatrixEvent; anchorPrefix: string }) {
   const client = useClient();
+  const ignored = useIgnoredUsers(client);
   const targetId = quotedReplyId(event, threadsOn(client));
   if (!targetId || event.isRedacted()) return null;
-  const target = room.findEventById(targetId);
+  const found = room.findEventById(targetId);
+  // A message from someone you've ignored is hidden, here too.
+  if (found && ignored.has(found.getSender() ?? ""))
+    return (
+      <button className="reply-quote" disabled>
+        <span>Replying to someone you've ignored</span>
+      </button>
+    );
+  const target = found;
   const jump = () => document.getElementById(`${anchorPrefix}${targetId}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
   return (
     <button className="reply-quote" onClick={jump} disabled={!target}>

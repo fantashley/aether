@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MatrixEvent, type MatrixClient, type Room, type Thread } from "matrix-js-sdk";
+import { EventEmitter } from "events";
 import { ClientContext } from "../matrix/hooks";
 import { Message } from "./Message";
 
@@ -24,21 +25,23 @@ function message(id: string, thread?: string) {
   });
 }
 
-function setup(event: MatrixEvent, opts: { threads?: boolean; thread?: Partial<Thread> | null } = {}) {
-  const client = lenient({
+function setup(event: MatrixEvent, opts: { threads?: boolean; thread?: Partial<Thread> | null; events?: MatrixEvent[] } = {}) {
+  let ignoredList: string[] = [];
+  const client = lenient(Object.assign(new EventEmitter(), {
+    getIgnoredUsers: () => ignoredList,
     getUserId: () => "@me:hs",
     supportsThreads: () => opts.threads ?? true,
     makeTxnId: () => "txn",
     sendEvent: vi.fn(async () => ({ event_id: "$re" })),
     redactEvent: vi.fn(async () => ({})),
-  }) as unknown as MatrixClient & { sendEvent: ReturnType<typeof vi.fn> };
+  })) as unknown as MatrixClient & { sendEvent: ReturnType<typeof vi.fn> };
   const room = lenient({
     roomId: "!r",
     getMember: () => null,
     getJoinedMembers: () => [],
     getJoinedMemberCount: () => 2,
     getInvitedMemberCount: () => 0,
-    findEventById: () => undefined,
+    findEventById: (id: string) => opts.events?.find((e) => e.getId() === id),
     getThread: (id: string) => (opts.thread && id === "$m" ? ({ id: "$m", events: [], ...opts.thread } as Thread) : null),
     getThreadUnreadNotificationCount: () => 0,
     relations: { getChildEventsForEvent: () => undefined },
@@ -50,7 +53,14 @@ function setup(event: MatrixEvent, opts: { threads?: boolean; thread?: Partial<T
     </ClientContext.Provider>
   );
   const { rerender } = render(ui());
-  return { client, onOpenThread, rerender: () => rerender(ui()) };
+  // Change your ignore list, as account data arriving does.
+  const ignore = (list: string[]) =>
+    act(async () => {
+      ignoredList = list;
+      (client as unknown as EventEmitter).emit("accountData", { getType: () => "m.ignored_user_list" });
+      await new Promise((r) => requestAnimationFrame(r));
+    });
+  return { client, onOpenThread, rerender: () => rerender(ui()), ignore };
 }
 
 describe("threads on a message", () => {
@@ -118,3 +128,25 @@ describe("forwarding a message", () => {
     expect(screen.queryByRole("button", { name: "Forward" })).toBeNull();
   });
 });
+
+describe("a reply to someone you've ignored", () => {
+  it("doesn't show their message in its quote, until you unignore them", async () => {
+    const original = new MatrixEvent({ type: "m.room.message", content: { msgtype: "m.text", body: "secret words" }, sender: "@pest:hs", event_id: "$o", room_id: "!r", origin_server_ts: 1 });
+    const reply = new MatrixEvent({
+      type: "m.room.message",
+      content: { msgtype: "m.text", body: "answer", "m.relates_to": { "m.in_reply_to": { event_id: "$o" } } },
+      sender: "@a:hs",
+      event_id: "$m",
+      room_id: "!r",
+      origin_server_ts: 2,
+    });
+    const { ignore } = setup(reply, { events: [original] });
+    expect(screen.getByText("secret words")).toBeTruthy();
+    await ignore(["@pest:hs"]);
+    expect(screen.queryByText("secret words")).toBeNull();
+    expect(screen.getByText("Replying to someone you've ignored")).toBeTruthy();
+    await ignore([]);
+    expect(screen.getByText("secret words")).toBeTruthy();
+  });
+});
+
