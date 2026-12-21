@@ -349,3 +349,13 @@ export function addableRooms(client: MatrixClient, space: Room): Room[] {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** Whether a space links to a room directly (not through a subspace). */
+export function isDirectChild(space: Room, roomId: string): boolean {
+  return childIds(space).includes(roomId);
+}
+
+/** Take a room out of a space: its link's content emptied, as the spec says. */
+export async function removeFromSpace(client: MatrixClient, spaceId: string, roomId: string): Promise<void> {
+  await client.sendStateEvent(spaceId, EventType.SpaceChild, {}, roomId);
+}
+
