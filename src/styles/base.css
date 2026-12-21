@@ -99,6 +99,8 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .field span { font-size: 13px; font-weight: 700; color: var(--text-muted); }
 .field input, .search {
   width: 100%;
+  /* iOS draws search fields its own way (rounded, dark) unless told not to. */
+  -webkit-appearance: none; appearance: none;
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
