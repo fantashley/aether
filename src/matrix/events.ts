@@ -158,14 +158,19 @@ export function failedEdits(room: Room, original: MatrixEvent): { retry: MatrixE
 }
 
 /** An edit of `original` to `body`: m.new_content, with a "* " fallback for clients without edits. */
-export function editContent(original: MatrixEvent, body: string, html: string | null = null): Record<string, unknown> {
+export function editContent(original: MatrixEvent, body: string, html: string | null = null, mentioned?: string[]): Record<string, unknown> {
   const msgtype = original.getContent().msgtype as string;
   const formatted = html ? { format: "org.matrix.custom.html", formatted_body: html } : {};
+  // The edited message mentions `mentioned`; only those it didn't before are
+  // notified (the spec's rule for edits).
+  const before = new Set(mentionedIn(original));
+  const mentions = mentioned ? { "m.mentions": { user_ids: mentioned.filter((id) => !before.has(id)) } } : {};
   return {
     msgtype,
     body: `* ${body}`,
     ...(html ? { format: "org.matrix.custom.html", formatted_body: `* ${html}` } : {}),
-    "m.new_content": { msgtype, body, ...formatted },
+    ...mentions,
+    "m.new_content": { msgtype, body, ...formatted, ...(mentioned ? { "m.mentions": { user_ids: mentioned } } : {}) },
     "m.relates_to": { rel_type: RelationType.Replace, event_id: original.getId() },
   };
 }
@@ -267,4 +272,11 @@ export function memberColorSlot(room: Room, userId: string, me: string | null): 
   const slot = colorSlot(userId);
   if (!me || userId === me || room.getJoinedMemberCount() + room.getInvitedMemberCount() > 2) return slot;
   return slot === colorSlot(me) ? (slot % 6) + 1 : slot;
+}
+
+/** Who a message mentions, as last edited. */
+export function mentionedIn(event: MatrixEvent): string[] {
+  const content = (event.replacingEvent()?.getContent()["m.new_content"] as Record<string, unknown> | undefined) ?? event.getContent();
+  const ids = (content["m.mentions"] as { user_ids?: unknown } | undefined)?.user_ids;
+  return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
 }

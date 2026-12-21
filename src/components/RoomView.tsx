@@ -11,6 +11,7 @@ import { RoomAvatar } from "./Avatar";
 import { Message } from "./Message";
 import { Composer } from "./Composer";
 import { MembersPanel } from "./MembersPanel";
+import { personClicked } from "./personLinks";
 import { PersonPanel } from "./PersonPanel";
 import { RoomSettingsPanel } from "./RoomSettingsPanel";
 import { SearchPanel } from "./SearchPanel";
@@ -112,8 +113,18 @@ export function RoomView({
   const [showPeople, setShowPeople] = useState(false);
   const closePeople = useCallback(() => setShowPeople(false), []);
   // A person's details: from a message, or from the People list (Back returns there).
-  const [person, setPerson] = useState<{ id: string; fromList: boolean } | null>(null);
+  // From a thread, Mention goes to the thread's composer.
+  const [person, setPerson] = useState<{ id: string; fromList: boolean; inThread?: boolean } | null>(null);
   const openPerson = useCallback((id: string) => setPerson({ id, fromList: false }), []);
+  const openPersonInThread = useCallback((id: string) => setPerson({ id, fromList: false, inThread: true }), []);
+  // A person to mention in a composer, from their details: the room's, or
+  // (with `thread`) that thread's. A request is used once: the composer
+  // takes it as it renders, then it's cleared, so no composer mounted
+  // later (another thread, the same one reopened) takes it again.
+  const [mention, setMention] = useState<{ userId: string; name: string; thread: string | null } | null>(null);
+  useEffect(() => {
+    if (mention) setMention(null);
+  }, [mention]);
   const closePerson = useCallback(() => {
     setPerson(null);
     setShowPeople(false);
@@ -305,6 +316,13 @@ export function RoomView({
   const followLink = useCallback(
     (e: React.MouseEvent) => {
       if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      // A mention opens the person's details.
+      const mentioned = personClicked(e);
+      if (mentioned) {
+        e.preventDefault();
+        openPerson(mentioned);
+        return;
+      }
       const a = (e.target as Element).closest?.("a[href]");
       const link = a && parseMatrixLink(a.getAttribute("href")!);
       const to = link && joinedRoomFor(client, link.idOrAlias);
@@ -313,7 +331,7 @@ export function RoomView({
       if (to.roomId === room.roomId && link.eventId) void jumpToEvent(link.eventId);
       else navigate({ roomId: to.roomId, eventId: link.eventId });
     },
-    [client, room, navigate, jumpToEvent],
+    [client, room, navigate, jumpToEvent, openPerson],
   );
 
   const jumpToLatest = useCallback(() => {
@@ -565,7 +583,7 @@ export function RoomView({
         )}
       </header>
       {threadId && joined && (
-        <ThreadPanel key={threadId} room={room} threadId={threadId} focus={threadFocus} onClose={closeThread} onOpenPerson={openPerson} />
+        <ThreadPanel key={threadId} room={room} threadId={threadId} focus={threadFocus} onClose={closeThread} onOpenPerson={openPersonInThread} mention={mention && mention.thread === threadId ? mention : null} />
       )}
       {showSettings && joined && <RoomSettingsPanel room={room} onClose={closeSettings} />}
       {showSearch && joined && (
@@ -585,6 +603,15 @@ export function RoomView({
           userId={person.id}
           onClose={closePerson}
           onBack={person.fromList && showPeople ? backToPeople : undefined}
+          onMention={
+            joined
+              ? (userId, name) => {
+                  const inThread = !!person.inThread && !!threadId;
+                  closePerson();
+                  setMention({ userId, name, thread: inThread ? threadId : null });
+                }
+              : undefined
+          }
         />
       ) : (
         showPeople &&
@@ -675,6 +702,7 @@ export function RoomView({
           onEdit={startEdit}
           onEditLast={editLast}
           quote={quote}
+          mention={mention && mention.thread === null ? mention : null}
         />
       )}
     </section>

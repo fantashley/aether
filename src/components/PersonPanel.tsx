@@ -41,7 +41,20 @@ function standingOf(member: RoomMember | null): string {
  * here, whether they're verified, and ways to reach them.
  * `onBack`, if given, returns to where they were chosen (the People list).
  */
-export function PersonPanel({ room, userId, onClose, onBack }: { room: Room; userId: string; onClose(): void; onBack?(): void }) {
+export function PersonPanel({
+  room,
+  userId,
+  onClose,
+  onBack,
+  onMention,
+}: {
+  room: Room;
+  userId: string;
+  onClose(): void;
+  onBack?(): void;
+  /** Mention them in the message being written (by the name the room knows them by). */
+  onMention?(userId: string, name: string): void;
+}) {
   const client = useClient();
   const navigate = useNavigate();
   const panel = useRef<HTMLElement>(null);
@@ -147,6 +160,11 @@ export function PersonPanel({ room, userId, onClose, onBack }: { room: Room; use
           {!isMe && (
             <button className="btn btn-primary btn-sm" onClick={message} disabled={opening}>
               {opening ? "Opening…" : "Message"}
+            </button>
+          )}
+          {onMention && (
+            <button className="btn btn-sm" onClick={() => onMention(userId, room.getMember(userId)?.name ?? userId)}>
+              Mention
             </button>
           )}
           <button className="btn btn-sm" onClick={copyLink}>

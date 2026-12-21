@@ -28,7 +28,17 @@ function message(id: string, sender = "@a:hs", thread?: string) {
   return new MatrixEvent({ type: "m.room.message", content: { msgtype: "m.text", body: id, ...relates }, sender, event_id: id, room_id: "!r", origin_server_ts: 1000 });
 }
 
-function setup(opts: { replies?: MatrixEvent[]; thread?: boolean; focus?: { eventId: string; n: number }; older?: MatrixEvent[][]; loaded?: boolean } = {}) {
+function setup(
+  opts: {
+    replies?: MatrixEvent[];
+    thread?: boolean;
+    focus?: { eventId: string; n: number };
+    older?: MatrixEvent[][];
+    loaded?: boolean;
+    onOpenPerson?: (id: string) => void;
+    mention?: { userId: string; name: string } | null;
+  } = {},
+) {
   const root = message("$root");
   const replies = opts.replies ?? [message("$1", "@b:hs", "$root"), message("$2", "@c:hs", "$root")];
   const thread = Object.assign(new EventEmitter(), {
@@ -64,7 +74,7 @@ function setup(opts: { replies?: MatrixEvent[]; thread?: boolean; focus?: { even
   const onClose = vi.fn();
   const tree = (focus?: { eventId: string; n: number }) => (
     <ClientContext.Provider value={client}>
-      <ThreadPanel room={room} threadId="$root" onClose={onClose} focus={focus} />
+      <ThreadPanel room={room} threadId="$root" onClose={onClose} focus={focus} onOpenPerson={opts.onOpenPerson} mention={opts.mention} />
     </ClientContext.Provider>
   );
   const r = render(tree(opts.focus));
@@ -107,6 +117,28 @@ describe("the thread panel", () => {
     const again = setup({ replies: [] });
     expect(again.sendReadReceipt).not.toHaveBeenCalled();
     expect(screen.getByRole("separator").textContent).toBe("No replies yet");
+  });
+
+  it("opens the person a mention in the thread links to, and leaves other links alone", () => {
+    const onOpenPerson = vi.fn();
+    setup({ onOpenPerson });
+    const timeline = document.querySelector(".thread-timeline")!;
+    const pill = document.createElement("a");
+    pill.href = "https://matrix.to/#/%40bob%3Ahs";
+    const other = document.createElement("a");
+    other.href = "https://example.com/";
+    timeline.append(pill, other);
+    expect(fireEvent.click(pill)).toBe(false);
+    expect(onOpenPerson).toHaveBeenCalledWith("@bob:hs");
+    expect(fireEvent.click(other)).toBe(true);
+    fireEvent.click(pill, { metaKey: true });
+    expect(onOpenPerson).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes a person to mention to its own composer", () => {
+    const mention = { userId: "@bob:hs", name: "Bob" };
+    setup({ mention });
+    expect(composerProps.at(-1)!.mention).toBe(mention);
   });
 
   it("shows a message that has no thread yet, ready for its first reply", () => {

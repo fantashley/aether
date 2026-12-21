@@ -1,12 +1,15 @@
-import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type ChangeEvent, type KeyboardEvent, type SyntheticEvent } from "react";
 import { EmojiPicker } from "./EmojiPicker";
 import { roomDisplayName, useRoomNames } from "../matrix/roomName";
 import { insertQuote } from "../matrix/quote";
-import { inCodeFence, markdownHtml } from "../matrix/markdown";
-import { MsgType, type MatrixEvent, type Room } from "matrix-js-sdk";
+import { inCodeFence } from "../matrix/markdown";
+import { MsgType, type MatrixEvent, type Room, type RoomMember } from "matrix-js-sdk";
+import { editRange, insertMention, mentionQuery, mentionsHtml, mentionsInMessage, remapMentions, suggestMembers, type Mention } from "../matrix/mentions";
+import { Avatar } from "./Avatar";
+import { memberColorSlot } from "../matrix/events";
 import type { RoomMessageEventContent } from "matrix-js-sdk/lib/@types/events";
 import { useClient } from "../matrix/hooks";
-import { canEdit, editContent, editableBody, failedEdits, previewText, senderName } from "../matrix/events";
+import { canEdit, editContent, editableBody, failedEdits, mentionedIn, previewText, senderName } from "../matrix/events";
 import { uploadEncryptedFile, uploadFile } from "../matrix/media";
 import { threadIdOf } from "../matrix/threads";
 
@@ -23,9 +26,11 @@ interface Props {
   quote?: { text: string } | null;
   /** Replying in this thread (its root's id), not to the room. */
   threadId?: string;
+  /** A person to mention at the caret; a new object each time Mention is pressed. */
+  mention?: { userId: string; name: string } | null;
 }
 
-export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEditLast, quote, threadId }: Props) {
+export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEditLast, quote, threadId, mention }: Props) {
   const client = useClient();
   useRoomNames();
   const roomName = roomDisplayName(client, room);
@@ -39,6 +44,29 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
   const [emojiOpen, setEmojiOpen] = useState(false);
   // Where the caret was when focus left the text box for the picker.
   const caret = useRef<{ start: number; end: number } | null>(null);
+  // People mentioned in the text, by where their names stand in it. People
+  // a message being edited mentions without a link to them stay mentioned.
+  const mentions = useRef<Mention[]>([]);
+  const unlinked = useRef<string[]>([]);
+  // The mentions a message being edited started with, to tell whether an
+  // edit changed them.
+  const editMentions = useRef<Mention[]>([]);
+  // The selection just before the user's latest change, to tell where it was.
+  const selection = useRef<{ start: number; end: number } | null>(null);
+  /** Change the text, carrying the mentions in it along; `range` is the part of the text replaced. */
+  function changeText(next: string, range?: { start: number; end: number } | null) {
+    mentions.current = remapMentions(text, next, mentions.current, range);
+    setText(next);
+  }
+  /** The composer moved the caret itself (inserting something): the next change starts from there. */
+  function caretAt(at: number) {
+    caret.current = { start: at, end: at };
+    selection.current = { start: at, end: at };
+  }
+  // Suggestions for the @-word being typed; Escape dismisses them for that word.
+  const [suggest, setSuggest] = useState<{ start: number; query: string; items: RoomMember[]; index: number } | null>(null);
+  const dismissed = useRef<number | null>(null);
+  const listId = useId();
 
   useEffect(() => {
     if (replyTo) input.current?.focus();
@@ -47,15 +75,25 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
   // Entering edit mode puts the message's text in the composer, keeping any
   // draft to give back when the edit ends.
   const draft = useRef<string | null>(null);
+  const draftMentions = useRef<Mention[]>([]);
   const editingId = editing?.getId();
   useEffect(() => {
+    setSuggest(null);
     if (!editing) {
       if (draft.current !== null) {
         setText(draft.current);
+        mentions.current = draftMentions.current;
+        unlinked.current = [];
         draft.current = null;
       }
       return;
     }
+    if (draft.current === null) draftMentions.current = mentions.current;
+    // The message's mentions stay mentions, where its text shows them.
+    const found = mentionsOf(editing);
+    mentions.current = found.mentions;
+    editMentions.current = found.mentions;
+    unlinked.current = found.others;
     setText((t) => {
       if (draft.current === null) draft.current = t;
       return editableBody(editing);
@@ -82,8 +120,13 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
       return;
     }
     onEdit(null);
-    // Unchanged: nothing to send, and any failed attempt stays to retry.
-    if (body === editableBody(original).trim()) return;
+    const { html, userIds: linked } = mentionsHtml(body, trimmedMentions(text, mentions.current));
+    const userIds = [...linked, ...unlinked.current.filter((id) => !linked.includes(id))];
+    // Unchanged (its text, and which names in it are links to whom): nothing
+    // to send, and any failed attempt stays to retry.
+    const before = editableBody(original);
+    const sameMentions = mentionKey(before.trim(), trimmedMentions(before, liveMentions(before, editMentions.current))) === mentionKey(body, trimmedMentions(text, liveMentions(text, mentions.current)));
+    if (body === before.trim() && sameMentions) return;
     // Earlier failed attempts at this edit are superseded by this one.
     const { retry, stale } = failedEdits(room, original);
     for (const e of retry ? [...stale, retry] : stale) {
@@ -98,7 +141,7 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
     // this composer is gone or busy with something else by then.
     try {
       // (An edit of a thread reply carries the thread, so its echo shows there.)
-      await client.sendMessage(room.roomId, threadIdOf(original) ?? null, editContent(original, body, markdownHtml(body)) as unknown as RoomMessageEventContent);
+      await client.sendMessage(room.roomId, threadIdOf(original) ?? null, editContent(original, body, html, userIds) as unknown as RoomMessageEventContent);
     } catch {
       // Shown on the message (failedEdits).
     }
@@ -121,12 +164,19 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
     const body = text.trim();
     if (!body) return;
     setText("");
+    setSuggest(null);
     onCancelReply();
     stopTyping();
-    const html = markdownHtml(body);
-    const content: RoomMessageEventContent = html
-      ? { msgtype: MsgType.Text, body, format: "org.matrix.custom.html", formatted_body: html }
-      : { msgtype: MsgType.Text, body };
+    const { html, userIds } = mentionsHtml(body, trimmedMentions(text, mentions.current));
+    mentions.current = [];
+    // Always say who is mentioned (maybe no one), so only those people are
+    // notified, not anyone whose name happens to be in the text.
+    const content = {
+      msgtype: MsgType.Text,
+      body,
+      ...(html ? { format: "org.matrix.custom.html", formatted_body: html } : {}),
+      "m.mentions": { user_ids: userIds },
+    } as RoomMessageEventContent;
     try {
       // In a thread, the SDK adds the thread relation (a reply to a message
       // there is kept as a real reply, not just the thread's fallback).
@@ -151,8 +201,8 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
       ? { start: box.selectionStart, end: box.selectionEnd }
       : caret.current ?? { start: text.length, end: text.length };
     const next = insertQuote(text, at, quote.text);
-    caret.current = { start: next.caret, end: next.caret };
-    setText(next.text);
+    caretAt(next.caret);
+    changeText(next.text, editRange(text, next.text, at, next.caret));
     requestAnimationFrame(() => {
       box?.focus();
       box?.setSelectionRange(next.caret, next.caret);
@@ -167,13 +217,92 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
     const at = caret.current ?? { start: text.length, end: text.length };
     const next = text.slice(0, at.start) + emoji + text.slice(at.end);
     const after = at.start + emoji.length;
-    caret.current = { start: after, end: after };
-    setText(next);
+    caretAt(after);
+    changeText(next, at);
     requestAnimationFrame(() => box?.setSelectionRange(after, after));
   }
 
+  useEffect(() => {
+    const box = input.current;
+    if (!box) return;
+    const note = () => {
+      selection.current = { start: box.selectionStart, end: box.selectionEnd };
+    };
+    box.addEventListener("beforeinput", note);
+    return () => box.removeEventListener("beforeinput", note);
+  }, []);
+
+  // Members may be loaded lazily: the first suggestion loads them all, then
+  // suggests again for what's being typed then.
+  const [membersLoaded, setMembersLoaded] = useState(0);
+  const loadingMembers = useRef(false);
+  useEffect(() => {
+    const box = input.current;
+    if (membersLoaded && box && document.activeElement === box) refreshSuggest(box.value, box.selectionStart);
+    // Only when loading finishes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [membersLoaded]);
+
+  /** Suggest people for the @-word before the caret, if there is one. */
+  function refreshSuggest(value: string, at: number) {
+    const q = mentionQuery(value, at);
+    if (!q || q.start === dismissed.current) {
+      if (!q) dismissed.current = null;
+      setSuggest(null);
+      return;
+    }
+    if (!loadingMembers.current) {
+      loadingMembers.current = true;
+      room.loadMembersIfNeeded?.().then(
+        () => setMembersLoaded((n) => n + 1),
+        () => {
+          loadingMembers.current = false; // try again next time
+        },
+      );
+    }
+    const items = suggestMembers(room, q.query, client.getUserId());
+    setSuggest((s) => (items.length ? { ...q, items, index: s && s.start === q.start ? Math.min(s.index, items.length - 1) : 0 } : null));
+  }
+
+  function choose(member: RoomMember) {
+    const box = input.current;
+    if (!suggest || !box) return;
+    const name = member.name || member.userId;
+    const next = insertMention(text, mentions.current, suggest.start, box.selectionStart, { userId: member.userId, name });
+    mentions.current = next.mentions;
+    caretAt(next.caret);
+    setSuggest(null);
+    setText(next.text);
+    requestAnimationFrame(() => {
+      box.focus();
+      box.setSelectionRange(next.caret, next.caret);
+    });
+  }
+
+  // Mention (from a person's details): insert their name at the caret, as a mention.
+  useEffect(() => {
+    if (!mention) return;
+    const box = input.current;
+    const at = box && document.activeElement === box ? box.selectionStart : caret.current?.start ?? text.length;
+    const lead = at > 0 && !/\s/.test(text[at - 1]) ? " " : "";
+    const withLead = lead ? { text: text.slice(0, at) + lead + text.slice(at), at: at + 1 } : { text, at };
+    const next = insertMention(withLead.text, remapMentions(text, withLead.text, mentions.current, { start: at, end: at }), withLead.at, withLead.at, mention);
+    mentions.current = next.mentions;
+    caretAt(next.caret);
+    setText(next.text);
+    requestAnimationFrame(() => {
+      box?.focus();
+      box?.setSelectionRange(next.caret, next.caret);
+    });
+    // Only a new request inserts; the text it read is the current one.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mention]);
+
   function onChange(e: ChangeEvent<HTMLTextAreaElement>) {
-    setText(e.target.value);
+    const sel = selection.current;
+    changeText(e.target.value, sel && editRange(text, e.target.value, sel, e.target.selectionEnd));
+    selection.current = { start: e.target.selectionStart, end: e.target.selectionEnd };
+    refreshSuggest(e.target.value, e.target.selectionStart);
     if (!e.target.value) return stopTyping();
     const now = Date.now();
     if (now - typingSent.current > 4000) {
@@ -183,6 +312,29 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    // Where a key's edit will be.
+    selection.current = { start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd };
+    // Choosing someone to mention.
+    if (suggest && !e.nativeEvent.isComposing && !e.altKey && !e.metaKey && !e.ctrlKey) {
+      const n = suggest.items.length;
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        setSuggest({ ...suggest, index: (suggest.index + (e.key === "ArrowDown" ? 1 : n - 1)) % n });
+        return;
+      }
+      if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
+        e.preventDefault();
+        choose(suggest.items[suggest.index]);
+        return;
+      }
+      if (e.key === "Escape") {
+        // Handled: nothing else (a reply, an edit, a panel) closes.
+        e.preventDefault();
+        dismissed.current = suggest.start;
+        setSuggest(null);
+        return;
+      }
+    }
     // Inside an open ``` block, Enter is a new line of code.
     const inFence = e.key === "Enter" && inCodeFence(e.currentTarget.value.slice(0, e.currentTarget.selectionStart));
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !inFence) {
@@ -229,6 +381,8 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
       } else {
         content = { msgtype: MsgType.File, body: f.name, ...where, info: { mimetype: f.type, size: f.size } } as RoomMessageEventContent;
       }
+      // A file mentions no one (its name might be someone's).
+      content = { ...content, "m.mentions": { user_ids: [] } } as RoomMessageEventContent;
       await client.sendMessage(room.roomId, threadId ?? null, withReply(content));
       onCancelReply();
     } catch (err) {
@@ -261,6 +415,28 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
           </button>
         </div>
       )}
+      {suggest && (
+        <ul className="mention-list" role="listbox" id={listId} aria-label="People to mention">
+          {suggest.items.map((m, i) => (
+            <li
+              key={m.userId}
+              id={`${listId}-${i}`}
+              role="option"
+              aria-selected={i === suggest.index}
+              className={i === suggest.index ? "active" : undefined}
+              // Keep focus (and the caret) in the text box.
+              onMouseDown={(e) => {
+                e.preventDefault();
+                choose(m);
+              }}
+            >
+              <Avatar id={m.userId} name={m.name} mxc={m.getMxcAvatarUrl() ?? undefined} size={24} slot={memberColorSlot(room, m.userId, client.getUserId())} />
+              <span className="mention-name">{m.name}</span>
+              <span className="mention-id">{m.userId}</span>
+            </li>
+          ))}
+        </ul>
+      )}
       {uploading && <div className="composer-status">Uploading {uploading}…</div>}
       {error && <div className="composer-status form-error" role="alert">{error}</div>}
       <div className="composer">
@@ -274,10 +450,20 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
           value={text}
           onChange={onChange}
           onKeyDown={onKeyDown}
+          onSelect={(e: SyntheticEvent<HTMLTextAreaElement>) => {
+            const el = e.currentTarget;
+            selection.current = { start: el.selectionStart, end: el.selectionEnd };
+            if (el.selectionStart === el.selectionEnd) refreshSuggest(el.value, el.selectionStart);
+            else setSuggest(null);
+          }}
           onBlur={(e) => {
             caret.current = { start: e.target.selectionStart, end: e.target.selectionEnd };
             stopTyping();
+            setSuggest(null);
           }}
+          aria-autocomplete="list"
+          aria-controls={suggest ? listId : undefined}
+          aria-activedescendant={suggest ? `${listId}-${suggest.index}` : undefined}
           placeholder={threadId ? "Reply in thread" : `Message ${roomName}`}
           aria-label={threadId ? `Reply in thread in ${roomName}` : `Message ${roomName}`}
         />
@@ -319,4 +505,32 @@ async function imageSize(f: File): Promise<{ w: number; h: number }> {
   const size = { w: bmp.width, h: bmp.height };
   bmp.close();
   return size;
+}
+
+/** The mentions still standing in `text`, as sending would take them. */
+function liveMentions(text: string, mentions: Mention[]): Mention[] {
+  return mentions.filter((m) => text.slice(m.start, m.end) === m.name);
+}
+
+/** Which names in a message are links to whom, comparable between two versions. */
+function mentionKey(body: string, mentions: Mention[]): string {
+  return JSON.stringify(
+    mentions
+      .filter((m) => body.slice(m.start, m.end) === m.name)
+      .sort((a, b) => a.start - b.start)
+      .map((m) => [m.start, m.userId, !!m.silent]),
+  );
+}
+
+/** The mentions in the text, placed in it as sent (trimmed). */
+function trimmedMentions(text: string, mentions: Mention[]): Mention[] {
+  const lead = text.length - text.trimStart().length;
+  return mentions.map((m) => ({ ...m, start: m.start - lead, end: m.end - lead }));
+}
+
+/** The people an existing message mentions, where its text shows them, so an edit keeps them. */
+function mentionsOf(event: MatrixEvent): { mentions: Mention[]; others: string[] } {
+  const content = event.getContent();
+  const formatted = typeof content.formatted_body === "string" ? content.formatted_body.replace(/<mx-reply>[\s\S]*?<\/mx-reply>/g, "") : undefined;
+  return mentionsInMessage(editableBody(event), formatted, mentionedIn(event));
 }
