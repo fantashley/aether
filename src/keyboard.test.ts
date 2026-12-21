@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { fitToKeyboard, KEYBOARD_MIN } from "./keyboard";
 
 function fakeWindow(height = 800) {
-  const vv = Object.assign(new EventTarget(), { height, scale: 1, offsetTop: 0 });
+  const vv = Object.assign(new EventTarget(), { width: 390, height, scale: 1, offsetTop: 0 });
   const win = { innerHeight: height, scrollY: 0, scrollTo: vi.fn(), visualViewport: vv };
   const root = document.createElement("html");
   return { vv, win, root };
@@ -24,6 +24,36 @@ describe("fitting the app above the keyboard", () => {
     vv.dispatchEvent(new Event("resize"));
     expect(root.classList.contains("keyboard-open")).toBe(false);
     expect(root.style.getPropertyValue("--app-height")).toBe("");
+  });
+
+  it("sees the keyboard when the window's height shrinks with it too (an iOS home-screen app)", () => {
+    const { vv, win, root } = fakeWindow();
+    fitToKeyboard(win, root);
+    vv.height = 460;
+    win.innerHeight = 460;
+    vv.dispatchEvent(new Event("resize"));
+    expect(root.classList.contains("keyboard-open")).toBe(true);
+    expect(root.style.getPropertyValue("--app-height")).toBe("460px");
+    vv.height = 800;
+    win.innerHeight = 800;
+    vv.dispatchEvent(new Event("resize"));
+    expect(root.classList.contains("keyboard-open")).toBe(false);
+  });
+
+  it("measures the full height afresh when the phone turns", () => {
+    const { vv, win, root } = fakeWindow();
+    fitToKeyboard(win, root);
+    // Landscape: wider and shorter, no keyboard.
+    vv.width = 844;
+    vv.height = 390;
+    win.innerHeight = 390;
+    vv.dispatchEvent(new Event("resize"));
+    expect(root.classList.contains("keyboard-open")).toBe(false);
+    // Its keyboard.
+    vv.height = 200;
+    win.innerHeight = 200;
+    vv.dispatchEvent(new Event("resize"));
+    expect(root.classList.contains("keyboard-open")).toBe(true);
   });
 
   it("ignores a small change (a toolbar) and zooming in", () => {
