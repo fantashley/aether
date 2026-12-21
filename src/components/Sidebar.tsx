@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type LiHTMLAttributes } from "react";
-import { KnownMembership } from "matrix-js-sdk";
+import { KnownMembership, type Room } from "matrix-js-sdk";
 import { useClient, type RoomGroup, type RoomSummary } from "../matrix/hooks";
 import { previewText, timelineKind } from "../matrix/events";
 import { Avatar, RoomAvatar } from "./Avatar";
@@ -10,7 +10,7 @@ import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { SectionDivider, stepsPast, useSectionOrder, useSectionPrefs, type SectionPref } from "./RoomSections";
 import { roomsInSpace, topLevelSpaces } from "../matrix/spaces";
 import { SpaceRail, type SpaceItem } from "./SpaceRail";
-import { FAVORITE, LOW_PRIORITY, byFavoriteOrder, favoriteOrder, hasTag, markRead, mentionsOnly, moveFavorite, roomLink, setMentionsOnly, setSection } from "../matrix/roomActions";
+import { FAVORITE, LOW_PRIORITY, byFavoriteOrder, favoriteOrder, favoriteOrderVersion, hasTag, markRead, mentionsOnly, moveFavorite, roomLink, setMentionsOnly, setSection, subscribeFavoriteOrder } from "../matrix/roomActions";
 
 const GROUP_TITLES: Record<RoomGroup, string> = {
   invites: "Invites",
@@ -67,6 +67,14 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onSignO
 
   const [sectionPrefs, setSectionPref] = useSectionPrefs();
   const [sectionOrder, moveSection] = useSectionOrder();
+  // Orders of favorites being saved count at once.
+  const ordersVersion = useSyncExternalStore(subscribeFavoriteOrder, favoriteOrderVersion);
+  // Every favorite in your order, wherever you are: moves are planned against all of them.
+  const allFavorites = useMemo(
+    () => byFavoriteOrder(rooms.filter((r) => r.group === "favorites").map((r) => r.room), favoriteOrder),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rooms, ordersVersion],
+  );
   const groups = useMemo(() => {
     const q = filter.trim().toLowerCase();
     // Invitations always show, whichever space is chosen.
@@ -87,7 +95,7 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onSignO
       })
       .filter((g) => g.items.length);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rooms, filter, client, namesVersion, inSpace, sectionOrder, sectionPrefs]);
+  }, [rooms, filter, client, namesVersion, inSpace, sectionOrder, sectionPrefs, ordersVersion]);
   // Moving among the sections shown: up past the one above, down past the one below.
   const shown: RoomGroup[] = groups.map((g) => g.group).filter((g) => g !== "invites");
   const moveShown = (group: RoomGroup, by: -1 | 1) => {
@@ -133,6 +141,7 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onSignO
             // While filtering, every match shows: no section is collapsed or held short.
             filtering={!!filter.trim()}
             onChange={(change) => setSectionPref(group, change)}
+            allFavorites={group === "favorites" ? allFavorites : undefined}
             onMove={group === "invites" ? undefined : (by) => moveShown(group, by)}
             canMoveUp={group !== "invites" && shown.indexOf(group) > 0}
             canMoveDown={group !== "invites" && shown.indexOf(group) < shown.length - 1}
@@ -191,6 +200,7 @@ export function RoomSection({
   pref,
   filtering,
   onChange,
+  allFavorites,
   onMove,
   canMoveUp = false,
   canMoveDown = false,
@@ -202,6 +212,8 @@ export function RoomSection({
   pref: SectionPref;
   filtering: boolean;
   onChange(change: SectionPref): void;
+  /** Every favorite in your order, also those not shown here (Favorites only). */
+  allFavorites?: Room[];
   /** Move the section up (-1) or down (1) among those shown; none for Invites. */
   onMove?(by: -1 | 1): void;
   canMoveUp?: boolean;
@@ -220,12 +232,8 @@ export function RoomSection({
   const arrangeable = group === "favorites" && !filtering;
   const moveRoom = (id: string, to: number) => {
     if (pref.sort !== "manual") onChange({ sort: "manual" });
-    return moveFavorite(
-      client,
-      items.map((s) => s.room),
-      id,
-      to,
-    );
+    const shownRooms = items.map((s) => s.room);
+    return moveFavorite(client, allFavorites ?? shownRooms, shownRooms, id, to);
   };
   // Dragging: the room being dragged, and where it would land (before the item at this index).
   const [dragging, setDragging] = useState<string | null>(null);

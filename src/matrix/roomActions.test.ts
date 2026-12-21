@@ -1,9 +1,11 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MatrixClient, Room } from "matrix-js-sdk";
 import {
   FAVORITE,
   LOW_PRIORITY,
+  arrangeFavorites,
   byFavoriteOrder,
+  clearPendingFavoriteOrders,
   favoriteOrder,
   mentionsOnly,
   moveFavorite,
@@ -162,6 +164,10 @@ describe("room links", () => {
 });
 
 describe("your own order of favorites", () => {
+  afterEach(clearPendingFavoriteOrders);
+  const fav = (id: string, order?: number) => room({ roomId: id, tags: { [FAVORITE]: order === undefined ? {} : { order } } });
+  const ids = (rooms: Room[]) => rooms.map((r) => r.roomId);
+
   it("reads a favorite's order, ignoring bad values", () => {
     expect(favoriteOrder(room({ tags: { [FAVORITE]: { order: 0.25 } } }))).toBe(0.25);
     expect(favoriteOrder(room({ tags: { [FAVORITE]: { order: "0.25" } } }))).toBeUndefined();
@@ -208,8 +214,56 @@ describe("your own order of favorites", () => {
 
   it("moves a favorite to a place among the others", async () => {
     const c = client(undefined, { [FAVORITE]: {} });
-    const fav = (id: string, order?: number) => room({ roomId: id, tags: { [FAVORITE]: order === undefined ? {} : { order } } });
-    await moveFavorite(c, [fav("!a", 0.2), fav("!b", 0.4), fav("!c", 0.6)], "!c", 0);
+    const all = [fav("!a", 0.2), fav("!b", 0.4), fav("!c", 0.6)];
+    await moveFavorite(c, all, all, "!c", 0);
     expect(c.setRoomTag.mock.calls).toEqual([["!c", FAVORITE, { order: 0.1 }]]);
+  });
+
+  it("builds each move on the last, before sync shows it", async () => {
+    // Saves succeed, but the rooms' synced tags never change.
+    const c = client(undefined, { [FAVORITE]: {} });
+    const all = [fav("!a", 0.2), fav("!b", 0.4), fav("!c", 0.6)];
+    const shown = () => byFavoriteOrder(all, favoriteOrder);
+    const first = moveFavorite(c, shown(), shown(), "!c", 1); // a, c, b
+    expect(ids(shown())).toEqual(["!a", "!c", "!b"]);
+    const second = moveFavorite(c, shown(), shown(), "!a", 1); // c, a, b
+    await Promise.all([first, second]);
+    expect(ids(shown())).toEqual(["!c", "!a", "!b"]);
+    // Up, up again, at once: to the top.
+    const third = moveFavorite(c, shown(), shown(), "!b", 1);
+    const fourth = moveFavorite(c, shown(), shown(), "!b", 0);
+    await Promise.all([third, fourth]);
+    expect(ids(shown())).toEqual(["!b", "!c", "!a"]);
+  });
+
+  it("drops a pending order when its save fails, and once sync shows it", async () => {
+    const c = client(undefined, { [FAVORITE]: {} });
+    c.setRoomTag.mockRejectedValueOnce(new Error("offline"));
+    const a = fav("!a", 0.2), b = fav("!b", 0.4);
+    await expect(moveFavorite(c, [a, b], [a, b], "!b", 0)).rejects.toThrow("offline");
+    expect(favoriteOrder(b)).toBe(0.4);
+    await moveFavorite(c, [a, b], [a, b], "!b", 0);
+    expect(favoriteOrder(b)).toBe(0.1);
+    (b.tags as Record<string, object>)[FAVORITE] = { order: 0.1 };
+    expect(favoriteOrder(b)).toBe(0.1);
+    (b.tags as Record<string, object>)[FAVORITE] = { order: 0.7 }; // Changed elsewhere later.
+    expect(favoriteOrder(b)).toBe(0.7);
+  });
+
+  it("plans against hidden favorites too, so none share an order", async () => {
+    // Home: x, a, c. A space shows only a and c; c moves above a.
+    const c = client(undefined, { [FAVORITE]: {} });
+    const x = fav("!x", 0.1), a = fav("!a", 0.2), cc = fav("!c", 0.6);
+    await moveFavorite(c, [x, a, cc], [a, cc], "!c", 0);
+    expect(c.setRoomTag.mock.calls).toEqual([["!c", FAVORITE, { order: 0.15000000000000002 }]]);
+    expect(ids(byFavoriteOrder([x, a, cc], favoriteOrder))).toEqual(["!x", "!c", "!a"]);
+  });
+
+  it("fills the places of the rooms shown, keeping hidden ones in theirs", () => {
+    const r = (id: string) => ({ roomId: id });
+    const all = ["h1", "a", "h2", "b", "c", "h3"].map(r);
+    const shown = ["c", "a", "b"].map(r); // Shown by activity, not your order.
+    expect(arrangeFavorites(all, shown, "b", 0).map((x) => x.roomId)).toEqual(["h1", "b", "h2", "c", "a", "h3"]);
+    expect(arrangeFavorites(all, [...shown, r("new")], "new", 0).map((x) => x.roomId)).toEqual(["h1", "new", "h2", "c", "a", "h3", "b"]);
   });
 });

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, createEvent, fireEvent, render, screen } from "@testing-library/react";
 import type { MatrixClient, Room } from "matrix-js-sdk";
 import { ClientContext, type RoomSummary } from "../matrix/hooks";
-import { FAVORITE } from "../matrix/roomActions";
+import { FAVORITE, clearPendingFavoriteOrders } from "../matrix/roomActions";
 import { RoomSection } from "./Sidebar";
 
 vi.mock("./Avatar", () => ({ Avatar: () => null, RoomAvatar: () => null }));
@@ -11,7 +11,10 @@ vi.mock("../matrix/roomName", () => ({
   useRoomNames: () => 0,
 }));
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  clearPendingFavoriteOrders();
+});
 
 function fav(id: string, order?: number): RoomSummary {
   const room = {

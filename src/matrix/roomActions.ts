@@ -115,10 +115,42 @@ export function roomLink(room: Room, eventId?: string): string {
   return `https://matrix.to/#/${encodeURIComponent(room.roomId)}${event}${via ? `?${via}` : ""}`;
 }
 
-/** A favorite's place in your own order (the tag's `order`, 0 to 1), if it has one. */
+// Orders being saved, by room: they count as the room's order (for showing
+// it, and for planning the next move) until sync shows them, so moves made
+// in quick succession build on each other. A failed save drops its own.
+const pendingOrder = new Map<string, number>();
+const orderListeners = new Set<() => void>();
+let orderVersion = 0;
+function orderChanged() {
+  orderVersion++;
+  for (const l of orderListeners) l();
+}
+/** For re-rendering when a pending order is added or dropped. */
+export function subscribeFavoriteOrder(listener: () => void): () => void {
+  orderListeners.add(listener);
+  return () => orderListeners.delete(listener);
+}
+export function favoriteOrderVersion(): number {
+  return orderVersion;
+}
+function dropPending(roomId: string, order: number) {
+  if (pendingOrder.get(roomId) !== order) return; // A newer move's.
+  pendingOrder.delete(roomId);
+  orderChanged();
+}
+/** For tests. */
+export function clearPendingFavoriteOrders() {
+  pendingOrder.clear();
+}
+
+/** A favorite's place in your own order (the tag's `order`, 0 to 1, or one being saved), if it has one. */
 export function favoriteOrder(room: Room): number | undefined {
-  const order = (room.tags?.[FAVORITE] as { order?: unknown } | undefined)?.order;
-  return typeof order === "number" && Number.isFinite(order) ? order : undefined;
+  const tagged = (room.tags?.[FAVORITE] as { order?: unknown } | undefined)?.order;
+  const synced = typeof tagged === "number" && Number.isFinite(tagged) ? tagged : undefined;
+  const pending = pendingOrder.get(room.roomId);
+  if (pending === undefined) return synced;
+  if (synced === pending) pendingOrder.delete(room.roomId); // Synced: no longer needed.
+  return pending;
 }
 
 /** Favorites in your own order: by `order`, then those without one, as they were. */
@@ -166,7 +198,7 @@ export function planFavoriteOrder(arranged: { id: string; order?: number }[], mo
 export function setFavoriteOrder(client: MatrixClient, roomId: string, order: number): Promise<void> {
   const run = async () => {
     const tags = (await client.getRoomTags(roomId)).tags ?? {};
-    if (!(FAVORITE in tags)) return;
+    if (!(FAVORITE in tags)) return dropPending(roomId, order);
     await client.setRoomTag(roomId, FAVORITE, { ...tags[FAVORITE], order });
   };
   const next = (sectionQueue.get(roomId) ?? Promise.resolve()).catch(() => {}).then(run);
@@ -175,12 +207,43 @@ export function setFavoriteOrder(client: MatrixClient, roomId: string, order: nu
   return next;
 }
 
-/** Move favorite `moved` to position `to` among `rooms` (favorites as shown in your order), and save it. */
-export async function moveFavorite(client: MatrixClient, rooms: Room[], moved: string, to: number): Promise<void> {
-  const arranged = rooms.filter((r) => r.roomId !== moved);
-  const room = rooms.find((r) => r.roomId === moved);
-  if (!room) return;
-  arranged.splice(Math.max(0, Math.min(to, arranged.length)), 0, room);
+/**
+ * Every favorite in its new order, after `moved` goes to position `to`
+ * among those `shown` (some favorites may be hidden, as in a space). The
+ * rooms shown fill, in the order they're now shown, the places they hold
+ * among `all` (every favorite, in your order), so hidden ones keep theirs.
+ */
+export function arrangeFavorites<T extends { roomId: string }>(all: T[], shown: T[], moved: string, to: number): T[] {
+  const room = shown.find((r) => r.roomId === moved);
+  if (!room) return all;
+  const nowShown = shown.filter((r) => r.roomId !== moved);
+  nowShown.splice(Math.max(0, Math.min(to, nowShown.length)), 0, room);
+  const isShown = new Set(shown.map((r) => r.roomId));
+  // (Any shown room missing from `all` goes at the end.)
+  const places = all.map((r, i) => (isShown.has(r.roomId) ? i : -1)).filter((i) => i >= 0);
+  const out: T[] = [];
+  let next = 0;
+  let k = 0;
+  for (let i = 0; i < all.length; i++) {
+    if (places[k] === i) {
+      out.push(nowShown[next++]);
+      k++;
+    } else out.push(all[i]);
+  }
+  out.push(...nowShown.slice(next));
+  return out;
+}
+
+/**
+ * Move favorite `moved` to position `to` among those `shown`, given `all`
+ * favorites in your order, and save it. The new orders count at once, so
+ * the next move builds on this one even before sync shows it.
+ */
+export async function moveFavorite(client: MatrixClient, all: Room[], shown: Room[], moved: string, to: number): Promise<void> {
+  const arranged = arrangeFavorites(all, shown, moved, to);
   const plan = planFavoriteOrder(arranged.map((r) => ({ id: r.roomId, order: favoriteOrder(r) })), moved);
-  await Promise.all([...plan].map(([id, order]) => setFavoriteOrder(client, id, order)));
+  for (const [id, order] of plan) pendingOrder.set(id, order);
+  if (plan.size) orderChanged();
+  const saves = [...plan].map(([id, order]) => setFavoriteOrder(client, id, order).catch((err) => (dropPending(id, order), Promise.reject(err))));
+  await Promise.all(saves);
 }
