@@ -376,12 +376,20 @@ export function RoomView({
     };
   }, [client, room]);
 
-  // Sending from history goes back to the latest, where the message shows.
+  // Sending a message brings you to the bottom, where it shows: from
+  // history, back to the latest; at the latest but scrolled up, down to it.
+  // Once per message (its echo is updated as it's sent), and only for a new
+  // message: not an edit, a reaction or a deletion of an older one.
   useEffect(() => {
-    if (atPresent) return;
+    const seen = new WeakSet<MatrixEvent>();
     const onEcho = (event: MatrixEvent, r: Room) => {
+      if (r.roomId !== room.roomId || event.getSender() !== client.getUserId()) return;
       // Not a reply sent in a thread: that shows in the thread, not here.
-      if (r.roomId === room.roomId && event.getSender() === client.getUserId() && !threadIdOf(event)) jumpToLatest();
+      if (threadIdOf(event) || timelineKind(event) !== "message" || seen.has(event)) return;
+      seen.add(event);
+      if (!atPresent) return jumpToLatest();
+      anchor.current = null;
+      requestAnimationFrame(() => scroller.current?.scrollTo({ top: 0, behavior: "smooth" }));
     };
     client.on(RoomEvent.LocalEchoUpdated, onEcho);
     return () => {

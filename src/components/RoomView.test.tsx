@@ -445,8 +445,7 @@ describe("jumping to a date", () => {
     await act(async () => lookups[0].resolve("$found"));
     await flush();
     expect(latestButton()).toBeTruthy();
-    const echo = (thread?: string) =>
-      lenient({ getSender: () => "@me:hs", threadRootId: thread, isThreadRoot: false, getId: () => "~1" }) as unknown as MatrixEvent;
+    const echo = (thread?: string) => Object.assign(msg("~1"), { getSender: () => "@me:hs", threadRootId: thread, isThreadRoot: false });
     await act(async () => {
       (client as unknown as EventEmitter).emit("Room.localEchoUpdated", echo("$root"), room);
     });
@@ -601,6 +600,33 @@ describe("jumping to the bottom (#130)", () => {
     expect(el.scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
     scrollTo(0);
     expect(bottomButton()).toBeNull();
+  });
+
+  it("scrolls down to a message you send while scrolled up (#208), once, and not for a reaction", async () => {
+    show();
+    const el = scrollTo(-300);
+    const mine = (id: string, type = "m.room.message") =>
+      Object.assign(msg(id), { getSender: () => "@me:hs", getType: () => type, threadRootId: undefined, isThreadRoot: false });
+    const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      cb(0);
+      return 0;
+    });
+    const sent = mine("~1");
+    await act(async () => {
+      (client as unknown as EventEmitter).emit("Room.localEchoUpdated", sent, room);
+    });
+    expect(el.scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
+    (el.scrollTo as ReturnType<typeof vi.fn>).mockClear();
+    // The same message's later updates (sent, say) don't pull you down again.
+    await act(async () => {
+      (client as unknown as EventEmitter).emit("Room.localEchoUpdated", sent, room);
+    });
+    // Nor does a reaction to an older message.
+    await act(async () => {
+      (client as unknown as EventEmitter).emit("Room.localEchoUpdated", mine("~2", "m.reaction"), room);
+    });
+    expect(el.scrollTo).not.toHaveBeenCalled();
+    raf.mockRestore();
   });
 
   it("counts others' messages that arrive while you're away", async () => {
