@@ -108,6 +108,18 @@ describe("your profile", () => {
     expect(client.getProfileInfo).toHaveBeenCalledTimes(calls);
   });
 
+  it("drops a waiting retry once a newer read starts", async () => {
+    vi.useFakeTimers();
+    const { client } = fakeClient({ displayname: "Ashley" });
+    client.getProfileInfo.mockRejectedValueOnce(new Error("offline"));
+    renderHook(() => useOwnProfile(client as unknown as MatrixClient));
+    await act(async () => {});
+    await act(() => refreshProfile(client as unknown as MatrixClient));
+    const calls = client.getProfileInfo.mock.calls.length;
+    await act(async () => vi.advanceTimersByTime(RETRY_MS * 2));
+    expect(client.getProfileInfo).toHaveBeenCalledTimes(calls);
+  });
+
   it("keeps the name, trimmed, and refuses an empty or overlong one", async () => {
     const { client } = fakeClient();
     await saveDisplayName(client as unknown as MatrixClient, "  Ashley  ");
