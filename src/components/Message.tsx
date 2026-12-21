@@ -381,6 +381,7 @@ export function Reactions({ room, eventId, onToggle }: { room: Room; eventId: st
             className={`reaction ${mine ? "mine" : ""}`}
             onClick={() => onToggle(key)}
             data-tip={`${who} reacted with ${key}`}
+            data-tip-hold=""
             aria-label={`${key}, ${live.length}: ${who}`}
             aria-pressed={mine}
           >

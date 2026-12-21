@@ -178,6 +178,8 @@ button.msg-file:disabled { cursor: progress; }
   font-size: 0.85em;
   transition: background 100ms, border-color 100ms;
 }
+/* Held to show who reacted: no text selection or system callout. */
+.reaction { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .reaction:hover { background: var(--surface-hover); }
 .reaction.mine { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--surface)); }
 .reaction-count { font-weight: 700; font-variant-numeric: tabular-nums; }

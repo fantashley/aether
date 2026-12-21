@@ -29,6 +29,24 @@ function setup() {
 const touch = { pointerType: "touch", isPrimary: true, clientX: 50, clientY: 60 };
 
 describe("press and hold", () => {
+  it("leaves a hold on an element with its own hold (data-tip-hold) to that element", () => {
+    const onLongPress = vi.fn();
+    function Probe() {
+      const handlers = useLongPress(onLongPress);
+      return (
+        <div {...handlers}>
+          <button data-tip="Ann reacted with 👍" data-tip-hold="">
+            <span>👍</span>
+          </button>
+        </div>
+      );
+    }
+    render(<Probe />);
+    fireEvent.pointerDown(screen.getByText("👍"), touch);
+    act(() => vi.advanceTimersByTime(LONG_PRESS_MS + 50));
+    expect(onLongPress).not.toHaveBeenCalled();
+  });
+
   it("fires where a finger rested long enough, and the lifting tap isn't a click", () => {
     const { onLongPress, onClick, msg, link } = setup();
     fireEvent.pointerDown(link, touch);
