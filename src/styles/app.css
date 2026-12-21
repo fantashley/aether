@@ -291,3 +291,9 @@
 .member-id { font-size: 12px; color: var(--text-muted); }
 .invite-row { display: flex; gap: 8px; margin-top: 6px; }
 .invite-row input { flex: 1; min-width: 0; }
+
+/* ---- room settings ------------------------------------------------------ */
+
+.avatar-setting { display: flex; align-items: center; gap: 14px; }
+.avatar-actions { display: flex; gap: 8px; }
+.setting textarea { resize: vertical; font: inherit; }
