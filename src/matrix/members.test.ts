@@ -9,6 +9,7 @@ type M = { userId: string; name: string; membership: string; powerLevel?: number
 
 function fakeRoom(members: M[], opts: { canInvite?: boolean; load?: () => Promise<boolean> } = {}) {
   let loaded = false;
+  const listed = vi.fn();
   const room = {
     roomId: "!r",
     members,
@@ -24,12 +25,13 @@ function fakeRoom(members: M[], opts: { canInvite?: boolean; load?: () => Promis
       const m = members.find((x) => x.userId === id);
       return m ? { ...m } : null;
     },
+    listed,
     getMembersWithMembership: (membership: string) =>
-      members
+      (listed(), members)
         .filter((m) => m.membership === membership)
         .map((m) => ({ ...m, roomId: "!r", powerLevel: m.powerLevel ?? 0, getMxcAvatarUrl: () => null })),
   };
-  return room as unknown as Room & { members: M[] };
+  return room as unknown as Room & { members: M[]; listed: ReturnType<typeof vi.fn> };
 }
 
 function fakeClient(profile: "ok" | "missing" = "ok") {
@@ -70,19 +72,41 @@ describe("listing", () => {
     expect(result.current.status).toBe("loading");
     await waitFor(() => expect(result.current.status).toBe("ready"));
     room.members.push({ userId: "@b:hs", name: "B", membership: "join" });
-    act(() => {
-      client.emit(RoomStateEvent.Members, {} as never, { roomId: "!other" } as never, {} as never);
-    });
+    client.emit(RoomStateEvent.Members, {} as never, { roomId: "!other" } as never, {} as never);
+    await new Promise((r) => setTimeout(r, 5));
     expect(result.current.status === "ready" && result.current.joined).toHaveLength(1);
-    act(() => {
-      client.emit(RoomStateEvent.Members, {} as never, { roomId: "!r" } as never, {} as never);
-    });
-    expect(result.current.status === "ready" && result.current.joined).toHaveLength(2);
+    client.emit(RoomStateEvent.Members, {} as never, { roomId: "!r" } as never, {} as never);
+    await waitFor(() => expect(result.current.status === "ready" && result.current.joined).toHaveLength(2));
     room.members[1].name = "Bea";
-    act(() => {
-      client.emit(RoomMemberEvent.Name, {} as never, { roomId: "!r" } as never, "" as never);
+    client.emit(RoomMemberEvent.Name, {} as never, { roomId: "!r" } as never, "" as never);
+    await waitFor(() =>
+      expect(result.current.status === "ready" && result.current.joined.map((m) => m.name)).toEqual(["A", "Bea"]),
+    );
+  });
+
+  it("ignores the member-by-member announcements of its own load, and rebuilds once per burst", async () => {
+    const client = fakeClient();
+    let finish!: () => void;
+    const room = fakeRoom([], {
+      load: () => new Promise<boolean>((r) => (finish = () => r(true))),
     });
-    expect(result.current.status === "ready" && result.current.joined.map((m) => m.name)).toEqual(["A", "Bea"]);
+    // The SDK counts members as loaded before announcing each one.
+    (room as unknown as { membersLoaded: () => boolean }).membersLoaded = () => true;
+    const { result } = renderHook(() => useMembers(client, room));
+    await waitFor(() => expect(room.loadMembersIfNeeded).toHaveBeenCalled());
+    for (let i = 0; i < 200; i++) {
+      room.members.push({ userId: `@u${i}:hs`, name: `U${i}`, membership: "join" });
+      client.emit(RoomStateEvent.Members, {} as never, { roomId: "!r" } as never, {} as never);
+    }
+    await new Promise((r) => setTimeout(r, 5));
+    expect(room.listed).not.toHaveBeenCalled();
+    await act(async () => finish());
+    await waitFor(() => expect(result.current.status === "ready" && result.current.joined).toHaveLength(200));
+    const afterLoad = room.listed.mock.calls.length;
+    for (let i = 0; i < 50; i++) client.emit(RoomMemberEvent.PowerLevel, {} as never, { roomId: "!r" } as never);
+    await new Promise((r) => setTimeout(r, 5));
+    // One rebuild lists joined and invited once each.
+    expect(room.listed.mock.calls.length - afterLoad).toBe(2);
   });
 
   it("offers to try again when loading fails", async () => {

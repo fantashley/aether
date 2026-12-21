@@ -62,24 +62,43 @@ export function useMembers(client: MatrixClient, room: Room): MembersState {
 
   useEffect(() => {
     let live = true;
+    // Changes are acted on only once this load is done (the SDK announces
+    // each downloaded member, one by one, while loading), and a burst of
+    // them (one sync's worth) rebuilds the list once.
+    let loaded = false;
+    let pending: ReturnType<typeof setTimeout> | null = null;
     setState({ status: "loading" });
     const refresh = () => {
       if (live) setState({ status: "ready", ...memberGroups(room) });
     };
-    room.loadMembersIfNeeded().then(refresh, () => {
-      if (live) setState({ status: "failed", retry: () => setAttempt((n) => n + 1) });
-    });
+    const changed = () => {
+      if (!loaded || pending !== null) return;
+      pending = setTimeout(() => {
+        pending = null;
+        refresh();
+      }, 0);
+    };
+    room.loadMembersIfNeeded().then(
+      () => {
+        loaded = true;
+        refresh();
+      },
+      () => {
+        if (live) setState({ status: "failed", retry: () => setAttempt((n) => n + 1) });
+      },
+    );
     const onMembers = (_e: unknown, state: { roomId: string }) => {
-      if (state.roomId === room.roomId && room.membersLoaded()) refresh();
+      if (state.roomId === room.roomId) changed();
     };
     const onMember = (_e: unknown, member: RoomMember) => {
-      if (member.roomId === room.roomId && room.membersLoaded()) refresh();
+      if (member.roomId === room.roomId) changed();
     };
     client.on(RoomStateEvent.Members, onMembers);
     client.on(RoomMemberEvent.Name, onMember);
     client.on(RoomMemberEvent.PowerLevel, onMember);
     return () => {
       live = false;
+      if (pending !== null) clearTimeout(pending);
       client.off(RoomStateEvent.Members, onMembers);
       client.off(RoomMemberEvent.Name, onMember);
       client.off(RoomMemberEvent.PowerLevel, onMember);
