@@ -85,6 +85,15 @@ describe("searching a room", () => {
     expect(page.hits).toEqual([{ id: "$orig", sender: "@bob:hs", ts: 1000, body: "now reads this", edited: true }]);
   });
 
+  it("won't resolve an edit to a target that is itself a replacement, even a malformed one", async () => {
+    const malformed = msg("$t", { content: { msgtype: "m.text", body: "* x", "m.relates_to": { rel_type: "m.replace", event_id: "$z" } } });
+    const edit = msg("$e", {
+      content: { msgtype: "m.text", body: "* term", "m.new_content": { msgtype: "m.text", body: "term" }, "m.relates_to": { rel_type: "m.replace", event_id: "$t" } },
+    });
+    const { room, client } = world({ search_categories: { room_events: { results: [{ result: edit }] } } }, { events: { $t: malformed } });
+    expect((await searchRoom(client, room, "term")).hits).toEqual([]);
+  });
+
   it("ignores a bundled edit by someone else", async () => {
     const forged = msg("$f", {
       sender: "@mallory:hs",
