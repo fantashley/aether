@@ -83,9 +83,10 @@ export function Tooltips() {
         el, x: e.clientX, y: e.clientY, id: e.pointerId,
         timer: setTimeout(() => {
           hold = null;
+          // First: on an iPhone it makes a click of its own, which would pass for the lift's.
+          hapticTap();
           held = true;
           swallowClick = el;
-          hapticTap();
           show(el);
         }, LONG_PRESS_MS),
       };

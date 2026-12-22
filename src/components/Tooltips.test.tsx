@@ -63,6 +63,22 @@ describe("press and hold, on a touch screen", () => {
     expect(onClick).toHaveBeenCalledTimes(1);
   });
 
+  it("doesn't take an iPhone's haptic tick, a click of its own, for the lift (#239)", () => {
+    const agent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X)");
+    const { onClick, chip } = setupHold();
+    const ticks = vi.fn();
+    document.addEventListener("click", ticks);
+    fireEvent.pointerDown(chip, touch);
+    act(() => vi.advanceTimersByTime(LONG_PRESS_MS + 50));
+    expect(ticks).toHaveBeenCalled();
+    document.removeEventListener("click", ticks);
+    agent.mockRestore();
+    fireEvent.pointerUp(chip, touch);
+    fireEvent.click(chip, { detail: 1 });
+    expect(onClick).not.toHaveBeenCalled();
+    expect(tipShown("Ann reacted with 👍")).toBeTruthy();
+  });
+
   it("lets a keyboard press through after a hold the browser followed with no click", () => {
     const { onClick, chip } = setupHold();
     fireEvent.pointerDown(chip, touch);
