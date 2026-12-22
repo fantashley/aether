@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { ReadReceipts } from "./ReadReceipts";
 import type { Reader } from "../matrix/receipts";
 import { EmojiPicker } from "./EmojiPicker";
@@ -9,7 +9,7 @@ import { ActionIcon } from "./actionIcons";
 import { MessageSheet, quickReactions, type SheetAction } from "./MessageSheet";
 import { recentEmoji, rememberEmoji } from "../matrix/emoji";
 import { roomLink } from "../matrix/roomActions";
-import { EventStatus, EventType, MsgType, RelationType, type MatrixEvent, type Room } from "matrix-js-sdk";
+import { EventStatus, EventType, MatrixEventEvent, MsgType, RelationType, type MatrixEvent, type Room } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
 import { canCopyImages, copyImageMxc, downloadMxc, encryptedFileOf, useMxcMedia, type MediaSource } from "../matrix/media";
 import {
@@ -103,7 +103,7 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
    * hides, so the "Not sent" controls never show for them: on failure, drop
    * the echo (so the reaction or pending deletion is reverted) and offer a retry.
    */
-  async function act(failure: string, run: (txnId: string) => Promise<unknown>) {
+  async function act(failure: string | (() => string | null), run: (txnId: string) => Promise<unknown>) {
     setActionError(null);
     // Our own transaction id finds the echo whatever the failure: the SDK only
     // attaches it to the error (err.event) for server errors, not for network ones.
@@ -119,28 +119,95 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
           // Already gone.
         }
       }
-      setActionError({ text: failure, retry: () => void act(failure, run) });
+      const said = typeof failure === "string" ? failure : failure();
+      if (said) setActionError({ text: said, retry: () => void act(failure, run) });
     }
   }
 
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
   function react(key: string) {
     setAllEmoji(false);
     setPickerAnchor(null);
     if (!eventId) return;
-    const mine = myReaction(room, eventId, key, client.getUserId()!);
-    if (mine?.getId() && !mine.status) {
-      void act(`Couldn't remove your ${key} reaction.`, (txnId) => client.redactEvent(room.roomId, inThread, mine.getId()!, txnId));
-    } else if (!mine) {
-      void act(`Couldn't react with ${key}.`, (txnId) =>
-        client.sendEvent(
-          room.roomId,
-          inThread,
-          EventType.Reaction,
-          { "m.relates_to": { rel_type: RelationType.Annotation, event_id: eventId, key } },
-          txnId,
-        ),
-      );
+    // Being taken back right now: this tap says whether it's wanted after all, once that's done.
+    const going = takingBack(room).get(`${eventId} ${key}`);
+    if (going) {
+      going.again = !going.again;
+      return redraw();
     }
+    const mine = myReaction(room, eventId, key, client.getUserId()!);
+    if (!mine) return addReaction(eventId, key);
+    // (Sent, though not back in a sync yet, it can be taken back too.)
+    if (mine.getId() && (!mine.status || mine.status === EventStatus.SENT)) takeBack(eventId, key, mine);
+  }
+
+  function addReaction(target: string, key: string) {
+    void act(`Couldn't react with ${key}.`, async (txnId) => {
+      // Trying again: it may be there by now.
+      if (myReaction(room, target, key, client.getUserId()!)) return;
+      await client.sendEvent(
+        room.roomId,
+        inThread,
+        EventType.Reaction,
+        { "m.relates_to": { rel_type: RelationType.Annotation, event_id: target, key } },
+        txnId,
+      );
+    });
+  }
+
+  function takeBack(target: string, key: string, mine: MatrixEvent) {
+    let quiet = false;
+    // Refused, but wanted again by then: it's there, so nothing went wrong.
+    void act(() => (quiet ? null : `Couldn't remove your ${key} reaction.`), async (txnId) => {
+      quiet = false;
+      stillWanted.get(mine)?.();
+      if (mine.isRedacted()) return;
+      const at = `${target} ${key}`;
+      const all = takingBack(room);
+      const going = { again: false };
+      let state = "asked" as "asked" | "gone" | "unsure";
+      // It's gone: by the server's answer, or by a sync, whichever is first (the other then changes nothing).
+      const done = () => {
+        state = "gone";
+        stop();
+        gone.add(mine);
+        all.delete(at);
+        leaving.delete(mine);
+        redraw();
+        // (Not from inside the SDK's handling of that sync.)
+        if (going.again) void Promise.resolve().then(() => addReaction(target, key));
+      };
+      const onRedaction = (_: MatrixEvent, by: MatrixEvent) => {
+        if (by.status) return; // Only our own request's echo.
+        if (state === "asked" || (state === "unsure" && unanswered.get(mine)?.has(by.getUnsigned().transaction_id ?? ""))) done();
+      };
+      const stop = () => {
+        mine.off(MatrixEventEvent.BeforeRedaction, onRedaction);
+        stillWanted.delete(mine);
+      };
+      mine.on(MatrixEventEvent.BeforeRedaction, onRedaction);
+      all.set(at, going);
+      leaving.set(mine, going);
+      redraw();
+      try {
+        await client.redactEvent(room.roomId, inThread, mine.getId()!, txnId);
+      } catch (err) {
+        quiet = going.again || gone.has(mine);
+        if (state === "asked") {
+          all.delete(at);
+          leaving.delete(mine);
+          // Only the answer may have been lost: if a sync shows this removal after all, or an earlier one that failed
+          // so, put the reaction back.
+          state = "unsure";
+          unanswered.set(mine, (unanswered.get(mine) ?? new Set()).add(txnId));
+          if (going.again) stillWanted.set(mine, stop);
+          else stop();
+          redraw();
+        }
+        throw err;
+      }
+      if (state === "asked") done();
+    });
   }
 
   const quotable = !!onQuote && QUOTABLE.has(event.getContent().msgtype as string) && !event.isRedacted();
@@ -390,10 +457,35 @@ function useSlow(waiting: boolean): boolean {
   return waiting && slow;
 }
 
-function myReaction(room: Room, eventId: string, key: string, me: string): MatrixEvent | undefined {
+/**
+ * Your reactions taken back. The SDK keeps showing them until the deletion
+ * comes back in a sync, so they're left out here from the start (and put
+ * back if it fails). Here until that's settled; `again` if you've tapped
+ * meanwhile to have it after all, so it shows.
+ */
+const leaving = new WeakMap<MatrixEvent, { again: boolean }>();
+/** Those same requests by message and emoji, as a sync can drop the reaction itself before the request is answered. */
+const requests = new WeakMap<Room, Map<string, { again: boolean }>>();
+function takingBack(room: Room) {
+  let all = requests.get(room);
+  if (!all) requests.set(room, (all = new Map()));
+  return all;
+}
+/** Taken back for good, though a sync may not show it yet. */
+const gone = new WeakSet<MatrixEvent>();
+/** The requests (transaction ids) to remove a reaction that failed, though the server may have done it. */
+const unanswered = new WeakMap<MatrixEvent, Set<string>>();
+/** Removals that failed, of reactions wanted again: how to stop watching whether they happened after all. */
+const stillWanted = new WeakMap<MatrixEvent, () => void>();
+const isThere = (reaction: MatrixEvent) => !reaction.isRedacted() && !gone.has(reaction) && leaving.get(reaction)?.again !== false;
+
+function reactionsOf(room: Room, eventId: string, key: string): MatrixEvent[] {
   const rel = room.relations.getChildEventsForEvent(eventId, RelationType.Annotation, EventType.Reaction);
-  const byKey = rel?.getSortedAnnotationsByKey()?.find(([k]) => k === key)?.[1];
-  return byKey ? [...byKey].find((e) => e.getSender() === me && !e.isRedacted()) : undefined;
+  return [...(rel?.getSortedAnnotationsByKey()?.find(([k]) => k === key)?.[1] ?? [])];
+}
+
+function myReaction(room: Room, eventId: string, key: string, me: string): MatrixEvent | undefined {
+  return reactionsOf(room, eventId, key).find((e) => e.getSender() === me && isThere(e));
 }
 
 export function Reactions({ room, eventId, onToggle }: { room: Room; eventId: string; onToggle(key: string): void }) {
@@ -406,7 +498,7 @@ export function Reactions({ room, eventId, onToggle }: { room: Room; eventId: st
       {sorted.map(([key, set]) => {
         // Keys come from other people's events: only render real strings.
         if (typeof key !== "string") return null;
-        const live = [...set].filter((e) => !e.isRedacted());
+        const live = [...set].filter(isThere);
         if (!live.length) return null;
         const mine = live.some((e) => e.getSender() === client.getUserId());
         const names = live.map((e) => (e.getSender() === client.getUserId() ? "You" : senderName(room, e.getSender() ?? "")));
