@@ -642,6 +642,41 @@ describe("jumping to the bottom (#130)", () => {
     expect(el.scrollTop).toBe(-300);
   });
 
+  it("brings new messages into view when at the bottom, or a hair above it (#235)", async () => {
+    show();
+    const el = scrollTo(-30);
+    const made = new Map<string, ReturnType<typeof msg>>();
+    const arrive = async (...ids: string[]) => {
+      next.live = ids.map((id) => made.get(id) ?? made.set(id, id.startsWith("$react") ? Object.assign(msg(id), { getType: () => "m.reaction" }) : msg(id)).get(id)!);
+      await act(async () => {
+        (client as unknown as EventEmitter).emit("Room.timelineReset", room);
+      });
+    };
+    await arrive("$live1", "$live2", "$new1");
+    expect(el.scrollTop).toBe(0);
+    // A reaction has no row of its own: starting to scroll up isn't undone by one.
+    scrollTo(-60);
+    await arrive("$live1", "$live2", "$new1", "$react1");
+    expect(el.scrollTop).toBe(-60);
+    // With a message in the same batch, it is news.
+    await arrive("$live1", "$live2", "$new1", "$react1", "$new2", "$react2");
+    expect(el.scrollTop).toBe(0);
+    // The last row going away isn't news either.
+    scrollTo(-60);
+    await arrive("$live1", "$live2", "$new1", "$react1");
+    expect(el.scrollTop).toBe(-60);
+    // Right at the bottom, the browser must not hold the older rows still.
+    scrollTo(-1);
+    expect(el.style.getPropertyValue("overflow-anchor")).toBe("none");
+    scrollTo(-20);
+    expect(el.style.getPropertyValue("overflow-anchor")).toBe("auto");
+    // Scrolled up to read, nothing moves.
+    scrollTo(-300);
+    expect(el.style.getPropertyValue("overflow-anchor")).toBe("auto");
+    await arrive("$live1", "$live2", "$new1", "$new2", "$new3");
+    expect(el.scrollTop).toBe(-300);
+  });
+
   it("keeps your place when the whole room moves (its opening animation), not only the row", async () => {
     show();
     const el = scrollTo(-1000);

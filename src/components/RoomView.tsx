@@ -224,10 +224,22 @@ export function RoomView({
   // bottom instead, as new messages arrive; in history it stays on what's
   // shown even at the bottom, so a page loading below doesn't skip past.
   const anchor = useRef<{ id: string; top: number; above: number } | null>(null);
+  // Whether the view was at the bottom of the present when last noted. By the time a new row has
+  // rendered, the browser may already have moved the view up by its height.
+  const atEnd = useRef(true);
   const noteAnchor = useCallback(() => {
     const el = scroller.current;
     anchor.current = null;
-    if (!el || ((shownView.current?.following ?? true) && Math.abs(el.scrollTop) <= 80)) return;
+    if (!el) return;
+    const up = Math.abs(el.scrollTop);
+    const present = shownView.current?.following ?? true;
+    // Chrome and Firefox keep a place of their own unless the scroller is at
+    // the bottom to the pixel. A rounding error above it (a scaled screen),
+    // that would let the last rows grow out of sight below (#235).
+    // Any further, someone may be starting to scroll: theirs is kept.
+    el.style.setProperty("overflow-anchor", present && up <= 2 ? "none" : "auto");
+    atEnd.current = present && up <= 80;
+    if (atEnd.current) return;
     // Measured from the scroller's own top, so a move of the whole room
     // (its opening animation) doesn't count as the row moving.
     const box = el.getBoundingClientRect();
@@ -261,9 +273,17 @@ export function RoomView({
     if (!g || performance.now() - wheeled.current > WHEEL_MS) return;
     if (isWheelJump(el.scrollTop - g.at, g.by)) el.scrollTop += g.by;
   }, []);
+  // The newest event with a row on screen (set as the rows are made, below), and every event there was before this render.
+  const newestShown = useRef<MatrixEvent | null>(null);
+  const eventsBefore = useRef<ReadonlySet<MatrixEvent>>(new Set());
   useLayoutEffect(() => {
     const el = scroller.current;
     const a = anchor.current;
+    // A new row while following the bottom: all of it comes into view.
+    // Only then, so a reaction, an edit or the last row going away doesn't pull back a scroll up.
+    const last = newestShown.current;
+    if (el && !a && atEnd.current && last && !eventsBefore.current.has(last) && (shownView.current?.following ?? true)) el.scrollTop = 0;
+    eventsBefore.current = new Set(events);
     const node = a && document.getElementById(a.id);
     if (el && a && node) el.scrollTop += node.getBoundingClientRect().top - el.getBoundingClientRect().top - a.top;
     // The same row in the same view (a jump forgets it): what's new above it.
@@ -553,6 +573,7 @@ export function RoomView({
   const rows: React.ReactNode[] = [];
   let prev: MatrixEvent | null = null;
   let lastTs: number | null = null;
+  newestShown.current = null;
   // Where a jump lands: the first message from the event it found.
   const landingAt = landing ? landingIndex(events, landing, (e) => timelineKind(e) === "message") : -1;
   const landingId = landingAt >= 0 ? events[landingAt].getId() ?? null : null;
@@ -584,7 +605,10 @@ export function RoomView({
     lastTs = ts;
     if (kind === "state") {
       const line = describeStateSafely(room, event);
-      if (line) rows.push(<div key={event.getId()} id={event.getId() ? `evt-${event.getId()}` : undefined} className="state-line">{line}</div>);
+      if (line) {
+        rows.push(<div key={event.getId()} id={event.getId() ? `evt-${event.getId()}` : undefined} className="state-line">{line}</div>);
+        newestShown.current = event;
+      }
       prev = null;
       continue;
     }
@@ -607,6 +631,7 @@ export function RoomView({
       </ErrorBoundary>,
     );
     prev = event;
+    newestShown.current = event;
   }
 
   // Once the landing message is on screen: bring it into view and mark it
