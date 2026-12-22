@@ -171,6 +171,37 @@ describe("pasting an image", () => {
     expect(screen.getByRole("dialog", { name: "Send these 2 images?" })).toBeTruthy();
   });
 
+  it("takes them by path too, as Linux file managers give them", () => {
+    const t = setup();
+    expect(paste(t.box(), [png("my a.png"), png("b.png")], "file:///home/me/my%20a.png\n/home/me/b.png")).toBe(false);
+    expect(paste(t.box(), [png()], "https://example.org/image.png")).toBe(true);
+  });
+
+  it("never makes a blob URL of an SVG, whose scripts would have Aether's origin", () => {
+    const t = setup();
+    for (const type of ["image/svg+xml", "Image/SVG+XML; charset=utf-8"]) {
+      paste(t.box(), [new File(["<svg/>"], "drawing.svg", { type })]);
+      expect(within(screen.getByRole("dialog")).getByText("drawing.svg")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    }
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it("takes the format Aether shows when the clipboard has several", async () => {
+    setup();
+    await pasteFromMenu(async () => [{ types: ["image/svg+xml", "image/png"], getType: async (type: string) => new Blob(["x"], { type }) }]);
+    expect(screen.getByAltText("image.png")).toBeTruthy();
+  });
+
+  it("drops a clipboard read that finishes once an edit has begun", async () => {
+    const t = setup();
+    let finish!: (items: unknown) => void;
+    await pasteFromMenu(() => new Promise((resolve) => (finish = resolve)));
+    t.rerender({ editing: new MatrixEvent({ type: "m.room.message", content: { msgtype: "m.text", body: "hi" }, sender: ME, event_id: "$e", room_id: "!r" }) });
+    await act(async () => finish([{ types: ["image/png"], getType: async (type: string) => new Blob(["x"], { type }) }]));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("drops a slow clipboard read once something else was pasted", async () => {
     const t = setup();
     let finish!: (items: unknown) => void;
