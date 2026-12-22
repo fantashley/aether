@@ -224,6 +224,13 @@ body.resizing { cursor: col-resize; user-select: none; }
 @keyframes room-in { from { opacity: 0; transform: translateY(6px); } }
 @keyframes room-push { from { opacity: 0.4; transform: translateX(28px); } }
 
+/* Files held over a conversation, or the thread beside it (#231). */
+[data-dropping]::after {
+  content: "Drop to send"; position: absolute; inset: 8px; z-index: 20; pointer-events: none;
+  display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: 14px;
+  background: color-mix(in srgb, var(--bg) 85%, transparent); font-weight: 700;
+}
+
 .room-head {
   display: flex; align-items: center; gap: 12px;
   padding: 12px 20px;
@@ -686,6 +693,7 @@ body.resizing { cursor: col-resize; user-select: none; }
 .room.threaded { --thread-width: min(440px, 42%); }
 @media (min-width: 761px) {
   .room.threaded > :not(.thread-panel):not(.drawer):not(.drawer-scrim) { margin-right: var(--thread-width); }
+  .room.threaded[data-dropping]::after { right: calc(var(--thread-width) + 8px); }
 }
 .thread-panel {
   position: absolute; top: 0; right: 0; bottom: 0; z-index: 5;

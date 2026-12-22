@@ -7,6 +7,7 @@ import { useClient, useRoomList, useSyncState } from "../matrix/hooks";
 import { Splash } from "../App";
 import { Sidebar } from "./Sidebar";
 import { RoomView } from "./RoomView";
+import { guardDrops } from "./FileDrop";
 import { NavigateContext, type Target } from "./navigate";
 import { AppearancePanel } from "./AppearancePanel";
 import { NotificationsPanel } from "./NotificationsPanel";
@@ -50,6 +51,8 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
     },
     [setRoomId],
   );
+
+  useEffect(() => guardDrops(), []);
 
   // Notifications skip the room on screen; clicking one opens its room.
   const viewing = useRef(roomId);
