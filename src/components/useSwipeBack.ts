@@ -12,11 +12,11 @@ const FLICK_STALE_MS = 80;
 /** How long the pane takes to settle after letting go. */
 export const SWIPE_SETTLE_MS = 200;
 
-/** Whether this gesture should be left alone: typing, overlays, or something that scrolls sideways itself. */
+/** Whether this gesture should be left alone: typing, a player (its own seek bar), overlays, or something that scrolls sideways itself. */
 function ownGesture(target: EventTarget | null, root: Element): boolean {
   let el = target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
   for (; el && el !== root; el = el.parentElement) {
-    if (el.matches('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="alertdialog"], [role="menu"], [aria-modal="true"]')) return true;
+    if (el.matches('audio, video, input, textarea, select, [contenteditable="true"], [role="dialog"], [role="alertdialog"], [role="menu"], [aria-modal="true"]')) return true;
     const x = getComputedStyle(el).overflowX;
     if ((x === "auto" || x === "scroll") && el.scrollWidth > el.clientWidth) return true;
   }

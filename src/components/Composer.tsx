@@ -14,6 +14,7 @@ import type { RoomMessageEventContent } from "matrix-js-sdk/lib/@types/events";
 import { useClient } from "../matrix/hooks";
 import { canEdit, editContent, editableBody, failedEdits, mentionedIn, previewText, senderName } from "../matrix/events";
 import { uploadEncryptedFile, uploadFile } from "../matrix/media";
+import { mediaInfo, mediaKindOf } from "../matrix/playable";
 import { assertFresh, isFresh, useFresh, useIncomplete } from "../matrix/freshness";
 import { threadIdOf } from "../matrix/threads";
 import { commandHints, commandInfo, escapeMarkdown, FACES, parseCommand, type CommandInfo } from "../matrix/commands";
@@ -844,6 +845,9 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
   async function sendFile(f: File, asReply: boolean): Promise<string | null> {
     setUploading(f.name);
     try {
+      // Before the checks below, which must be the last thing before uploading.
+      const { audioOnly, ...shape } = mediaKindOf(f.type) ? await mediaInfo(f) : {};
+      if (audioOnly) f = new File([f], f.name, { type: "audio/webm" });
       // Until it has caught up, the room may be encrypted without this device knowing.
       assertFresh(client, room.roomId);
       // Nothing goes to the media repository in the clear from an encrypted
@@ -866,6 +870,13 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
           body: f.name,
           ...where,
           info: { mimetype: f.type, size: f.size, ...(dims ?? {}) },
+        } as RoomMessageEventContent;
+      } else if (mediaKindOf(f.type)) {
+        content = {
+          msgtype: mediaKindOf(f.type) === "video" ? MsgType.Video : MsgType.Audio,
+          body: f.name,
+          ...where,
+          info: { mimetype: f.type, size: f.size, ...shape },
         } as RoomMessageEventContent;
       } else {
         content = { msgtype: MsgType.File, body: f.name, ...where, info: { mimetype: f.type, size: f.size } } as RoomMessageEventContent;
