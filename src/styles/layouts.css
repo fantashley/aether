@@ -367,7 +367,7 @@ audio.msg-player { width: 320px; }
 /* Checkbox before its text, on one line; beats .dialog-form label's grid. */
 .dialog-check, .dialog-form .dialog-check { display: flex; align-items: flex-start; gap: 8px; }
 .dialog-check input[type="checkbox"] { flex: none; margin: 0.2em 0 0; padding: 0; }
-.dialog-actions { display: flex; justify-content: flex-end; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .dialog-form { display: grid; gap: 10px; }
 .dialog-form label { display: grid; gap: 6px; font-size: 0.95em; }
 .dialog-form input:not([type="checkbox"]):not([type="radio"]) {
@@ -435,7 +435,6 @@ audio.msg-player { width: 320px; }
 .send-files ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .send-files li { min-width: 0; overflow-wrap: anywhere; }
 .send-files img { display: block; max-width: 100%; max-height: 50dvh; margin: 0 auto; border-radius: 8px; }
-.send-files .dialog-actions { gap: 8px; }
 .poll-create { width: min(460px, 100%); max-height: min(86dvh, 720px); overflow-y: auto; }
 .poll-create fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 6px; min-width: 0; }
 .poll-create legend { padding: 0; margin-bottom: 4px; font-size: 13px; font-weight: 700; color: var(--text-muted); }

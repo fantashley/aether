@@ -36,6 +36,8 @@ export const DISMISS_DISTANCE = 80;
  */
 export function MessageSheet({ sender, preview, reactions, mine, onReact, onMoreReactions, actions, onClose, returnFocus }: Props) {
   const sheet = useRef<HTMLDivElement>(null);
+  /** Whether a press has begun on the sheet since it opened. */
+  const pressed = useRef(false);
   const [drag, setDrag] = useState<{ y: number; id: number; dy: number } | null>(null);
 
   // Focus the sheet itself, not an item: nothing starts out highlighted
@@ -107,6 +109,12 @@ export function MessageSheet({ sender, preview, reactions, mine, onReact, onMore
         aria-label="Message actions"
         tabIndex={-1}
         onKeyDown={onKeyDown}
+        onPointerDownCapture={() => (pressed.current = true)}
+        onClickCapture={(e) => {
+          // Lifting the finger that opened it may click what's under it by
+          // now. (A click with no detail is from the keyboard.)
+          if (e.detail && !pressed.current) e.stopPropagation();
+        }}
         style={drag && drag.dy > 0 ? { transform: `translateY(${drag.dy}px)`, transition: "none" } : undefined}
       >
         <div

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { ReadReceipts } from "./ReadReceipts";
 import type { Reader } from "../matrix/receipts";
 import { EmojiPicker } from "./EmojiPicker";
@@ -8,10 +8,11 @@ import { mediaKindOf } from "../matrix/playable";
 import { useLongPress } from "./useLongPress";
 import { hapticTap } from "./haptics";
 import { ActionIcon } from "./actionIcons";
+import { ReportContext } from "./ReportDialog";
 import { MessageSheet, quickReactions, type SheetAction } from "./MessageSheet";
 import { recentEmoji, rememberEmoji } from "../matrix/emoji";
 import { roomLink } from "../matrix/roomActions";
-import { EventStatus, EventType, MatrixEventEvent, MsgType, RelationType, type MatrixEvent, type Room } from "matrix-js-sdk";
+import { EventStatus, KnownMembership, EventType, MatrixEventEvent, MsgType, RelationType, type MatrixEvent, type Room } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
 import { canCopyImages, copyImageMxc, downloadMxc, encryptedFileOf, useMxcMedia, type MediaSource } from "../matrix/media";
 import {
@@ -225,6 +226,13 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
     pins.set(eventId, !pinned).catch(() => setActionError({ text: pinned ? "Couldn't unpin this message." : "Couldn't pin this message.", retry: togglePin }));
   }
   const [forwarding, setForwarding] = useState(false);
+  const openReport = useContext(ReportContext);
+  const reportable = !!openReport && !own && canAct && timelineKind(event) === "message" && room.getMyMembership() === KnownMembership.Join;
+  // The version on screen. (An older server puts an edit's text in the message, and gives only the edit's ID.)
+  const edit = event.replacingEvent();
+  const bundled = event.getServerAggregatedRelation<{ event_id?: string; content?: object }>(RelationType.Replace);
+  const report = () =>
+    openReport?.({ room, event, shown: edit ?? event, shownId: edit?.getId() ?? (bundled?.content ? undefined : bundled?.event_id) ?? eventId!, name, returnFocus: article.current });
   function deleteMessage() {
     if (confirm("Delete this message for everyone?"))
       void act("Couldn't delete this message.", (txnId) => client.redactEvent(room.roomId, inThread, eventId!, txnId));
@@ -267,6 +275,7 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
     ...(forwardable ? [{ label: "Forward", icon: "forward" as const, onSelect: () => setForwarding(true) }] : []),
     ...(pinnable ? [{ label: pinned ? "Unpin" : "Pin", icon: "pin" as const, onSelect: togglePin }] : []),
     ...(editable ? [{ label: "Edit", icon: "edit" as const, onSelect: () => onEdit(event) }] : []),
+    ...(reportable ? [{ label: "Report", icon: "report" as const, onSelect: report, danger: true }] : []),
     ...(own ? [{ label: "Delete", icon: "delete" as const, onSelect: deleteMessage, danger: true }] : []),
   ];
 
@@ -312,6 +321,11 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
       {editable && (
         <button className="icon-btn" onClick={() => onEdit(event)} aria-label="Edit" data-tip="Edit">
           <ActionIcon name="edit" />
+        </button>
+      )}
+      {reportable && (
+        <button className="icon-btn danger" onClick={report} aria-label="Report" data-tip="Report">
+          <ActionIcon name="report" />
         </button>
       )}
       {own && (

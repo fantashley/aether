@@ -72,6 +72,17 @@ describe("the message sheet", () => {
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 
+  it("ignores the lift of the finger that opened it, on whatever is under that", () => {
+    const { onReply, onClose } = setup();
+    const reply = screen.getByRole("button", { name: "Reply" });
+    fireEvent.click(reply, { detail: 1 });
+    expect(onReply).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.pointerDown(reply);
+    fireEvent.click(reply, { detail: 1 });
+    expect(onReply).toHaveBeenCalledTimes(1);
+  });
+
   it("closes on a press outside, and on Escape", () => {
     const { onClose } = setup();
     fireEvent.pointerDown(document.querySelector(".sheet-scrim")!);

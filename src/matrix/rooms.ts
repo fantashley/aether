@@ -1,5 +1,6 @@
-import { ClientEvent, EventType, KnownMembership, Method, Preset, type MatrixClient } from "matrix-js-sdk";
+import { ClientEvent, EventType, KnownMembership, Preset, type MatrixClient } from "matrix-js-sdk";
 import { NotFresh, isFresh, whenFresh } from "./freshness";
+import { accountDataOnServer } from "./accountData";
 
 // Starting conversations: a direct message, a new room, or joining one by
 // its address. Everything a person types is checked before any request.
@@ -197,7 +198,7 @@ async function addDm(client: MatrixClient, userId: string, roomId: string): Prom
     if (attempt) await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt));
     if (!(await whenFresh(client, 30_000))) return;
     try {
-      const list = await directOnServer(client);
+      const list = await accountDataOnServer(client, EventType.Direct);
       if (holds(list, userId, roomId)) return;
       const ids = Array.isArray(list[userId]) ? list[userId].filter((x) => typeof x === "string") : [];
       await client.setAccountDataRaw(EventType.Direct, { ...list, [userId]: [...ids, roomId] } as Record<string, string[]>);
@@ -207,18 +208,6 @@ async function addDm(client: MatrixClient, userId: string, roomId: string): Prom
       const { httpStatus, errcode } = err as { httpStatus?: number; errcode?: string };
       if (httpStatus !== undefined && errcode !== "AETHER_NOT_FRESH") return;
     }
-  }
-}
-
-/** The DMs as the server has them now. (The SDK's own getter answers from the last sync.) */
-async function directOnServer(client: MatrixClient): Promise<Record<string, unknown>> {
-  try {
-    const path = `/user/${encodeURIComponent(client.getUserId()!)}/account_data/${EventType.Direct}`;
-    const list = await client.http.authedRequest<unknown>(Method.Get, path);
-    return list && typeof list === "object" && !Array.isArray(list) ? (list as Record<string, unknown>) : {};
-  } catch (err) {
-    if ((err as { errcode?: string }).errcode === "M_NOT_FOUND") return {};
-    throw err;
   }
 }
 

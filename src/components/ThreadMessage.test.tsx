@@ -4,10 +4,12 @@ import { MatrixEvent, type MatrixClient, type Room, type Thread } from "matrix-j
 import { EventEmitter } from "events";
 import { ClientContext } from "../matrix/hooks";
 import { Message } from "./Message";
+import { ReportContext } from "./ReportDialog";
 import { PinsContext } from "../matrix/pins";
 
 vi.mock("./Avatar", () => ({ Avatar: () => null, RoomAvatar: () => null }));
 afterEach(cleanup);
+const report = vi.fn();
 // Anything a fake doesn't define returns nothing (0 for counts).
 const lenient = <T extends object>(o: T): T =>
   new Proxy(o, {
@@ -38,6 +40,7 @@ function setup(event: MatrixEvent, opts: { threads?: boolean; thread?: Partial<T
   })) as unknown as MatrixClient & { sendEvent: ReturnType<typeof vi.fn> };
   const room = lenient({
     roomId: "!r",
+    getMyMembership: () => "join",
     getMember: () => null,
     getJoinedMembers: () => [],
     getJoinedMemberCount: () => 2,
@@ -45,12 +48,16 @@ function setup(event: MatrixEvent, opts: { threads?: boolean; thread?: Partial<T
     findEventById: (id: string) => opts.events?.find((e) => e.getId() === id),
     getThread: (id: string) => (opts.thread && id === "$m" ? ({ id: "$m", events: [], ...opts.thread } as Thread) : null),
     getThreadUnreadNotificationCount: () => 0,
+    getLiveTimeline: () => ({ getEvents: () => [] }),
+    eventShouldLiveIn: () => ({ shouldLiveInRoom: true, shouldLiveInThread: false }),
     relations: { getChildEventsForEvent: () => undefined },
   }) as unknown as Room;
   const onOpenThread = vi.fn();
   const ui = () => (
     <ClientContext.Provider value={client}>
-      <Message room={room} event={event} continuation={false} onReply={() => {}} onEdit={() => {}} onOpenThread={onOpenThread} />
+      <ReportContext.Provider value={report}>
+        <Message room={room} event={event} continuation={false} onReply={() => {}} onEdit={() => {}} onOpenThread={onOpenThread} />
+      </ReportContext.Provider>
     </ClientContext.Provider>
   );
   const { rerender } = render(ui());
@@ -127,6 +134,44 @@ describe("forwarding a message", () => {
     e.makeRedacted(new MatrixEvent({ type: "m.room.redaction", redacts: "$m", event_id: "$x" }), { getMember: () => null } as unknown as Room);
     setup(e);
     expect(screen.queryByRole("button", { name: "Forward" })).toBeNull();
+  });
+});
+
+describe("reporting a message", () => {
+  it("is offered on someone else's, and not on your own or a deleted one", () => {
+    const e = message("$m");
+    setup(e);
+    fireEvent.click(screen.getByRole("button", { name: "Report" }));
+    expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ event: e, shown: e, shownId: "$m" }));
+    cleanup();
+    // Edited: what's shown is the edit.
+    const edit = new MatrixEvent({ type: "m.room.message", content: { "m.new_content": { msgtype: "m.text", body: "worse" }, "m.relates_to": { rel_type: "m.replace", event_id: "$m" } }, sender: "@a:hs", event_id: "$edit", room_id: "!r" });
+    e.makeReplaced(edit);
+    setup(e);
+    fireEvent.click(screen.getByRole("button", { name: "Report" }));
+    expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ event: e, shown: edit, shownId: "$edit" }));
+    cleanup();
+    // The edit deleted: the message as first sent is back, though the server's bundle still has the edit.
+    const reverted = message("$m");
+    reverted.setUnsigned({ "m.relations": { "m.replace": { event_id: "$edit", content: {} } } } as never);
+    setup(reverted);
+    fireEvent.click(screen.getByRole("button", { name: "Report" }));
+    expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ shownId: "$m" }));
+    cleanup();
+    // An older server's bundle has only the edit's ID, and the message has its text.
+    const legacy = message("$m");
+    legacy.setUnsigned({ "m.relations": { "m.replace": { event_id: "$edit" } } } as never);
+    setup(legacy);
+    fireEvent.click(screen.getByRole("button", { name: "Report" }));
+    expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ shownId: "$edit" }));
+    cleanup();
+    setup(new MatrixEvent({ type: "m.room.message", content: { msgtype: "m.text", body: "mine" }, sender: "@me:hs", event_id: "$m", room_id: "!r", origin_server_ts: 1 }));
+    expect(screen.queryByRole("button", { name: "Report" })).toBeNull();
+    cleanup();
+    const gone = message("$m");
+    gone.makeRedacted(new MatrixEvent({ type: "m.room.redaction", redacts: "$m", event_id: "$x" }), { getMember: () => null } as unknown as Room);
+    setup(gone);
+    expect(screen.queryByRole("button", { name: "Report" })).toBeNull();
   });
 });
 
