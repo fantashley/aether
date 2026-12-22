@@ -1,6 +1,6 @@
 import type { ReactElement } from "react";
 /** The message action icons, shared by the hover toolbar and the touch sheet. */
-export type ActionIconName = "react" | "reply" | "thread" | "quote" | "forward" | "pin" | "link" | "edit" | "delete" | "copy";
+export type ActionIconName = "react" | "reply" | "thread" | "quote" | "forward" | "pin" | "link" | "edit" | "delete" | "copy" | "report";
 
 const PATHS: Record<ActionIconName, (filled: boolean) => ReactElement> = {
   react: () => (
@@ -24,6 +24,7 @@ const PATHS: Record<ActionIconName, (filled: boolean) => ReactElement> = {
   link: () => <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>,
   edit: () => <path d="M5 19l1-4L15.5 5.5a2.1 2.1 0 0 1 3 3L9 18l-4 1zM13.5 7.5l3 3" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>,
   delete: () => <path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>,
+  report: () => <path d="M6 20V5M6 5.5c4-2.5 7 2 12 0v8c-5 2-8-2.5-12 0" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>,
   copy: () => (
     <>
       <rect x="8.5" y="8.5" width="11" height="11" rx="2.2" fill="none" stroke="currentColor" strokeWidth="1.7"/><path d="M15.5 8.5V6.7a2.2 2.2 0 0 0-2.2-2.2H6.7a2.2 2.2 0 0 0-2.2 2.2v6.6a2.2 2.2 0 0 0 2.2 2.2h1.8" fill="none" stroke="currentColor" strokeWidth="1.7"/>

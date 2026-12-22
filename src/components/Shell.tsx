@@ -7,6 +7,7 @@ import { useClient, useRoomList, useSyncState } from "../matrix/hooks";
 import { Splash } from "../App";
 import { Sidebar } from "./Sidebar";
 import { RoomView } from "./RoomView";
+import { ReportHost } from "./ReportDialog";
 import { guardDrops } from "./FileDrop";
 import { NavigateContext, type Target } from "./navigate";
 import { AppearancePanel } from "./AppearancePanel";
@@ -79,6 +80,7 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
 
 
   return (
+    <ReportHost>
     <div className="frame">
       {/* Above both panes, so it shows on narrow screens whichever pane is open. */}
       <SecurityBanner client={client} />
@@ -124,6 +126,7 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
       {switching && <QuickSwitcher onOpen={(id) => navigate({ roomId: id })} onClose={() => setSwitching(false)} />}
     </div>
     </div>
+    </ReportHost>
   );
 }
 
