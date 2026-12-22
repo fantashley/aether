@@ -16,15 +16,15 @@ export interface Emoji {
 }
 
 export const GROUPS = [
-  { id: 0, name: "Smileys & emotion", icon: "😀" },
-  { id: 1, name: "People & body", icon: "👋" },
-  { id: 3, name: "Animals & nature", icon: "🐻" },
-  { id: 4, name: "Food & drink", icon: "🍔" },
-  { id: 5, name: "Travel & places", icon: "🚗" },
-  { id: 6, name: "Activities", icon: "⚽" },
-  { id: 7, name: "Objects", icon: "💡" },
-  { id: 8, name: "Symbols", icon: "❤️" },
-  { id: 9, name: "Flags", icon: "🏳️" },
+  { id: 0, name: "Smileys & emotion" },
+  { id: 1, name: "People & body" },
+  { id: 3, name: "Animals & nature" },
+  { id: 4, name: "Food & drink" },
+  { id: 5, name: "Travel & places" },
+  { id: 6, name: "Activities" },
+  { id: 7, name: "Objects" },
+  { id: 8, name: "Symbols" },
+  { id: 9, name: "Flags" },
 ] as const;
 
 /** An emojibase entry: the full data names the character `emoji`, the compact data `unicode`. */

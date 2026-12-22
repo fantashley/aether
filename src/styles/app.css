@@ -509,7 +509,9 @@ body.resizing { cursor: col-resize; user-select: none; }
 }
 .emoji-tones button.active { background: var(--surface-hover); outline: 1px solid var(--accent); }
 .emoji-tabs { display: flex; justify-content: space-between; padding: 0 8px 4px; border-bottom: 1px solid var(--line); }
+.emoji-tabs button { display: grid; place-items: center; color: var(--text-muted); }
 .emoji-tabs button:hover, .emoji-tones button:hover { background: var(--surface-hover); }
+.emoji-tabs button:hover { color: var(--text); }
 .emoji-body {
   /* No top padding: a sticky header sticks inside it, and emoji would show above. */
   flex: 1; overflow-y: auto; padding: 0 8px 8px;
