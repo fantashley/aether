@@ -64,7 +64,7 @@ CI runs the typecheck, tests and build on every pull request and on main.
 - **Room list:** grouped into invites, favorites, people, rooms and low priority, with unread badges and a filter. Right-click a room to favorite it, move it to low priority, mark it read, get notified for mentions only, copy its link or leave it. Drag the edge to resize the sidebar.
 - **Timeline:** day dividers, grouping, membership and room changes, scrolling back through history; each person in a 1:1 gets their own color
 - **Messages:**
-  - Sending text in Markdown, with code blocks and quotes, plus images and files
+  - Sending text in Markdown, with code blocks and quotes, plus images and files, uploaded or pasted
   - Replies, quoting, editing and deleting your own messages
   - Reactions with any emoji, with search, skin tones and recently used
   - Typing notices and read receipts
