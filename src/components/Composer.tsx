@@ -123,6 +123,8 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
   const editingId = editing?.getId();
   useEffect(() => {
     closeSuggest();
+    // A clipboard read still under way was for before the edit (or for it).
+    picks.current++;
     if (!editing) {
       if (draft.current !== null) {
         setText(draft.current);
@@ -674,7 +676,7 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
     if (!files.length) return; // text: the browser pastes it
     e.preventDefault();
     if (editing) return setError("Save or cancel your edit before pasting a file.");
-    if (uploading) return setError("Wait for the upload to finish before pasting another file.");
+    if (uploading || pasteBusy) return setError("Wait for the upload to finish before pasting another file.");
     offerFiles(files);
   }
 
@@ -695,6 +697,7 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
   }
 
   async function sendPasted(files: File[]) {
+    if (pasteBusy) return;
     setPasteBusy(true);
     setPasteError(null);
     for (const [i, f] of files.entries()) {
@@ -944,6 +947,8 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
             caret.current = { start: e.target.selectionStart, end: e.target.selectionEnd };
             stopTyping();
             closeSuggest();
+            // Moved on: don't take focus back once the emoji load.
+            closing.current = null;
           }}
           aria-autocomplete="list"
           aria-controls={suggest || emojiSuggest || hints.length ? listId : undefined}

@@ -1,4 +1,5 @@
 import { useEffect, useId, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { previewBlob } from "../matrix/pasted";
 
 /**
  * Shows what was pasted and asks before sending it. While `busy` (sending)
@@ -67,14 +68,15 @@ export function SendFilesDialog({
   );
 }
 
-/** The image itself, or the name of a file that isn't one (or that this browser can't show). */
+/** The image itself, or the name of a file that isn't one (or can't be shown here). */
 function Preview({ file }: { file: File }) {
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     setFailed(false);
-    if (!file.type.startsWith("image/")) return setUrl(null);
-    const made = URL.createObjectURL(file);
+    const image = previewBlob(file);
+    if (!image) return setUrl(null);
+    const made = URL.createObjectURL(image);
     setUrl(made);
     return () => URL.revokeObjectURL(made);
   }, [file]);
