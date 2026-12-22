@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type UIEvent } from "react";
+import { flushSync } from "react-dom";
 import { ContextMenu } from "./ContextMenu";
 import { placeReceipts, useReceiptsVersion } from "../matrix/receipts";
 import { eventAt, landingIndex } from "../matrix/jump";
+import { followTouch } from "./touchScroll";
 import { WHEEL_MS, above, isWheelJump } from "./wheelJump";
 import { PinsContext, setPinned, usePins } from "../matrix/pins";
 import { PinnedBar } from "./PinnedBar";
@@ -9,7 +11,7 @@ import { useIgnoredUsers } from "../matrix/ignore";
 import { JumpDateDialog, JumpMenu } from "./JumpToDate";
 import { quoteText } from "../matrix/quote";
 import { roomDisplayName, useRoomNames } from "../matrix/roomName";
-import { Direction, EventType, KnownMembership, RoomEvent, type EventTimelineSet, type MatrixEvent, type Room } from "matrix-js-sdk";
+import { Direction, EventType, KnownMembership, RoomEvent, type EventTimelineSet, type IRoomTimelineData, type MatrixEvent, type Room } from "matrix-js-sdk";
 import { liveView, newView, pageView, type TimelineView } from "../matrix/timelineView";
 import { useClient, useTimeline, useTypingMembers } from "../matrix/hooks";
 import { canEdit, editableBody, describeState, formatDay, sameDay, timelineKind } from "../matrix/events";
@@ -33,6 +35,12 @@ import { useUnreadLine } from "../matrix/unreadLine";
 import { mainTimelineAt, placeOf, threadIdOf, threadsOn, useRoomThreads } from "../matrix/threads";
 
 const GROUP_WINDOW_MS = 5 * 60_000;
+
+/** Whether older messages should load by now: ahead of getting there, so a quick scroll seldom has to wait. */
+function nearTop(el: HTMLElement): boolean {
+  // column-reverse: scrollTop is 0 at the bottom and negative going up.
+  return el.scrollHeight + el.scrollTop - el.clientHeight < Math.max(400, el.clientHeight * 2.5);
+}
 
 export function RoomView({
   room,
@@ -85,7 +93,17 @@ export function RoomView({
     [],
   );
   const [version, bump] = useReducer((n: number) => n + 1, 0);
-  const events = useTimeline(client, room, view, version);
+  const loaded = useTimeline(client, room, view, version);
+  // Older messages that have come in while a finger scrolls: not shown until
+  // it has come to rest (see touchScroll.ts). `from` is the first one shown;
+  // with nothing shown yet, only what has newly arrived (`arrived`) is.
+  const holding = useRef<{ view: TimelineView; from: MatrixEvent | undefined; arrived: Set<MatrixEvent> } | null>(null);
+  const held = holding.current?.view === view ? holding.current : null;
+  const events = useMemo(() => {
+    if (held && !held.from) return loaded.filter((e) => held.arrived.has(e));
+    const at = held?.from ? loaded.indexOf(held.from) : 0;
+    return at > 0 ? loaded.slice(at) : loaded;
+  }, [loaded, held]);
   // At the present: following the live end.
   const atPresent = view?.following ?? true;
   // The event a jump found; it lands on the first message from there.
@@ -183,26 +201,74 @@ export function RoomView({
   const threads = threadsOn(client);
   const scroller = useRef<HTMLDivElement>(null);
 
-  const canLoadOlder = !!view && view.window.canPaginate(Direction.Backward);
+  const touching = useRef<ReturnType<typeof followTouch> | null>(null);
+  useEffect(() => {
+    const t = (touching.current = followTouch(scroller.current!));
+    return () => t.stop();
+  }, []);
+
+  // One page at a time, either way: with a full window, each drops what the other adds.
+  // Per view, so one that's been replaced holds nothing up.
+  const paging = useRef(new WeakSet<TimelineView>());
+  /** A scroll asked for older messages while another page was on its way. */
+  const olderDue = useRef(false);
+  /**
+   * The first events of this view that older ones have been loaded from since someone last used
+   * the wheel, a finger, a pointer or a key. Not loaded from again until then: a full window drops
+   * its newest events for them, and those load back. (Not until a scroll: keeping the place, or
+   * content getting shorter, scrolls too.)
+   */
+  const paged = useMemo(() => ({ from: new WeakSet<MatrixEvent>() }), [view]);
+  useEffect(() => {
+    // On the window: keys scroll the timeline without being pressed in it.
+    const used = () => void (paged.from = new WeakSet());
+    const types = ["wheel", "touchstart", "pointerdown", "keydown"];
+    for (const t of types) window.addEventListener(t, used, { capture: true, passive: true });
+    return () => {
+      for (const t of types) window.removeEventListener(t, used, { capture: true });
+    };
+  }, [paged]);
+
+  const canLoadOlder = !!view && (!!held || view.window.canPaginate(Direction.Backward));
 
   const loadOlder = useCallback(
-    async (retry = false) => {
-      if (!view || loadingOlder || !canLoadOlder || (olderFailed && !retry)) return;
+    async (why?: "scrolled" | "retry") => {
+      if (!view || loadingOlder || !canLoadOlder || (olderFailed && why !== "retry")) return;
       const v = view;
+      const from: MatrixEvent | undefined = v.window.getEvents()[0];
+      if (from && why !== "retry" && paged.from.has(from)) return;
+      if (paging.current.has(v)) {
+        if (why === "scrolled") olderDue.current = true;
+        return;
+      }
+      olderDue.current = false;
+      paging.current.add(v);
       setOlderFailed(false);
       setLoadingOlder(true);
-      try {
-        const r = await pageView(room, v, Direction.Backward);
-        if (v !== shownView.current) return;
-        if (r === "stalled") setOlderFailed(true);
-        bump();
-      } catch {
-        if (v === shownView.current) setOlderFailed(true);
-      } finally {
+      const hold = (holding.current = { view: v, from, arrived: new Set<MatrixEvent>() });
+      // Only what's new: history loading for a view just left comes in this way too.
+      const note = (e: MatrixEvent, r: Room | undefined, _toStart: boolean | undefined, _removed: boolean, data: IRoomTimelineData) => {
+        if (data.liveEvent && r?.roomId === room.roomId) hold.arrived.add(e);
+      };
+      client.on(RoomEvent.Timeline, note);
+      const failed = await pageView(room, v, Direction.Backward).then(
+        (r) => r === "stalled",
+        () => true,
+      );
+      if (from && !failed) paged.from.add(from);
+      await touching.current?.atRest();
+      client.off(RoomEvent.Timeline, note);
+      if (holding.current === hold) holding.current = null;
+      paging.current.delete(v);
+      // On the page at once, before a finger can touch it again.
+      flushSync(() => {
         setLoadingOlder(false);
-      }
+        if (v !== shownView.current) return;
+        if (failed) setOlderFailed(true);
+        bump();
+      });
     },
-    [room, view, loadingOlder, canLoadOlder, olderFailed],
+    [client, room, view, paged, loadingOlder, canLoadOlder, olderFailed],
   );
 
   // Away from the present, newer messages load as you near the bottom.
@@ -210,8 +276,9 @@ export function RoomView({
   const [newerFailed, setNewerFailed] = useState(false);
   const loadNewer = useCallback(
     async (retry = false) => {
-      if (!view || atPresent || loadingNewer || (newerFailed && !retry)) return;
+      if (!view || atPresent || loadingNewer || (newerFailed && !retry) || paging.current.has(view)) return;
       const v = view;
+      paging.current.add(v);
       setNewerFailed(false);
       setLoadingNewer(true);
       try {
@@ -229,7 +296,10 @@ export function RoomView({
       } catch {
         if (v === shownView.current) setNewerFailed(true);
       } finally {
+        paging.current.delete(v);
         setLoadingNewer(false);
+        // Even if nothing on screen changed: older ones may be waiting their turn.
+        bump();
       }
     },
     [client, room, view, atPresent, loadingNewer, newerFailed],
@@ -478,13 +548,14 @@ export function RoomView({
     const el = scroller.current;
     if (atPresent || !el || landing) return;
     if (Math.abs(el.scrollTop) < 400) void loadNewer();
-  }, [events, atPresent, landing, loadNewer]);
+  }, [events, atPresent, landing, loadNewer, loadingOlder]);
 
-  // Short rooms: keep paginating until the viewport is filled.
+  // Short rooms: keep paginating until the viewport is filled. And once
+  // scrolled up (past where newer ones load, in history), until there's enough above.
   useEffect(() => {
     const el = scroller.current;
-    if (el && el.scrollHeight <= el.clientHeight + 40) void loadOlder();
-  }, [events.length, loadOlder]);
+    if (el && (el.scrollHeight <= el.clientHeight + 40 || ((olderDue.current || Math.abs(el.scrollTop) >= 400) && nearTop(el)))) void loadOlder();
+  }, [events.length, version, loadOlder, loadingNewer]);
 
   // Read receipt for the newest real event, but only once it has actually
   // been seen: window visible and focused, and the timeline scrolled to the bottom.
@@ -547,8 +618,8 @@ export function RoomView({
     // Only the live timeline has news: history (after a jump) records nothing.
     if (up <= 80 || !atPresent) setLeftAt(null);
     else setLeftAt((at) => at ?? lastDelivered(events));
-    if (el.scrollHeight + el.scrollTop - el.clientHeight < 400) void loadOlder();
     if (!atPresent && Math.abs(el.scrollTop) < 400) void loadNewer();
+    if (nearTop(el)) void loadOlder("scrolled");
     noteAnchor();
     markRead();
   }
@@ -697,7 +768,7 @@ export function RoomView({
       highlight.current = null;
     }, 2500);
     highlight.current = { el, timer };
-  }, [landing, landingId, events, atPresent, newerFailed, loadNewer, noteAnchor]);
+  }, [landing, landingId, events, atPresent, newerFailed, loadNewer, loadingOlder, noteAnchor]);
 
   return (
     <PinsContext.Provider value={joined ? pinsHere : null}>
@@ -852,11 +923,14 @@ export function RoomView({
 
       <div className="timeline-scroller" ref={scroller} onScroll={onScroll} onWheel={() => (wheeled.current = performance.now())} onPointerDown={notWheeling} onKeyDown={notWheeling}>
         <div className="timeline" onClick={followLink}>
-          {loadingOlder && <div className="state-line patient">Loading earlier messages…</div>}
+          {/* There while there's more, so that its coming and going moves nothing. */}
+          {canLoadOlder && !(olderFailed && !loadingOlder) && (
+            <div className="state-line">{loadingOlder ? <span className="patient">Loading earlier messages…</span> : "\u00a0"}</div>
+          )}
           {olderFailed && !loadingOlder && (
             <div className="state-line" role="alert">
               Couldn't load earlier messages.{" "}
-              <button className="btn-link" onClick={() => void loadOlder(true)}>
+              <button className="btn-link" onClick={() => void loadOlder("retry")}>
                 Try again
               </button>
             </div>

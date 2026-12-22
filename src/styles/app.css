@@ -266,7 +266,7 @@ body.resizing { cursor: col-resize; user-select: none; }
 .unread-line::before, .unread-line::after { background: currentColor; opacity: 0.55; }
 
 /* Says it's loading only once that takes a while. */
-.state-line.patient { animation: patient 0.2s 1.5s backwards; }
+.state-line.patient, .state-line .patient { animation: patient 0.2s 1.5s backwards; }
 @keyframes patient { from { opacity: 0; } }
 .state-line { text-align: center; font-size: 0.82em; color: var(--text-muted); padding: 4px 0; }
 
