@@ -8,12 +8,14 @@ import {
   PENDING_ORDER_GRACE_MS,
   clearPendingFavoriteOrders,
   favoriteOrder,
+  isMarkedUnread,
   markRead,
   mentionsOnly,
   moveFavorite,
   planFavoriteOrder,
   roomLink,
   setFavoriteOrder,
+  setMarkedUnread,
   setMentionsOnly,
   setSection,
 } from "./roomActions";
@@ -323,7 +325,7 @@ describe("your own order of favorites", () => {
 describe("mark as read", () => {
   const ev = (id: string, ts: number, status: unknown = null) => ({ getId: () => id, getTs: () => ts, status }) as unknown as import("matrix-js-sdk").MatrixEvent;
   const roomWith = (main: unknown[], threads: { events: unknown[]; replyToEvent?: unknown }[]) =>
-    ({ getLiveTimeline: () => ({ getEvents: () => main }), getThreads: () => threads }) as unknown as Room;
+    ({ getLiveTimeline: () => ({ getEvents: () => main }), getThreads: () => threads, getAccountData: () => undefined }) as unknown as Room;
 
   it("reads up to the newest message anywhere, threads included, with an unthreaded receipt", async () => {
     const send = vi.fn(async () => ({}));
@@ -340,5 +342,39 @@ describe("mark as read", () => {
     const latest = ev("$latest", 500);
     await markRead(c, roomWith([ev("$a", 100), ev("~local", 900, "sending")], [{ events: [], replyToEvent: latest }]));
     expect(send).toHaveBeenCalledWith(latest, "m.read", true);
+  });
+});
+
+describe("marking a room as unread", () => {
+  const OLD = "com.famedly.marked_unread";
+  const marked = (data: Record<string, boolean>) =>
+    room({ getAccountData: (type: string) => (type in data ? { getContent: () => ({ unread: data[type] }) } : undefined), getLiveTimeline: () => ({ getEvents: () => [] }), getThreads: () => [] });
+  const c = () => ({ setRoomAccountData: vi.fn(async () => ({})) });
+
+  it("reads the mark, and the older form where there's no other", () => {
+    expect(isMarkedUnread(marked({}))).toBe(false);
+    expect(isMarkedUnread(marked({ "m.marked_unread": true }))).toBe(true);
+    expect(isMarkedUnread(marked({ [OLD]: true }))).toBe(true);
+    // Marked again since, in an app that only knows the old one.
+    expect(isMarkedUnread(marked({ "m.marked_unread": false, [OLD]: true }))).toBe(true);
+    expect(isMarkedUnread(marked({ "m.marked_unread": false, [OLD]: false }))).toBe(false);
+  });
+
+  it("clears both forms, and only what's there", async () => {
+    const a = c();
+    await setMarkedUnread(a as unknown as MatrixClient, marked({ "m.marked_unread": true, [OLD]: true }), false);
+    expect(a.setRoomAccountData.mock.calls).toEqual([["!abc:hs.one", OLD, { unread: false }], ["!abc:hs.one", "m.marked_unread", { unread: false }]]);
+    a.setRoomAccountData.mockClear();
+    await setMarkedUnread(a as unknown as MatrixClient, marked({ [OLD]: true }), false);
+    expect(a.setRoomAccountData.mock.calls).toEqual([["!abc:hs.one", OLD, { unread: false }]]);
+    const b = c();
+    await setMarkedUnread(b as unknown as MatrixClient, marked({}), true);
+    expect(b.setRoomAccountData.mock.calls).toEqual([["!abc:hs.one", "m.marked_unread", { unread: true }]]);
+  });
+
+  it("is over once the room is marked as read", async () => {
+    const a = c();
+    await markRead(a as unknown as MatrixClient, marked({ "m.marked_unread": true }));
+    expect(a.setRoomAccountData).toHaveBeenCalledWith("!abc:hs.one", "m.marked_unread", { unread: false });
   });
 });

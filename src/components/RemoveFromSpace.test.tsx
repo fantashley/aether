@@ -20,7 +20,7 @@ function summary(id: string): RoomSummary {
     getMyMembership: () => "join",
     getLiveTimeline: () => ({ getEvents: () => [] }),
   } as unknown as Room;
-  return { room, group: "rooms", unread: 0, highlight: 0 };
+  return { room, group: "rooms", unread: 0, highlight: 0, marked: false };
 }
 
 function setup(opts: { space?: boolean; mayEdit?: boolean; fail?: boolean } = {}) {

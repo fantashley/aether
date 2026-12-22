@@ -17,7 +17,7 @@ import { hapticTap } from "./haptics";
 import { SectionDivider, stepsPast, useSectionOrder, useSectionPrefs, type SectionPref } from "./RoomSections";
 import { canAddToSpace, isDirectChild, removeFromSpace, roomsInSpace, topLevelSpaces } from "../matrix/spaces";
 import { SpaceRail, type SpaceItem } from "./SpaceRail";
-import { FAVORITE, LOW_PRIORITY, byFavoriteOrder, favoriteOrder, favoriteOrderVersion, hasTag, markRead, mentionsOnly, moveFavorite, roomLink, setMentionsOnly, setSection, subscribeFavoriteOrder } from "../matrix/roomActions";
+import { FAVORITE, LOW_PRIORITY, byFavoriteOrder, favoriteOrder, favoriteOrderVersion, hasTag, isMarkedUnread, markRead, mentionsOnly, moveFavorite, roomLink, setMarkedUnread, setMentionsOnly, setSection, subscribeFavoriteOrder } from "../matrix/roomActions";
 
 /** The space chosen in the rail, for the room rows' menus. */
 export const CurrentSpace = createContext<Room | null>(null);
@@ -465,7 +465,7 @@ function RoomRow({
   dragged?: boolean;
 }) {
   const client = useClient();
-  const { room, unread, highlight } = summary;
+  const { room, unread, highlight, marked } = summary;
   useRoomNames();
   const name = roomDisplayName(client, room);
   const invite = room.getMyMembership() === KnownMembership.Invite;
@@ -511,7 +511,8 @@ function RoomRow({
     ];
     if (move?.up) list.push({ label: "Move up", separator: true, onSelect: () => void run(move.up!, "Couldn't move it. Try again.") });
     if (move?.down) list.push({ label: "Move down", separator: !move.up, onSelect: () => void run(move.down!, "Couldn't move it. Try again.") });
-    if (unread > 0) list.push({ label: "Mark as read", onSelect: () => void run(() => markRead(client, room), "Couldn't mark it read. Try again.") });
+    if (!unread && !marked) list.push({ label: "Mark as unread", onSelect: () => void run(() => setMarkedUnread(client, room, true), "Couldn't mark it unread. Try again.") });
+    else list.push({ label: "Mark as read", onSelect: () => void run(() => markRead(client, room), "Couldn't mark it read. Try again.") });
     list.push(
       {
         label: quiet ? "Notify for all messages" : "Notify for mentions only",
@@ -541,8 +542,12 @@ function RoomRow({
       <button
         {...longPress}
         ref={row}
-        className={`room-row ${selected ? "selected" : ""} ${unread ? "unread" : ""}`}
-        onClick={() => onSelect(room.roomId)}
+        className={`room-row ${selected ? "selected" : ""} ${unread || marked ? "unread" : ""}`}
+        onClick={() => {
+          // Opening it does this too, but it's open already.
+          if (selected && isMarkedUnread(room)) setMarkedUnread(client, room, false).catch(() => {});
+          onSelect(room.roomId);
+        }}
         onKeyDown={(e) => {
           // Alt+Up / Alt+Down: move a favorite within your order.
           const go = e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "ArrowUp" ? move?.up : e.key === "ArrowDown" ? move?.down : undefined);
@@ -567,6 +572,11 @@ function RoomRow({
           <span className="room-row-preview">{invite ? "Invited you" : last ? `${inThread ? "In a thread: " : ""}${previewText(last)}` : ""}</span>
         </span>
         {unread > 0 && <span className={`badge ${highlight ? "badge-hl" : ""}`}>{unread > 99 ? "99+" : unread}</span>}
+        {!unread && marked && (
+          <span className="badge-dot">
+            <span className="visually-hidden">Marked as unread</span>
+          </span>
+        )}
       </button>
       {menu && <ContextMenu x={menu.x} y={menu.y} label={`${name} options`} items={items()} onClose={closeMenu} returnFocus={row.current} touch={menu.touch} />}
       {note && (

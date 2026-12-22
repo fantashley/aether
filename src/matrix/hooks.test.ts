@@ -20,6 +20,7 @@ const room = (id: string, membership = "join", space = false) =>
     getMyMembership: () => membership,
     getDMInviter: () => undefined,
     getUnreadNotificationCount: () => 0,
+    getAccountData: () => undefined,
     getLastActiveTimestamp: () => 0,
     getLiveTimeline: () => ({ getEvents: () => [] }),
   }) as unknown as Room;

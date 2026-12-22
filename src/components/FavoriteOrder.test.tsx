@@ -24,7 +24,7 @@ function fav(id: string, order?: number): RoomSummary {
     getMyMembership: () => "join",
     getLiveTimeline: () => ({ getEvents: () => [] }),
   } as unknown as Room;
-  return { room, group: "favorites", unread: 0, highlight: 0 };
+  return { room, group: "favorites", unread: 0, highlight: 0, marked: false };
 }
 
 function setup(props: { filtering?: boolean; sort?: "manual" } = {}) {
