@@ -7,8 +7,8 @@ import { useClient } from "../matrix/hooks";
 import type { Reader } from "../matrix/receipts";
 import { Avatar } from "./Avatar";
 
-/** How many faces to show before "+N". */
-export const MAX_FACES = 4;
+/** How many faces to show before "+N": what fits in the timeline's right margin (--seen-width). */
+export const MAX_FACES = 3;
 
 /** "Seen 9:41 PM" today, "Seen yesterday at 9:41 PM", "Seen Monday, December 14 at 9:41 PM". */
 export function seenAt(ts: number | null, now = Date.now()): string {
@@ -106,7 +106,7 @@ export function ReadReceipts({ room, readers }: { room: Room; readers: Reader[] 
           const m = room.getMember(r.userId);
           return <Avatar key={r.userId} id={r.userId} name={m?.name ?? r.userId} mxc={m?.getMxcAvatarUrl() ?? undefined} size={16} slot={memberColorSlot(room, r.userId, me)} />;
         })}
-        {more > 0 && <span className="read-receipts-more">+{more}</span>}
+        {more > 0 && <span className="read-receipts-more">{more > 99 ? "99+" : `+${more}`}</span>}
       </button>
       {open &&
         createPortal(

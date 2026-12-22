@@ -70,6 +70,9 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
   const name = member?.name ?? sender;
   const failed = event.status === EventStatus.NOT_SENT;
   const sending = !!event.status && !failed;
+  // Once the server has it, it's sent, though it hasn't come back in a sync yet.
+  const unsent = sending && event.status !== EventStatus.SENT;
+  const slow = useSlow(unsent);
   const eventId = event.getId();
   const canAct = !!eventId && !eventId.startsWith("~") && !event.isRedacted() && !event.status;
   // A reply in a thread: its reactions and deletions go with it there.
@@ -272,7 +275,7 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
       // touch sheet closes.
       tabIndex={-1}
       id={eventId ? `${anchorPrefix}${eventId}` : undefined}
-      className={`msg ${own ? "own" : "other"} ${continuation ? "cont" : ""} ${sending ? "sending" : ""} ${failed ? "failed" : ""}`}
+      className={`msg ${own ? "own" : "other"} ${continuation ? "cont" : ""} ${slow ? "sending" : ""} ${failed ? "failed" : ""}`}
       style={{ ["--sender-c" as string]: `var(--avatar-${slot})` }}
     >
       <div className="msg-gutter">
@@ -331,8 +334,8 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
         {eventId && <Reactions room={room} eventId={eventId} onToggle={react} />}
         {thread && <ThreadSummaryLine room={room} thread={thread} onOpen={() => onOpenThread!(thread.id)} />}
       </div>
-      {/* Its own row across the message, not in the text column: there it
-          sat at the column's edge, which in bubbles is mid-screen. */}
+      {/* Beside the message, in the timeline's right margin, taking no
+          height: people reading on never moves the messages (#221). */}
       {readers && readers.length > 0 && <ReadReceipts room={room} readers={readers} />}
 
       {toolbar}
@@ -367,6 +370,23 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
       {forwarding && forwardable && <ForwardDialog event={event} onClose={() => setForwarding(false)} />}
     </article>
   );
+}
+
+/** How long sending goes unremarked: a message that's sent at once never changes look. */
+export const SLOW_SEND_MS = 2_000;
+
+/** Whether `waiting` has been so for a while. */
+function useSlow(waiting: boolean): boolean {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = window.setTimeout(() => setSlow(true), SLOW_SEND_MS);
+    return () => {
+      window.clearTimeout(timer);
+      setSlow(false);
+    };
+  }, [waiting]);
+  return waiting && slow;
 }
 
 function myReaction(room: Room, eventId: string, key: string, me: string): MatrixEvent | undefined {
