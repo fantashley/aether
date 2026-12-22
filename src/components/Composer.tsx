@@ -1,6 +1,7 @@
-import { useEffect, useId, useRef, useState, type ChangeEvent, type ClipboardEvent, type KeyboardEvent, type SyntheticEvent } from "react";
+import { useEffect, useLayoutEffect, useId, useRef, useState, type ChangeEvent, type ClipboardEvent, type KeyboardEvent, type SyntheticEvent } from "react";
 import { EmojiPicker } from "./EmojiPicker";
 import { loadEmoji, rememberEmoji, savedTone, withSkin, type Emoji } from "../matrix/emoji";
+import { emoticonBefore } from "../matrix/emoticons";
 import { closedShortcode, emojiQuery, shownShortcode, suggestEmoji } from "../matrix/emojiComplete";
 import { roomDisplayName, useRoomNames } from "../matrix/roomName";
 import { insertQuote } from "../matrix/quote";
@@ -107,6 +108,16 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
   const allEmoji = useRef<Emoji[] | null>(null);
   // A colon typed before they were loaded: it may close a :shortcode:, if nothing changes until then.
   const closing = useRef<{ value: string; at: number } | null>(null);
+  // The emoticon just turned into an emoji by the space after it: deleting that space brings it back.
+  // Where the last character typed (not pasted, or put there by Aether) ends, and the text then.
+  const typedTo = useRef<{ value: string; at: number } | null>(null);
+  // The text while its last word ends as typed, whatever is changed before that word.
+  const typedEnd = useRef<{ value: string; word: string } | null>(null);
+  // An edit starts, or ends, with nothing typed: what it brings back only looks the same.
+  useLayoutEffect(() => {
+    typedTo.current = typedEnd.current = turned.current = null;
+  }, [editing]);
+  const turned = useRef<{ value: string; at: number; start: number; typed: string } | null>(null);
   function closeSuggest() {
     setSuggest(null);
     setEmojiSuggest(null);
@@ -177,10 +188,14 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
     if (!isFresh(client, room.roomId)) return setWaiting({ text, editingId, replyTo });
     // Encryption may have been turned on meanwhile. (The SDK refuses too, but the text would be gone from here.)
     if (room.hasEncryptionStateEvent() && !client.getCrypto()) return setError("This room is encrypted, and encryption isn't available here, so this can't be sent.");
-    void (editing ? saveEdit(editing) : send());
+    // An emoticon just typed at the end turns into its emoji too. (Not one pasted, already in the message being
+    // edited, or brought back.) Mentions come before it, so they stay where they are.
+    const last = typedEnd.current?.value === text ? emoticonBefore(text, text.length, mentions.current, !!editing) : null;
+    const ready = last ? text.slice(0, last.start) + last.emoji : text;
+    void (editing ? saveEdit(editing, ready) : send(ready));
   }
 
-  async function saveEdit(original: MatrixEvent) {
+  async function saveEdit(original: MatrixEvent, text: string) {
     const body = text.trim();
     if (!body) {
       setError("An edit can't be empty. To remove the message, delete it instead.");
@@ -240,6 +255,14 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // As the text changes, not a frame later: the next key may already have been typed.
+  const turnedCaret = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const at = turnedCaret.current;
+    turnedCaret.current = null;
+    if (at !== null) input.current?.setSelectionRange(at, at);
+  }, [text]);
+
   // Autosize the textarea up to a cap.
   useEffect(() => {
     const el = input.current;
@@ -253,7 +276,7 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
     return { ...content, "m.relates_to": { "m.in_reply_to": { event_id: replyTo.getId()! } } } as RoomMessageEventContent;
   }
 
-  async function send() {
+  async function send(text: string) {
     const body = text.trim();
     if (!body) return;
     setError(null);
@@ -361,7 +384,7 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
     if (!args) return setError(`Write ${commandInfo(name)!.args} after /${name}.`);
     if (acting.current) return;
     acting.current = true;
-    const ran = text;
+    const ran = input.current?.value ?? text;
     try {
       switch (name) {
         case "topic":
@@ -585,6 +608,46 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mention]);
 
+  /**
+   * Turn the emoticon a space was just typed after into its emoji, or back
+   * if that space was just deleted with Backspace. Whether it did.
+   */
+  function turnEmoticon(value: string, at: number, input: InputEvent): boolean {
+    const was = turned.current;
+    // Whether the character before `at` in `text` was typed.
+    const ended = typedEnd.current?.value === text ? typedEnd.current : null;
+    const typedBefore = (p: number) => (!!ended && p === text.length) || (typedTo.current?.value === text && typedTo.current.at === p);
+    const fresh = typedBefore(at - 1);
+    typedEnd.current = ended && value.endsWith(ended.word) && at <= value.length - ended.word.length ? { ...ended, value } : null;
+    turned.current = null;
+    typedTo.current = null;
+    const sel = selection.current;
+    if (!sel || sel.start !== sel.end) return false;
+    const put = (next: string, range: { start: number; end: number }, caret: number) => {
+      changeText(next, range);
+      caretAt(caret);
+      closeSuggest();
+      turnedCaret.current = caret;
+      return true;
+    };
+    if (was && input.inputType === "deleteContentBackward" && sel.start === was.at && text === was.value && at === was.at - 1 && value === text.slice(0, at) + text.slice(was.at)) {
+      const back = was.typed + text[at];
+      return put(text.slice(0, was.start) + back + text.slice(was.at), { start: was.start, end: was.at }, was.start + back.length);
+    }
+    if (!TYPING.has(input.inputType) || value.length !== text.length + 1 || at !== sel.start + 1) return false;
+    typedTo.current = { value, at };
+    const word = at === value.length && /\S+$/.exec(value)?.[0];
+    if (word) typedEnd.current = { value, word };
+    if (input.isComposing || !/\s/.test(value[at - 1])) return false;
+    // `text` is still without the space, so its mentions are where `mentions` says.
+    const found = fresh ? emoticonBefore(text, at - 1, mentions.current, !!editing) : null;
+    if (!found) return false;
+    const next = value.slice(0, found.start) + found.emoji + value.slice(at - 1);
+    const caret = found.start + found.emoji.length + 1;
+    turned.current = { value: next, at: caret, start: found.start, typed: found.typed };
+    return put(next, { start: found.start, end: at - 1 }, caret);
+  }
+
   function onChange(e: ChangeEvent<HTMLTextAreaElement>) {
     const sel = selection.current;
     // The closing colon of a :shortcode: typed in full: the emoji takes its place.
@@ -595,6 +658,7 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
       const closed = allEmoji.current && closedShortcode(allEmoji.current, e.target.value, at);
       if (closed) return replaceWithEmoji(e.target.value, closed.start, at, closed.emoji, false);
     }
+    if (turnEmoticon(e.target.value, at, e.nativeEvent as InputEvent)) return;
     changeText(e.target.value, sel && editRange(text, e.target.value, sel, e.target.selectionEnd));
     selection.current = { start: e.target.selectionStart, end: e.target.selectionEnd };
     refreshSuggest(e.target.value, e.target.selectionStart);
@@ -1078,6 +1142,9 @@ function mentionKey(body: string, mentions: Mention[]): string {
 }
 
 /** The mentions in the text, placed in it as sent (trimmed). */
+/** Input that types a character, rather than pasting, replacing or deleting. */
+const TYPING = new Set(["insertText", "insertCompositionText", "insertLineBreak"]);
+
 function trimmedMentions(text: string, mentions: Mention[]): Mention[] {
   const lead = text.length - text.trimStart().length;
   return mentions.map((m) => ({ ...m, start: m.start - lead, end: m.end - lead }));
