@@ -310,7 +310,6 @@ button.msg-file:disabled { cursor: progress; }
   [data-layout="compact"] .msg { grid-template-columns: 4.5ch 9ch 1fr; column-gap: 8px; }
   [data-layout="compact"] .msg-actions { max-width: calc(100% - 13.5ch - 36px); }
   [data-layout="bubbles"] .msg-main { max-width: 84%; }
-  [data-layout="bubbles"] .msg-gutter { width: 28px; }
 }
 
 /* Dialogs (verifying this device). */
@@ -381,6 +380,9 @@ button.msg-file:disabled { cursor: progress; }
 .read-receipts-faces:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .read-receipts-more { margin-left: 2px; font-size: 10px; letter-spacing: -0.02em; }
 @media (max-width: 760px) {
+  /* Clear of the screen's edge. */
+  .read-receipts { width: calc(var(--seen-width) - 8px); }
+  [data-layout="compact"] .msg > .read-receipts { width: calc(var(--seen-width) - 16px); }
   .read-receipts-faces { padding: 1px 0; }
   .read-receipts-faces > .avatar + .avatar { margin-left: -12px; }
   /* No room: the list, a tap away, has everyone. */
