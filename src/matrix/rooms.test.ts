@@ -79,13 +79,25 @@ function fakeClient(
     profile?: "ok" | "missing" | "hidden";
   } = {},
 ) {
-  let direct = opts.direct ?? {};
+  // The server's list, and the one sync last brought.
+  let direct: Record<string, unknown> = opts.direct ?? {};
+  let synced = direct;
+  let syncing = true;
+  const listeners = new Set<() => void>();
   const client = {
     getUserId: () => "@me:hs",
-    getAccountData: vi.fn(() => ({ getContent: () => direct })),
-    setAccountData: vi.fn(async (_t: string, c: Record<string, unknown>) => {
+    getAccountData: vi.fn(() => ({ getContent: () => synced })),
+    http: { authedRequest: vi.fn(async () => direct) },
+    setAccountDataRaw: vi.fn(async (_t: string, c: Record<string, unknown>) => {
       direct = c;
+      if (!syncing) return;
+      setTimeout(() => {
+        synced = c;
+        listeners.forEach((f) => f());
+      }, 0);
     }),
+    on: (_e: string, f: () => void) => listeners.add(f),
+    off: (_e: string, f: () => void) => listeners.delete(f),
     getRoom: (id: string) => {
       const r = opts.rooms?.[id];
       if (!r) return null;
@@ -108,7 +120,12 @@ function fakeClient(
     createRoom: vi.fn(async () => ({ room_id: "!new:hs" })),
     joinRoom: vi.fn(async (id: string) => ({ roomId: id.startsWith("!") ? id : "!joined:hs" })),
   } as unknown as MatrixClient;
-  return { client, direct: () => direct };
+  return {
+    client,
+    direct: () => direct,
+    setDirect: (d: Record<string, unknown>) => void (direct = d),
+    stopSync: () => void (syncing = false),
+  };
 }
 
 describe("direct messages", () => {
@@ -145,6 +162,43 @@ describe("direct messages", () => {
       initial_state: [{ type: "m.room.encryption", state_key: "", content: { algorithm: "m.megolm.v1.aes-sha2" } }],
     });
     expect(f.direct()).toEqual({ "@carol:hs": ["!c:hs"], "@bob:hs": ["!old:hs", "!new:hs"] });
+  });
+
+  it("records it from the list as it is by then, if the first try fails", async () => {
+    vi.useFakeTimers();
+    try {
+      const f = fakeClient({ direct: {} });
+      const raw = vi.mocked(f.client.setAccountDataRaw);
+      raw.mockImplementationOnce(async () => {
+        f.setDirect({ "@dan:hs": ["!d:hs"] }); // Another device, meanwhile.
+        throw new Error("offline");
+      });
+      const started = startDm(f.client, "@bob:hs");
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(await started).toBe("!new:hs");
+      expect(f.direct()).toEqual({ "@dan:hs": ["!d:hs"], "@bob:hs": ["!new:hs"] });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps each of several, though sync brings none of them back", async () => {
+    vi.useFakeTimers();
+    try {
+      const f = fakeClient({ direct: { "@carol:hs": ["!c:hs"] } });
+      f.stopSync();
+      f.setDirect({ "@carol:hs": ["!c:hs"], "@dan:hs": ["!d:hs"] }); // Another device's, not synced here.
+      vi.mocked(f.client.createRoom).mockResolvedValueOnce({ room_id: "!one:hs" }).mockResolvedValueOnce({ room_id: "!two:hs" }).mockResolvedValueOnce({ room_id: "!three:hs" });
+      const both = [startDm(f.client, "@bob:hs"), startDm(f.client, "@eve:hs")];
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect(await Promise.all(both)).toEqual(["!one:hs", "!two:hs"]);
+      const third = startDm(f.client, "@fay:hs");
+      await vi.advanceTimersByTimeAsync(11_000);
+      await third;
+      expect(f.direct()).toEqual({ "@carol:hs": ["!c:hs"], "@dan:hs": ["!d:hs"], "@bob:hs": ["!one:hs"], "@eve:hs": ["!two:hs"], "@fay:hs": ["!three:hs"] });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("refuses someone who doesn't exist, or yourself, before creating anything", async () => {

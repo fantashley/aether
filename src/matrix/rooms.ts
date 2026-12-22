@@ -1,4 +1,5 @@
-import { EventType, KnownMembership, Preset, type MatrixClient } from "matrix-js-sdk";
+import { ClientEvent, EventType, KnownMembership, Method, Preset, type MatrixClient } from "matrix-js-sdk";
+import { NotFresh, isFresh, whenFresh } from "./freshness";
 
 // Starting conversations: a direct message, a new room, or joining one by
 // its address. Everything a person types is checked before any request.
@@ -158,6 +159,8 @@ export async function checkUserExists(client: MatrixClient, userId: string): Pro
  */
 export async function startDm(client: MatrixClient, userId: string): Promise<string> {
   if (userId === client.getUserId()) throw new StartError("That's you.");
+  // Which conversations are DMs may have changed on another device.
+  if (!isFresh(client)) throw new StartError(new NotFresh().message);
   const existing = await existingDm(client, userId);
   if (existing) return existing;
   await checkUserExists(client, userId);
@@ -167,16 +170,72 @@ export async function startDm(client: MatrixClient, userId: string): Promise<str
     invite: [userId],
     initial_state: ENCRYPTED,
   });
-  // Record it as a DM, keeping every other entry (read as late as possible).
-  const direct = { ...(client.getAccountData(EventType.Direct)?.getContent<Record<string, string[]>>() ?? {}) };
-  const ids = Array.isArray(direct[userId]) ? direct[userId].filter((x) => typeof x === "string") : [];
-  direct[userId] = [...ids, room_id];
-  try {
-    await client.setAccountData(EventType.Direct, direct);
-  } catch {
-    // The room works anyway; it just shows under Rooms until marked.
-  }
+  await recordDm(client, userId, room_id);
   return room_id;
+}
+
+/** How long to wait for a new DM to show as one. */
+const SHOWN_MS = 10_000;
+const recording = new WeakMap<MatrixClient, Promise<void>>();
+
+/**
+ * Add a room to the account's DMs, keeping every other entry: one at a time,
+ * each from the list as the server has it by then. What sync last brought may
+ * lack one just added here or on another device. If it can't be done, the
+ * room works anyway; it just shows under Rooms until marked.
+ */
+function recordDm(client: MatrixClient, userId: string, roomId: string): Promise<void> {
+  const mine = (recording.get(client) ?? Promise.resolve()).then(() => addDm(client, userId, roomId)).catch(() => {});
+  recording.set(client, mine);
+  return mine.then(() => shownAsDm(client, userId, roomId));
+}
+
+const holds = (list: Record<string, unknown>, userId: string, roomId: string) => Array.isArray(list[userId]) && list[userId].includes(roomId);
+
+async function addDm(client: MatrixClient, userId: string, roomId: string): Promise<void> {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (attempt) await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt));
+    if (!(await whenFresh(client, 30_000))) return;
+    try {
+      const list = await directOnServer(client);
+      if (holds(list, userId, roomId)) return;
+      const ids = Array.isArray(list[userId]) ? list[userId].filter((x) => typeof x === "string") : [];
+      await client.setAccountDataRaw(EventType.Direct, { ...list, [userId]: [...ids, roomId] } as Record<string, string[]>);
+      return;
+    } catch (err) {
+      // The server's own refusal is final; a bad connection, or being out of date by then, isn't.
+      const { httpStatus, errcode } = err as { httpStatus?: number; errcode?: string };
+      if (httpStatus !== undefined && errcode !== "AETHER_NOT_FRESH") return;
+    }
+  }
+}
+
+/** The DMs as the server has them now. (The SDK's own getter answers from the last sync.) */
+async function directOnServer(client: MatrixClient): Promise<Record<string, unknown>> {
+  try {
+    const path = `/user/${encodeURIComponent(client.getUserId()!)}/account_data/${EventType.Direct}`;
+    const list = await client.http.authedRequest<unknown>(Method.Get, path);
+    return list && typeof list === "object" && !Array.isArray(list) ? (list as Record<string, unknown>) : {};
+  } catch (err) {
+    if ((err as { errcode?: string }).errcode === "M_NOT_FOUND") return {};
+    throw err;
+  }
+}
+
+/** Resolves once sync has brought the room as a DM, or after a while. */
+function shownAsDm(client: MatrixClient, userId: string, roomId: string): Promise<void> {
+  const shown = () => holds(client.getAccountData(EventType.Direct)?.getContent<Record<string, unknown>>() ?? {}, userId, roomId);
+  if (shown()) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      client.off(ClientEvent.AccountData, onData);
+      resolve();
+    };
+    const onData = () => shown() && done();
+    const timer = setTimeout(done, SHOWN_MS);
+    client.on(ClientEvent.AccountData, onData);
+  });
 }
 
 /**

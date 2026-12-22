@@ -799,7 +799,7 @@ export function RoomView({
 
       <div className="timeline-scroller" ref={scroller} onScroll={onScroll} onWheel={() => (wheeled.current = performance.now())} onPointerDown={notWheeling} onKeyDown={notWheeling}>
         <div className="timeline" onClick={followLink}>
-          {loadingOlder && <div className="state-line">Loading earlier messages…</div>}
+          {loadingOlder && <div className="state-line patient">Loading earlier messages…</div>}
           {olderFailed && !loadingOlder && (
             <div className="state-line" role="alert">
               Couldn't load earlier messages.{" "}
@@ -817,7 +817,7 @@ export function RoomView({
               <div className="timeline-start">This is the start of {name}.</div>
             ))}
           {rows}
-          {loadingNewer && <div className="state-line">Loading later messages…</div>}
+          {loadingNewer && <div className="state-line patient">Loading later messages…</div>}
           {newerFailed && !loadingNewer && (
             <div className="state-line" role="alert">
               Couldn't load later messages.{" "}

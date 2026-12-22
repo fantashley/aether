@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { SyncState } from "matrix-js-sdk";
-import { ConnectionNotice, LOST_AFTER_MS, QUIET_AFTER_MS } from "./ConnectionNotice";
+import { ConnectionNotice, LOST_AFTER_MS } from "./ConnectionNotice";
+
+const OFFLINE = "You're offline. Messages will catch up once you're back.";
+const LOST = "Connection lost. Reconnecting…";
 
 let online = true;
 beforeEach(() => {
@@ -15,81 +18,67 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 const text = () => screen.queryByRole("status")?.textContent ?? null;
-
-describe("reconnecting (#154)", () => {
-  it("says nothing at first, then quietly Connecting…, and warns only after a while", () => {
-    render(<ConnectionNotice sync={SyncState.Reconnecting} />);
-    expect(text()).toBeNull();
-    act(() => vi.advanceTimersByTime(QUIET_AFTER_MS));
-    expect(text()).toBe("Connecting…");
-    expect(screen.getByRole("status").classList).toContain("banner-quiet");
-    act(() => vi.advanceTimersByTime(LOST_AFTER_MS - QUIET_AFTER_MS));
-    expect(text()).toBe("Connection lost. Reconnecting…");
-    expect(screen.getByRole("status").classList).not.toContain("banner-quiet");
+const pass = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+const go = (on: boolean) =>
+  act(() => {
+    online = on;
+    window.dispatchEvent(new Event(on ? "online" : "offline"));
   });
 
-  it("a short reconnect, as after opening the app, never warns, and the next starts afresh", () => {
-    const { rerender } = render(<ConnectionNotice sync={SyncState.Reconnecting} />);
-    act(() => vi.advanceTimersByTime(8_000));
-    rerender(<ConnectionNotice sync={SyncState.Syncing} />);
+describe("reconnecting (#154, #223)", () => {
+  it.each([SyncState.Reconnecting, SyncState.Error])("says nothing (%s) until it's gone on a while", (state) => {
+    render(<ConnectionNotice sync={state} />);
+    pass(LOST_AFTER_MS - 1);
     expect(text()).toBeNull();
-    act(() => vi.advanceTimersByTime(LOST_AFTER_MS));
+    pass(1);
+    expect(text()).toBe(LOST);
+  });
+
+  it("counts on from reconnecting to failing, as one lost connection", () => {
+    const { rerender } = render(<ConnectionNotice sync={SyncState.Reconnecting} />);
+    pass(LOST_AFTER_MS - 1_000);
+    rerender(<ConnectionNotice sync={SyncState.Error} />);
+    pass(1_000);
+    expect(text()).toBe(LOST);
+  });
+
+  it("a short reconnect, as after opening the app, says nothing, and the next starts afresh", () => {
+    const { rerender } = render(<ConnectionNotice sync={SyncState.Reconnecting} />);
+    pass(8_000);
+    rerender(<ConnectionNotice sync={SyncState.Syncing} />);
+    pass(LOST_AFTER_MS);
     expect(text()).toBeNull();
     rerender(<ConnectionNotice sync={SyncState.Reconnecting} />);
-    act(() => vi.advanceTimersByTime(8_000));
-    expect(text()).toBe("Connecting…");
-  });
-
-  it("says so at once when the device is offline, or goes offline meanwhile", () => {
-    online = false;
-    const { rerender } = render(<ConnectionNotice sync={SyncState.Reconnecting} />);
-    expect(text()).toBe("You're offline. Messages will catch up once you're back.");
-    rerender(<ConnectionNotice sync={SyncState.Syncing} />);
-    online = true;
-    rerender(<ConnectionNotice sync={SyncState.Reconnecting} />);
+    pass(8_000);
     expect(text()).toBeNull();
-    online = false;
-    act(() => {
-      window.dispatchEvent(new Event("offline"));
-    });
-    expect(text()).toBe("You're offline. Messages will catch up once you're back.");
-    // And the quiet note doesn't replace it.
-    act(() => vi.advanceTimersByTime(QUIET_AFTER_MS));
-    expect(text()).toBe("You're offline. Messages will catch up once you're back.");
-  });
-});
-
-describe("online and offline while reconnecting (#154)", () => {
-  const go = (on: boolean) =>
-    act(() => {
-      online = on;
-      window.dispatchEvent(new Event(on ? "online" : "offline"));
-    });
-
-  it("going offline after the warning shows says so at once", () => {
-    render(<ConnectionNotice sync={SyncState.Reconnecting} />);
-    act(() => vi.advanceTimersByTime(LOST_AFTER_MS));
-    expect(text()).toBe("Connection lost. Reconnecting…");
-    go(false);
-    expect(text()).toBe("You're offline. Messages will catch up once you're back.");
   });
 
-  it("coming back online, still reconnecting, goes back to how long it's been", () => {
+  it("then says whether the device is offline, as that changes", () => {
     online = false;
     render(<ConnectionNotice sync={SyncState.Reconnecting} />);
-    expect(text()).toBe("You're offline. Messages will catch up once you're back.");
-    act(() => vi.advanceTimersByTime(5_000));
+    expect(text()).toBeNull();
+    pass(LOST_AFTER_MS);
+    expect(text()).toBe(OFFLINE);
     go(true);
-    expect(text()).toBe("Connecting…");
-    act(() => vi.advanceTimersByTime(LOST_AFTER_MS));
-    expect(text()).toBe("Connection lost. Reconnecting…");
+    expect(text()).toBe(LOST);
+    go(false);
+    expect(text()).toBe(OFFLINE);
   });
 
   it("being offline while synced says nothing", () => {
     online = false;
     render(<ConnectionNotice sync={SyncState.Syncing} />);
-    go(false);
+    pass(LOST_AFTER_MS);
+    expect(text()).toBeNull();
+  });
+
+  it("says so if the app opened on saved rooms and hasn't caught up for a while", () => {
+    const { rerender } = render(<ConnectionNotice sync={SyncState.Prepared} live={false} />);
+    pass(LOST_AFTER_MS - 1);
+    expect(text()).toBeNull();
+    pass(1);
+    expect(text()).toBe(LOST);
+    rerender(<ConnectionNotice sync={SyncState.Syncing} live />);
     expect(text()).toBeNull();
   });
 });
-

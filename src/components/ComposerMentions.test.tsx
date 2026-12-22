@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { EventStatus, MatrixEvent, type MatrixClient, type Room, type RoomMember } from "matrix-js-sdk";
+import { EventStatus, MatrixEvent, SyncState, type MatrixClient, type Room, type RoomMember } from "matrix-js-sdk";
 import { ClientContext } from "../matrix/hooks";
 import { Composer } from "./Composer";
+import { forgetDrafts } from "./drafts";
+import { trackFreshness } from "../matrix/freshness";
 import { mentionLink } from "../matrix/mentions";
 import { loadEmoji, recentEmoji, saveTone } from "../matrix/emoji";
 
@@ -10,7 +12,10 @@ const ME = "@me:hs";
 const member = (userId: string, name: string) => ({ userId, name, rawDisplayName: name, getMxcAvatarUrl: () => null }) as unknown as RoomMember;
 const MEMBERS = [member("@ann:hs", "Ann Lee"), member("@bob:hs", "Bob"), member(ME, "Me")];
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  forgetDrafts();
+});
 
 function setup(opts: { replyTo?: MatrixEvent; onCancelReply?: () => void } = {}) {
   const client = {
@@ -27,6 +32,7 @@ function setup(opts: { replyTo?: MatrixEvent; onCancelReply?: () => void } = {})
   } as unknown as MatrixClient & Record<"setRoomTopic" | "invite" | "leave" | "sendMessage", ReturnType<typeof vi.fn>>;
   const room = {
     roomId: "!r",
+    maySendMessage: () => true,
     name: "Room",
     getMember: (id: string) => MEMBERS.find((m) => m.userId === id) ?? null,
     getJoinedMembers: () => MEMBERS,
@@ -51,12 +57,96 @@ function setup(opts: { replyTo?: MatrixEvent; onCancelReply?: () => void } = {})
       />
     </ClientContext.Provider>
   );
-  const r = render(view());
+  let r = render(view());
   const box = () => screen.getByRole("textbox") as HTMLTextAreaElement;
   const type = (value: string) => fireEvent.change(box(), { target: { value } });
   const enter = () => act(async () => void fireEvent.keyDown(box(), { key: "Enter" }));
-  return { client, room, box, type, enter, rerender: (p: Parameters<typeof view>[0]) => r.rerender(view(p)) };
+  const show = () => void (r = render(view()));
+  return { client, room, show, box, type, enter, rerender: (p: Parameters<typeof view>[0]) => r.rerender(view(p)) };
 }
+
+describe("before the app has caught up with the server (#223)", () => {
+  function stale() {
+    const t = setup();
+    cleanup();
+    const listeners = new Set<(...a: unknown[]) => void>();
+    const sdk = t.client as unknown as { on: unknown; off: unknown };
+    sdk.on = (_e: string, f: (...a: unknown[]) => void) => listeners.add(f);
+    sdk.off = (_e: string, f: (...a: unknown[]) => void) => listeners.delete(f);
+    trackFreshness(t.client);
+    t.show();
+    const emit = () => [...listeners].forEach((f) => f(SyncState.Syncing, null, {}));
+    const caughtUp = () => act(async () => emit());
+    return { ...t, emit, caughtUp };
+  }
+
+  it("keeps what's sent in the box, and sends it once caught up", async () => {
+    const t = stale();
+    t.type("hello");
+    await t.enter();
+    expect(t.client.sendMessage).not.toHaveBeenCalled();
+    expect(t.box().value).toBe("hello");
+    expect(screen.getByRole("button", { name: "Sending once caught up" })).toBeTruthy();
+    await t.caughtUp();
+    expect(t.client.sendMessage).toHaveBeenCalledTimes(1);
+    expect(t.box().value).toBe("");
+  });
+
+  it("doesn't send it as an edit of a message picked just as it catches up", async () => {
+    const t = stale();
+    t.type("hello");
+    await t.enter();
+    const original = new MatrixEvent({ type: "m.room.message", event_id: "$m", room_id: "!r", sender: ME, content: { msgtype: "m.text", body: "old" } });
+    await act(async () => {
+      t.rerender({ editing: original });
+      t.emit();
+    });
+    expect(t.client.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("doesn't send it if it's changed meanwhile, or never asked to be sent", async () => {
+    const t = stale();
+    t.type("hello");
+    await t.enter();
+    t.type("hello wor");
+    await t.caughtUp();
+    expect(t.client.sendMessage).not.toHaveBeenCalled();
+    expect(t.box().value).toBe("hello wor");
+  });
+});
+
+describe("a draft", () => {
+  it("is still there when the room is opened again, once", () => {
+    const t = setup();
+    t.type("half a thou");
+    cleanup();
+    t.show();
+    expect(t.box().value).toBe("half a thou");
+    t.type("");
+    cleanup();
+    t.show();
+    expect(t.box().value).toBe("");
+  });
+});
+
+describe("an edit under way", () => {
+  it("is back when that message is edited again, beside the draft set aside", () => {
+    const original = new MatrixEvent({ type: "m.room.message", event_id: "$m", room_id: "!r", sender: ME, content: { msgtype: "m.text", body: "old" } });
+    const t = setup();
+    t.type("a draft");
+    t.rerender({ editing: original });
+    t.type("old, but better");
+    cleanup();
+    t.show();
+    expect(t.box().value).toBe("a draft");
+    t.rerender({ editing: original });
+    expect(t.box().value).toBe("old, but better");
+    t.rerender({ editing: null });
+    expect(t.box().value).toBe("a draft");
+    t.rerender({ editing: original });
+    expect(t.box().value).toBe("old");
+  });
+});
 
 describe("attaching a file", () => {
   it("keeps the message box focused when + is tapped, so the keyboard stays put as the file menu opens", () => {

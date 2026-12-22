@@ -13,10 +13,12 @@ import type { RoomMessageEventContent } from "matrix-js-sdk/lib/@types/events";
 import { useClient } from "../matrix/hooks";
 import { canEdit, editContent, editableBody, failedEdits, mentionedIn, previewText, senderName } from "../matrix/events";
 import { uploadEncryptedFile, uploadFile } from "../matrix/media";
+import { assertFresh, isFresh, useFresh, useIncomplete } from "../matrix/freshness";
 import { threadIdOf } from "../matrix/threads";
 import { commandHints, commandInfo, escapeMarkdown, FACES, parseCommand, type CommandInfo } from "../matrix/commands";
 import { joinByAddress, parseUserId, StartError } from "../matrix/rooms";
 import { useNavigate } from "./navigate";
+import { keepDraft, keepEdit, takeDraft, takeEdit } from "./drafts";
 import { LeaveDialog } from "./LeaveDialog";
 import { ContextMenu } from "./ContextMenu";
 import { CreatePollDialog } from "./CreatePollDialog";
@@ -137,12 +139,14 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
     if (draft.current === null) draftMentions.current = mentions.current;
     // The message's mentions stay mentions, where its text shows them.
     const found = mentionsOf(editing);
-    mentions.current = found.mentions;
+    // An edit of it that was under way when this went away.
+    const kept = takeEdit(client, room.roomId, editingId!);
+    mentions.current = kept?.mentions ?? found.mentions;
     editMentions.current = found.mentions;
     unlinked.current = found.others;
     setText((t) => {
       if (draft.current === null) draft.current = t;
-      return editableBody(editing);
+      return kept?.text ?? editableBody(editing);
     });
     setError(null);
     const el = input.current;
@@ -153,6 +157,27 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
     // Only a different message re-fills it, not a re-render of the same one.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editingId]);
+
+  // Sent before the app has caught up with the server: it goes by itself once
+  // it has. Until then it's still a draft: changing it, or Escape, calls it off.
+  const fresh = useFresh(client, room.roomId);
+  const incomplete = useIncomplete(client, room.roomId);
+  const [waiting, setWaiting] = useState<{ text: string; editingId: string | undefined; replyTo: MatrixEvent | null } | null>(null);
+  useEffect(() => setWaiting(null), [text, editingId, replyTo]);
+  useEffect(() => {
+    if (!waiting || !fresh) return;
+    setWaiting(null);
+    // Only just what was sent: all of this may have changed in the same render.
+    if (waiting.text === text && waiting.editingId === editingId && waiting.replyTo === replyTo) submit();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waiting, fresh]);
+  function submit() {
+    if (!text.trim() && !editing) return;
+    if (!isFresh(client, room.roomId)) return setWaiting({ text, editingId, replyTo });
+    // Encryption may have been turned on meanwhile. (The SDK refuses too, but the text would be gone from here.)
+    if (room.hasEncryptionStateEvent() && !client.getCrypto()) return setError("This room is encrypted, and encryption isn't available here, so this can't be sent.");
+    void (editing ? saveEdit(editing) : send());
+  }
 
   async function saveEdit(original: MatrixEvent) {
     const body = text.trim();
@@ -192,6 +217,27 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
       // Shown on the message (failedEdits).
     }
   }
+
+  // What was typed is still there when the room is opened again, or when the
+  // app has started its client again by itself (which takes this away).
+  const typedNow = useRef({ text, editing });
+  typedNow.current = { text, editing };
+  useEffect(() => {
+    const kept = takeDraft(client, room.roomId, threadId);
+    if (kept) {
+      mentions.current = kept.mentions;
+      setText(kept.text);
+    }
+    return () => {
+      const now = typedNow.current;
+      if (!now.editing) return keepDraft(client, room.roomId, threadId, { text: now.text, mentions: mentions.current });
+      // The draft set aside, and the edit, for when that message is edited again.
+      keepDraft(client, room.roomId, threadId, { text: draft.current ?? "", mentions: draftMentions.current });
+      const id = now.editing.getId();
+      if (id && now.text !== editableBody(now.editing)) keepEdit(client, room.roomId, id, { text: now.text, mentions: mentions.current });
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Autosize the textarea up to a cap.
   useEffect(() => {
@@ -639,8 +685,10 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
     const inFence = e.key === "Enter" && inCodeFence(e.currentTarget.value.slice(0, e.currentTarget.selectionStart));
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !inFence) {
       e.preventDefault();
-      if (editing) void saveEdit(editing);
-      else void send();
+      submit();
+    } else if (e.key === "Escape" && waiting) {
+      e.preventDefault();
+      setWaiting(null);
     } else if (e.key === "Escape" && editing) {
       e.preventDefault();
       onEdit(null);
@@ -724,6 +772,8 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
   async function sendFile(f: File, asReply: boolean): Promise<string | null> {
     setUploading(f.name);
     try {
+      // Until it has caught up, the room may be encrypted without this device knowing.
+      assertFresh(client, room.roomId);
       // Nothing goes to the media repository in the clear from an encrypted
       // room: by what the SDK knows of it, or by the room's state, checked
       // again right before uploading (it may have changed meanwhile), the
@@ -732,6 +782,9 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
       const sdkSays = await crypto?.isEncryptionEnabledInRoom(room.roomId);
       const encrypt = !!sdkSays || room.hasEncryptionStateEvent();
       if (encrypt && !crypto) throw new Error("encryption isn't running on this device");
+      // Picked earlier: since then they may have left, or lost the right to post.
+      if (!room.maySendMessage()) throw new Error("you can't post in this room anymore");
+      assertFresh(client, room.roomId);
       const where = encrypt ? { file: await uploadEncryptedFile(client, f) } : { url: await uploadFile(client, f) };
       let content: RoomMessageEventContent;
       if (f.type.startsWith("image/")) {
@@ -761,6 +814,8 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
     }
   }
 
+  if (incomplete)
+    return <div className="composer-note">Aether couldn't read everything in this room, so it won't send here. Reload to try again.</div>;
   return (
     <div className="composer-wrap">
       {editing && (
@@ -890,7 +945,7 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
           aria-haspopup="menu"
           aria-expanded={!!attachMenu}
           title="Attach a file or create a poll"
-          disabled={!!uploading || !!editing}
+          disabled={!!uploading || !!editing || !fresh}
         >
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden><path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round"/></svg>
         </button>
@@ -915,6 +970,7 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
           <SendFilesDialog
             files={pasted}
             busy={pasteBusy}
+            waiting={!fresh}
             error={pasteError}
             onCancel={closePasted}
             onSend={() => void sendPasted(pasted)}
@@ -977,10 +1033,11 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
           />
         )}
         <button
-          className="send-btn"
-          onClick={() => void (editing ? saveEdit(editing) : send())}
+          className={`send-btn ${waiting ? "waiting" : ""}`}
+          onClick={submit}
           disabled={!text.trim()}
-          aria-label={editing ? "Save edit" : "Send"}
+          aria-label={waiting ? "Sending once caught up" : editing ? "Save edit" : "Send"}
+          title={waiting ? "Sending once Aether has caught up" : undefined}
         >
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d="M5 12h13M13 6l6 6-6 6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
         </button>

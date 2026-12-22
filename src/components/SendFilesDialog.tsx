@@ -8,12 +8,15 @@ import { previewBlob } from "../matrix/pasted";
 export function SendFilesDialog({
   files,
   busy,
+  waiting = false,
   error,
   onCancel,
   onSend,
 }: {
   files: File[];
   busy: boolean;
+  /** Not yet: the app is still catching up. */
+  waiting?: boolean;
   error: string | null;
   onCancel(): void;
   onSend(): void;
@@ -59,8 +62,8 @@ export function SendFilesDialog({
           <button type="button" className="btn" onClick={onCancel} disabled={busy}>
             Cancel
           </button>
-          <button type="button" className="btn btn-primary" onClick={onSend} disabled={busy} autoFocus>
-            {busy ? "Sending…" : "Send"}
+          <button type="button" className="btn btn-primary" onClick={onSend} disabled={busy || waiting} autoFocus>
+            {busy ? "Sending…" : waiting ? "Catching up…" : "Send"}
           </button>
         </div>
       </div>

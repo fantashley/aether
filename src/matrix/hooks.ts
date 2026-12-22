@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useReducer, useState } from "react";
+import { useCallback, createContext, useContext, useEffect, useMemo, useReducer, useSyncExternalStore } from "react";
 import {
   ClientEvent,
   EventType,
@@ -14,6 +14,7 @@ import {
 } from "matrix-js-sdk";
 import { catchUp, type TimelineView } from "./timelineView";
 import { lastActive } from "./roomActivity";
+import { useOpened } from "./freshness";
 
 export const ClientContext = createContext<MatrixClient | null>(null);
 
@@ -52,15 +53,18 @@ export function useClientTick(client: MatrixClient, events: string[], filter?: (
 }
 
 export function useSyncState(client: MatrixClient): SyncState | null {
-  const [state, setState] = useState<SyncState | null>(client.getSyncState());
-  useEffect(() => {
-    const onSync = (s: SyncState) => setState(s);
-    client.on(ClientEvent.Sync, onSync);
-    return () => {
-      client.off(ClientEvent.Sync, onSync);
-    };
-  }, [client]);
-  return state;
+  // Not state set by an effect's listener: the saved rooms are often ready
+  // between the first render and its effects, and that would go unnoticed.
+  return useSyncExternalStore(
+    useCallback(
+      (onChange: () => void) => {
+        client.on(ClientEvent.Sync, onChange);
+        return () => void client.off(ClientEvent.Sync, onChange);
+      },
+      [client],
+    ),
+    () => client.getSyncState(),
+  );
 }
 
 export type RoomGroup = "invites" | "favorites" | "people" | "rooms" | "low";
@@ -92,6 +96,8 @@ export function useRoomList(client: MatrixClient): RoomSummary[] {
   ]);
   // A space's rooms can change by state alone, with no timeline event.
   const spaceTick = useClientTick(client, [RoomStateEvent.Events], (event) => (event as MatrixEvent)?.getType?.() === EventType.SpaceChild);
+  // The saved rooms may all come in before the events above are listened for.
+  const opened = useOpened(client);
 
   return useMemo(() => {
     const direct = directRoomIds(client);
@@ -126,7 +132,7 @@ export function useRoomList(client: MatrixClient): RoomSummary[] {
       })
       .sort((a, b) => activeAt(b.room) - activeAt(a.room));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client, tick, spaceTick]);
+  }, [client, tick, spaceTick, opened]);
 }
 
 /**
