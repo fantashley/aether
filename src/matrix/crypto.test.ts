@@ -4,6 +4,7 @@ import { DecryptionFailureCode } from "matrix-js-sdk/lib/crypto-api";
 import {
   claimDevice,
   cryptoDatabases,
+  syncDatabase,
   cryptoKeyFor,
   deleteCryptoStore,
   deviceCryptoBlocked,
@@ -149,11 +150,11 @@ describe("owning a device", () => {
 });
 
 describe("deleting a retired device's store", () => {
-  it("deletes both databases and forgets the session once done", async () => {
-    const idb = installIndexedDB([...cryptoDatabases("s1"), ...cryptoDatabases("s2")]);
+  it("deletes its databases, the saved rooms included, and forgets the session once done", async () => {
+    const idb = installIndexedDB([...cryptoDatabases("s1"), syncDatabase("s1"), ...cryptoDatabases("s2"), syncDatabase("s2")]);
     await deleteCryptoStore("s1");
-    expect(idb.deleted.sort()).toEqual(cryptoDatabases("s1").sort());
-    expect([...idb.dbs].sort()).toEqual(cryptoDatabases("s2").sort());
+    expect(idb.deleted.sort()).toEqual([...cryptoDatabases("s1"), syncDatabase("s1")].sort());
+    expect([...idb.dbs].sort()).toEqual([...cryptoDatabases("s2"), syncDatabase("s2")].sort());
     expect(retiredSessionIds()).toEqual([]);
   });
 

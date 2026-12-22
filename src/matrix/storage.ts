@@ -1,6 +1,8 @@
 import { secureBaseUrl, secureUrl } from "./urls";
 
 export const STORAGE_KEY = "aether.session";
+/** What the session's server supports, as last heard (serverVersions.ts). */
+export const VERSIONS_KEY = "aether.serverVersions";
 const LOCK_NAME = "aether.session";
 
 /**
@@ -130,7 +132,10 @@ export function loadSession(): Session | null {
 export function saveSession(session: Session) {
   // A different session saved over this one retires its device (see below).
   const current = readSession();
-  if (current && current.id !== session.id) markRetired(current.id);
+  if (current && current.id !== session.id) {
+    markRetired(current.id);
+    localStorage.removeItem(VERSIONS_KEY);
+  }
   const stub = retiredStub();
   if (stub) tryMarkRetired(stub);
   localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
@@ -157,6 +162,7 @@ export function clearSession(id?: string) {
  * only the id (no tokens, no key); failing that, it is removed outright.
  */
 export function retireAndForget(sessionId: string) {
+  localStorage.removeItem(VERSIONS_KEY);
   if (tryMarkRetired(sessionId)) return void localStorage.removeItem(STORAGE_KEY);
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ retired: sessionId }));

@@ -1,3 +1,4 @@
+import * as freshness from "./freshness";
 import { describe, expect, it, vi } from "vitest";
 import type { MatrixClient, Room } from "matrix-js-sdk";
 import {
@@ -114,6 +115,16 @@ describe("picture", () => {
     const { room, client } = world();
     await removeRoomAvatar(client, room);
     expect(client.sendStateEvent).toHaveBeenCalledWith("!r", "m.room.avatar", {}, "");
+  });
+});
+
+describe("a room that isn't up to date", () => {
+  it("gets no picture uploaded for it", async () => {
+    const { client, room } = world({});
+    const fresh = vi.spyOn(freshness, "isFresh").mockReturnValue(false);
+    await expect(setRoomAvatar(client, room, new File(["x"], "a.png", { type: "image/png" }))).rejects.toThrow(/catching up/);
+    expect(client.http.authedRequest).not.toHaveBeenCalled();
+    fresh.mockRestore();
   });
 });
 

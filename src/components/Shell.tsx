@@ -13,6 +13,7 @@ import { NotificationsPanel } from "./NotificationsPanel";
 import { ProfilePanel } from "./ProfilePanel";
 import { SecurityBanner } from "./Security";
 import { ConnectionNotice } from "./ConnectionNotice";
+import { useLive, useOpened } from "../matrix/freshness";
 import { SidebarResizer, useSidebarWidth } from "./SidebarResizer";
 import { watchNotifications } from "../matrix/notify";
 import { NARROW, useMedia, useSwipeBack } from "./useSwipeBack";
@@ -23,6 +24,8 @@ const LAST_ROOM_KEY = "aether.lastRoom";
 export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl?: string }) {
   const client = useClient();
   const sync = useSyncState(client);
+  const opened = useOpened(client);
+  const live = useLive(client);
   const rooms = useRoomList(client);
   const { roomId, setRoomId, room, space, chooseSpace } = useSelection(client);
   // The drawer open over the app, if any.
@@ -58,7 +61,9 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
     [client],
   );
 
-  if (sync === null || (sync !== SyncState.Prepared && sync !== SyncState.Syncing && sync !== SyncState.Catchup && sync !== SyncState.Reconnecting)) {
+  // Once there are rooms to show (the saved ones, or a first sync), they stay,
+  // however the connection goes: the notice below says if it's lost.
+  if (!opened) {
     // Sign-out stays reachable here: the sidebar's button isn't shown until the first sync.
     const signOut = (
       <button className="btn btn-sm" onClick={onSignOut}>
@@ -66,7 +71,7 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
       </button>
     );
     if (sync === SyncState.Error) return <Splash text="Can't reach your homeserver. Retrying…">{signOut}</Splash>;
-    return <Splash text="Syncing your rooms">{signOut}</Splash>;
+    return <Splash patient text="Syncing your rooms">{signOut}</Splash>;
   }
 
 
@@ -93,7 +98,7 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
       />
       <SidebarResizer width={sidebarWidth} max={sidebarMax} onResize={setSidebarWidth} />
       <main className="stage" {...swipe.handlers} style={swipe.style}>
-        <ConnectionNotice sync={sync} />
+        <ConnectionNotice sync={sync} live={live} />
         {room ? (
           <NavigateContext.Provider value={navigate}>
             <RoomView

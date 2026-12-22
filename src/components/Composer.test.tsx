@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { EventStatus, MatrixEvent, type MatrixClient, type Room } from "matrix-js-sdk";
 import { ClientContext } from "../matrix/hooks";
 import { Composer } from "./Composer";
+import { forgetDrafts } from "./drafts";
 import { FailedEdit } from "./Message";
 import { NavigateContext } from "./navigate";
 
@@ -36,6 +37,7 @@ function setup(opts: { fail?: boolean; threadId?: string; replyTo?: MatrixEvent;
     name: "Room",
     getMember: () => null,
     hasEncryptionStateEvent: () => false,
+    maySendMessage: () => true,
     getEventForTxnId: (t: string) => (t === "txn1" ? echo : undefined),
     getLiveTimeline: () => ({ getEvents: () => [] }),
     eventShouldLiveIn: () => ({ shouldLiveInRoom: true, shouldLiveInThread: false }),
@@ -59,7 +61,10 @@ function setup(opts: { fail?: boolean; threadId?: string; replyTo?: MatrixEvent;
   return { client, room, onEdit, onEditLast, rerender: (e: MatrixEvent | null) => r.rerender(view(e)), box, echo, navigate };
 }
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  forgetDrafts();
+});
 
 describe("editing in the composer", () => {
   it("fills in the message, saves an m.replace, and gives the draft back", async () => {
@@ -164,6 +169,7 @@ describe("with a real parent", () => {
       name: "Room",
       getMember: () => null,
       hasEncryptionStateEvent: () => false,
+    maySendMessage: () => true,
       getLiveTimeline: () => ({ getEvents: () => [] }),
       eventShouldLiveIn: () => ({ shouldLiveInRoom: true, shouldLiveInThread: false }),
     } as unknown as Room;

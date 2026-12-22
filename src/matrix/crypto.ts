@@ -31,6 +31,21 @@ export function cryptoDatabases(sessionId: string): string[] {
   return [`${prefix}::matrix-sdk-crypto`, `${prefix}::matrix-sdk-crypto-meta`];
 }
 
+/**
+ * The name of a session's saved copy of its rooms (what the server last
+ * synced), as given to the SDK's IndexedDBStore. Encrypted messages are in
+ * it as they were sent, still encrypted; the rest is as readable as the
+ * server has it. It goes with the crypto store when the session ends.
+ */
+export function syncStoreName(sessionId: string): string {
+  return `aether-sync-${sessionId}`;
+}
+
+/** The database the SDK keeps under that name. */
+export function syncDatabase(sessionId: string): string {
+  return `matrix-js-sdk:${syncStoreName(sessionId)}`;
+}
+
 function fromBase64(b64: string): Uint8Array {
   return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 }
@@ -151,6 +166,14 @@ export async function claimDevice(
 // Whether this browser has the session's store: told by listing IndexedDB
 // where the browser can, else by a marker set once the store first opened.
 const STORE_MARK = "aether.crypto.store.";
+/** Set once the server says the session's device has keys that aren't here. */
+const BLOCKED_MARK = "aether.crypto.blocked.";
+/** Set when the saved rooms are to be fetched afresh (savedRooms.ts). */
+export const REBUILD_MARK = "aether.rooms.rebuild.";
+/** Whether it's known that the session's device has its encryption keys elsewhere. */
+export const keysElsewhere = (sessionId: string) => localStorage.getItem(BLOCKED_MARK + sessionId) !== null;
+const KEYS_ELSEWHERE =
+  "This device's encryption keys aren't in this browser (it was signed in by another app, or its data was cleared). Sign out and in again to use encryption here.";
 
 export function markStoreOpened(sessionId: string) {
   localStorage.setItem(STORE_MARK + sessionId, "1");
@@ -177,6 +200,9 @@ async function hasLocalStore(sessionId: string): Promise<boolean> {
  */
 export async function deviceCryptoBlocked(client: MatrixClient, session: Session): Promise<string | null> {
   if (await hasLocalStore(session.id)) return null;
+  // Once blocked, blocked for good (the keys never come here), so the next
+  // start doesn't wait on the server to say so again.
+  if (keysElsewhere(session.id)) return KEYS_ELSEWHERE;
   const userId = session.userId;
   const deviceId = session.deviceId!;
   const res = await client.http.authedRequest<{ device_keys?: Record<string, Record<string, unknown>> }>(
@@ -186,7 +212,8 @@ export async function deviceCryptoBlocked(client: MatrixClient, session: Session
     { device_keys: { [userId]: [deviceId] } },
   );
   if (!res.device_keys?.[userId]?.[deviceId]) return null;
-  return "This device's encryption keys aren't in this browser (it was signed in by another app, or its data was cleared). Sign out and in again to use encryption here.";
+  localStorage.setItem(BLOCKED_MARK + session.id, "1");
+  return KEYS_ELSEWHERE;
 }
 
 // ---------------------------------------------------------------------------
@@ -206,14 +233,16 @@ function deleteDatabase(name: string): Promise<void> {
 }
 
 /**
- * Delete a signed-out session's crypto store. The caller owns its device
+ * Delete a signed-out session's crypto store, and its saved copy of its rooms. The caller owns its device
  * lock, and has stopped its client. The session is noted as retired first,
  * so a deletion that fails (or a closed tab) is retried at the next start.
  */
 export async function deleteCryptoStore(sessionId: string): Promise<void> {
   markRetired(sessionId);
-  await Promise.all(cryptoDatabases(sessionId).map(deleteDatabase));
+  await Promise.all([...cryptoDatabases(sessionId), syncDatabase(sessionId)].map(deleteDatabase));
   localStorage.removeItem(STORE_MARK + sessionId);
+  localStorage.removeItem(BLOCKED_MARK + sessionId);
+  localStorage.removeItem(REBUILD_MARK + sessionId);
   await unmarkRetired(sessionId);
 }
 

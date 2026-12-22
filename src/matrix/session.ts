@@ -15,6 +15,9 @@ import {
   type Session,
 } from "./storage";
 import { secureBaseUrl } from "./urls";
+import { rememberVersions } from "./serverVersions";
+import { rebuildSavedRooms, savedRooms } from "./savedRooms";
+import { isLive, refuseSendsWhenStale, refuseWhenStale, trackFreshness } from "./freshness";
 
 export { loadSession, type Session } from "./storage";
 export { secureBaseUrl } from "./urls";
@@ -110,8 +113,28 @@ export async function loginWithAccessToken(baseUrl: string, accessToken: string)
   return session;
 }
 
+/** With rooms saved to show, how long to wait on the server before showing them. */
+const PATIENCE_MS = 4_000;
+const LATE = Symbol("late");
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+/** Sessions whose device was found, late, to be free to use encryption here: the client starting again for it needn't ask, that once. */
+const allowed = new Map<string, number>();
+/** How long after being told to start again a client may take it as still so. */
+const ALLOWED_MS = 10_000;
+function justAllowed(sessionId: string): boolean {
+  const at = allowed.get(sessionId);
+  allowed.delete(sessionId);
+  return at !== undefined && Date.now() - at < ALLOWED_MS;
+}
+/**
+ * Why a client is to be started again: its rooms need fetching afresh (the
+ * server refused where they left off, or part of a sync wasn't taken in),
+ * the server supports something else, or encryption may start.
+ */
+export type StartAgain = "refused" | "incomplete" | "versions" | "keys";
+
 /** Teardown for each running client: listeners outside the SDK. */
-const teardowns = new WeakMap<MatrixClient, () => void>();
+const teardowns = new WeakMap<MatrixClient, () => Promise<void>>();
 
 /**
  * Start syncing a saved session. `onLoggedOut` runs if the session ends
@@ -138,6 +161,8 @@ export async function startClient(
   onLoggedOut: () => void,
   cryptoMode: CryptoMode = { without: "Encryption isn't running on this device." },
   signal?: AbortSignal,
+  /** Start the client again (what's saved for it has changed). False if it won't: once for each reason is enough. */
+  onStartAgain?: (why: StartAgain) => boolean,
 ): Promise<MatrixClient> {
   let ended = false;
   const end = () => {
@@ -151,7 +176,19 @@ export async function startClient(
   // OAuth sessions: the SDK refreshes, and OAuthTokens coordinates its
   // refresh grants between tabs (see oauth.ts).
   const tokens = session.oauth ? new OAuthTokens(session, end) : null;
+  let syncAfter: Promise<void> | null = null;
+  const saved = cryptoMode === "owned" ? savedRooms(session.id) : null;
   const client = createClient({
+    ...(saved ? { store: saved.store } : {}),
+    fetchFn: refuseWhenStale(
+      rememberVersions(tokens?.fetch ?? ((input, init) => fetch(input, init)), secureBaseUrl(session.baseUrl), session.id, {
+        // The SDK sets itself up by the first answer (threads, say).
+        onNewer: () => !ended && !signal?.aborted && onStartAgain?.("versions"),
+        patience: saved ? PATIENCE_MS : undefined,
+      }),
+      () => client,
+      () => syncAfter,
+    ),
     baseUrl: secureBaseUrl(session.baseUrl),
     accessToken: session.accessToken,
     userId: session.userId,
@@ -167,7 +204,6 @@ export async function startClient(
           refreshToken: session.oauth.refreshToken,
           // Saving happens in OAuthTokens, under the session lock, before the SDK sees the tokens.
           onTokenRefresh: () => {},
-          fetchFn: tokens.fetch,
         }
       : {}),
   });
@@ -194,7 +230,25 @@ export async function startClient(
     }
   };
   window.addEventListener("storage", onStorage);
-  teardowns.set(client, () => window.removeEventListener("storage", onStorage));
+  const untrack = trackFreshness(client, (why) => {
+    if (ended) return true;
+    if (saved) rebuildSavedRooms(session.id);
+    return onStartAgain?.(why) ?? false;
+  });
+  if (!refuseSendsWhenStale(client)) throw new Error("This version of the Matrix SDK can't hold messages back.");
+  // The SDK saves the rooms every few minutes; a phone may close the app
+  // before that, so they're saved as it's put away too: every sync taken in
+  // so far, however the connection is now.
+  const onHidden = () => {
+    if (document.visibilityState === "hidden" && !ended && isLive(client)) void saved?.store.save(true);
+  };
+  document.addEventListener("visibilitychange", onHidden);
+  teardowns.set(client, async () => {
+    window.removeEventListener("storage", onStorage);
+    document.removeEventListener("visibilitychange", onHidden);
+    untrack();
+    await saved?.close();
+  });
 
   // Once the session has ended (or the caller gave up), nothing more starts:
   // checked after every step, and a store opened meanwhile is closed again.
@@ -203,14 +257,29 @@ export async function startClient(
   };
   try {
     fence();
-    await startCrypto(client, session, cryptoMode, fence);
+    // Both read this device's own databases, so side by side.
+    const opened = saved?.open();
+    const toShow = opened?.then(async () => !!(await client.store.getSavedSyncToken())).catch(() => false);
+    await Promise.all([startCrypto(client, session, cryptoMode, fence, toShow, (settled) => {
+        // Taking in a sync tells the server that messages with room keys in
+        // it have arrived, so none is asked for until it's known whether
+        // encryption is to have them. If it is, this client never asks: the
+        // one started in its place does. Nor does one stopped meanwhile.
+        const never = () => new Promise<void>(() => {});
+        syncAfter = settled.then((blocked) => {
+          if (ended || signal?.aborted) return never();
+          if (blocked !== null) return;
+          if (onStartAgain?.("keys")) allowed.set(session.id, Date.now());
+          return never();
+        }, never);
+      }), opened]);
     fence();
     // Threads: replies kept in their threads (the room's timeline shows
     // their roots), with threaded receipts and notification counts.
     await client.startClient({ initialSyncLimit: 30, lazyLoadMembers: true, threadSupport: true });
     fence();
   } catch (err) {
-    stopClient(client);
+    await stopClient(client);
     throw err;
   }
   return client;
@@ -222,7 +291,7 @@ export async function startClient(
  * the reason recorded: encrypted rooms then can't be read or written, and
  * nothing is ever sent unencrypted into them (RoomView checks).
  */
-async function startCrypto(client: MatrixClient, session: Session, mode: CryptoMode, fence: () => void) {
+async function startCrypto(client: MatrixClient, session: Session, mode: CryptoMode, fence: () => void, toShow?: Promise<boolean>, onLate?: (settled: Promise<string | null>) => void) {
   if (mode !== "owned") return setEncryptionUnavailable(client, mode.without);
   if (!session.deviceId) {
     return setEncryptionUnavailable(client, "This sign-in has no device ID. Sign out and in again to use encryption.");
@@ -231,7 +300,37 @@ async function startCrypto(client: MatrixClient, session: Session, mode: CryptoM
   fence();
   if (!storageKey) return setEncryptionUnavailable(client, "This session has been replaced.");
   try {
-    const blocked = await deviceCryptoBlocked(client, session);
+    // Usually told from this device alone. If the server must say, saved
+    // rooms are shown without waiting long for it, or at once if it can't be
+    // reached; it's asked until it answers, and encryption starts later.
+    let failed = () => {};
+    const failedOnce = new Promise<void>((r) => (failed = r));
+    const ask = async () => {
+      for (let wait = 1_000; ; wait = Math.min(wait * 2, 15_000)) {
+        fence();
+        try {
+          return await deviceCryptoBlocked(client, session);
+        } catch (err) {
+          // Encryption is optional for a server: an answer, not a failure.
+          if ((err as { errcode?: string }).errcode === "M_UNRECOGNIZED") return "This homeserver doesn't support encryption.";
+          if (!(await toShow)) throw err;
+          failed();
+        }
+        await sleep(wait);
+      }
+    };
+    const asking = justAllowed(session.id) ? Promise.resolve(null) : ask();
+    const late = toShow?.then((yes) => (yes ? Promise.race([failedOnce, sleep(PATIENCE_MS)]).then((): typeof LATE => LATE) : new Promise<never>(() => {})));
+    const blocked = await (late ? Promise.race([asking, late]) : asking);
+    if (blocked === LATE) {
+      onLate?.(
+        asking.then((b) => {
+          setEncryptionUnavailable(client, b ?? "Encryption is starting.");
+          return b;
+        }),
+      );
+      return setEncryptionUnavailable(client, "Aether is still checking this device's encryption keys with the server.");
+    }
     fence();
     if (blocked) return setEncryptionUnavailable(client, blocked);
     await client.initRustCrypto({ cryptoDatabasePrefix: cryptoPrefix(session.id), storageKey });
@@ -242,11 +341,15 @@ async function startCrypto(client: MatrixClient, session: Session, mode: CryptoM
   }
 }
 
-/** Stop a client from startClient and remove its listeners. */
-export function stopClient(client: MatrixClient) {
+/**
+ * Stop a client from startClient and remove its listeners. Resolves once it
+ * writes nothing more to this device, so another tab may take over.
+ */
+export async function stopClient(client: MatrixClient): Promise<void> {
   client.stopClient();
-  teardowns.get(client)?.();
+  const teardown = teardowns.get(client);
   teardowns.delete(client);
+  await teardown?.();
 }
 
 /**
@@ -255,7 +358,7 @@ export function stopClient(client: MatrixClient) {
  */
 export async function endSessionLocally(client: MatrixClient | null, sessionId: string): Promise<void> {
   if (client) {
-    stopClient(client);
+    await stopClient(client);
     disposeMedia(client);
   }
   // Clearing marks the device retired; its store is deleted by the tab that
@@ -271,7 +374,7 @@ export async function endSessionLocally(client: MatrixClient | null, sessionId: 
 export async function signOut(client: MatrixClient | null, session: Session): Promise<void> {
   try {
     if (session.oauth) {
-      if (client) stopClient(client);
+      if (client) await stopClient(client);
       await revokeOAuthSession(session); // Clears the saved session too, under the same lock.
     } else if (client) {
       await client.logout(true);

@@ -1,4 +1,5 @@
 import { EventType, type MatrixClient, type Room } from "matrix-js-sdk";
+import { NotFresh, isFresh } from "./freshness";
 import { isSafeImageType, uploadFile } from "./media";
 
 export class SettingsError extends Error {}
@@ -93,6 +94,8 @@ export async function setRoomAvatar(client: MatrixClient, room: Room, file: File
   if (!settingsPermissions(client, room).avatar) throw new SettingsError("You can't change this room's picture.");
   if (!isSafeImageType(file.type)) throw new SettingsError("Pick a PNG, JPEG, GIF, WebP, AVIF or BMP image.");
   if (file.size > MAX_AVATAR_BYTES) throw new SettingsError("Pick an image of 10 MB or less.");
+  // An upload doesn't say which room it's for, so it isn't refused by itself.
+  if (!isFresh(client, room.roomId)) throw new SettingsError(new NotFresh().message);
   const url = await uploadFile(client, file);
   if (!settingsPermissions(client, room).avatar) throw new SettingsError("You can no longer change this room's picture.");
   await client.sendStateEvent(room.roomId, EventType.RoomAvatar, { url, info: { mimetype: file.type, size: file.size } }, "");

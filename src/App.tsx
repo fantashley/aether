@@ -1,3 +1,4 @@
+import { forgetDrafts } from "./components/drafts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { MatrixClient } from "matrix-js-sdk";
 import { ClientContext } from "./matrix/hooks";
@@ -22,6 +23,11 @@ export function App({ finishingSignIn }: { finishingSignIn: Promise<Session> | n
   const [startError, setStartError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!session) forgetDrafts();
+  }, [session]);
+  // Sessions whose client was started again by itself, and why: once each, so it can't go round.
+  const startedAgain = useRef(new Set<string>());
   const [finishing, setFinishing] = useState(!!finishingSignIn);
   // Another tab owns this session's device (see crypto.ts), and "take" asks it to hand over.
   const [elsewhere, setElsewhere] = useState(false);
@@ -77,7 +83,7 @@ export function App({ finishingSignIn }: { finishingSignIn: Promise<Session> | n
       const c = active ?? (await starting?.catch(() => null)) ?? null;
       starting = null;
       active = null;
-      if (c) stopClient(c);
+      if (c) await stopClient(c);
       if (!gone) setClient(null);
       return c;
     };
@@ -135,7 +141,15 @@ export function App({ finishingSignIn }: { finishingSignIn: Promise<Session> | n
     window.addEventListener("storage", onStorage);
 
     const start = (mode: CryptoMode) => {
-      starting = startClient(session, loggedOut, mode, abort.signal);
+      starting = startClient(session, loggedOut, mode, abort.signal, (why) => {
+        const done = `${id} ${why}`;
+        // (Aborted without being gone: another tab has the device now.)
+        if (gone || ending || abort.signal.aborted || startedAgain.current.has(done)) return false;
+        // Encryption may need it more than once: each time, the server has just said it may start.
+        if (why !== "keys") startedAgain.current.add(done);
+        setAttempt((n) => n + 1);
+        return true;
+      });
       starting.then(
         (c) => {
           if (abort.signal.aborted) return; // stop() has it.
@@ -224,7 +238,7 @@ export function App({ finishingSignIn }: { finishingSignIn: Promise<Session> | n
         </button>
       </Splash>
     );
-  if (!client) return <Splash text="Connecting to your homeserver" />;
+  if (!client) return <Splash patient text="Connecting to your homeserver" />;
 
   return (
     <ClientContext.Provider value={client}>
@@ -233,7 +247,24 @@ export function App({ finishingSignIn }: { finishingSignIn: Promise<Session> | n
   );
 }
 
-export function Splash({ text, children }: { text: string; children?: ReactNode }) {
+/** How long a wait goes without words. */
+export const SPLASH_QUIET_MS = 5_000;
+
+/** `patient`: says what it's waiting for (and offers its buttons) only once the wait is a long one. */
+export function Splash({ text, children, patient = false }: { text: string; children?: ReactNode; patient?: boolean }) {
+  const [quiet, setQuiet] = useState(patient);
+  useEffect(() => {
+    if (!patient) return setQuiet(false);
+    setQuiet(true);
+    const timer = window.setTimeout(() => setQuiet(false), SPLASH_QUIET_MS);
+    return () => window.clearTimeout(timer);
+  }, [patient]);
+  if (quiet && patient)
+    return (
+      <div className="splash" aria-busy="true">
+        <div className="splash-orb" aria-hidden />
+      </div>
+    );
   return (
     <div className="splash">
       <div className="splash-orb" aria-hidden />
