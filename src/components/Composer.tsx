@@ -22,6 +22,7 @@ import { keepDraft, keepEdit, takeDraft, takeEdit } from "./drafts";
 import { LeaveDialog } from "./LeaveDialog";
 import { ContextMenu } from "./ContextMenu";
 import { CreatePollDialog } from "./CreatePollDialog";
+import { FileDrop } from "./FileDrop";
 import { SendFilesDialog } from "./SendFilesDialog";
 import { canReadClipboard, clipboardImages, pastedFiles } from "../matrix/pasted";
 
@@ -711,7 +712,7 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
     if (problem) setError(problem);
   }
 
-  /** Ask before sending pasted files: a paste is easily a mistake, and may hold something unexpected. */
+  /** Ask before sending pasted or dropped files: either is easily a mistake, and may hold something unexpected. */
   function offerFiles(files: File[]) {
     picks.current++;
     setError(null);
@@ -726,6 +727,13 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
     if (editing) return setError("Save or cancel your edit before pasting a file.");
     if (uploading || pasteBusy) return setError("Wait for the upload to finish before pasting another file.");
     offerFiles(files);
+  }
+
+  function onDropped(files: File[], folders: boolean) {
+    if (editing) return setError("Save or cancel your edit before dropping a file.");
+    if (uploading || pasteBusy) return setError("Wait for the upload to finish before dropping another file.");
+    if (files.length) offerFiles(files);
+    if (folders) setError(files.length ? "Folders can't be sent, so they were left out." : "Folders can't be sent. Drop the files in it instead.");
   }
 
   /** Paste from the + menu: iPhones don't offer Paste in a text box when only an image is copied (#217). */
@@ -818,6 +826,7 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
     return <div className="composer-note">Aether couldn't read everything in this room, so it won't send here. Reload to try again.</div>;
   return (
     <div className="composer-wrap">
+      <FileDrop onFiles={onDropped} />
       {editing && (
         <div className="composer-reply">
           <span>

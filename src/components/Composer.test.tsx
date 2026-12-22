@@ -14,7 +14,7 @@ function original(body = "hello") {
   return new MatrixEvent({ type: "m.room.message", content: { msgtype: "m.text", body }, sender: ME, event_id: "$orig", room_id: "!r" });
 }
 
-function setup(opts: { fail?: boolean; threadId?: string; replyTo?: MatrixEvent; onCancelReply?: () => void } = {}) {
+function setup(opts: { fail?: boolean; threadId?: string; replyTo?: MatrixEvent; onCancelReply?: () => void; pane?: boolean } = {}) {
   const echo = { status: EventStatus.NOT_SENT } as unknown as MatrixEvent;
   const client = {
     getUserId: () => ME,
@@ -56,13 +56,14 @@ function setup(opts: { fail?: boolean; threadId?: string; replyTo?: MatrixEvent;
       </NavigateContext.Provider>
     </ClientContext.Provider>
   );
-  const r = render(view(null));
+  const r = render(view(null), opts.pane ? { container: document.body.appendChild(Object.assign(document.createElement("section"), { className: "room" })) } : undefined);
   const box = () => screen.getByRole("textbox") as HTMLTextAreaElement;
   return { client, room, onEdit, onEditLast, rerender: (e: MatrixEvent | null) => r.rerender(view(e)), box, echo, navigate };
 }
 
 afterEach(() => {
   cleanup();
+  document.querySelector("section.room")?.remove();
   forgetDrafts();
 });
 
@@ -475,3 +476,26 @@ describe("slash commands", () => {
   });
 });
 
+describe("dropping files on the conversation", () => {
+  const drop = (items: unknown[]) => fireEvent.drop(document.querySelector(".room")!, { dataTransfer: { types: ["Files"], items, files: [] } });
+  const item = (name: string, isDirectory = false) => ({ kind: "file", getAsFile: () => new File(["x"], name), webkitGetAsEntry: () => ({ isDirectory }) });
+
+  it("asks before sending them, and says folders can't be", () => {
+    const t = setup({ pane: true });
+    drop([item("a.txt"), item("b.txt")]);
+    expect(within(screen.getByRole("dialog")).getByText("Send these 2 files?")).toBeTruthy();
+    expect(t.client.sendMessage).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Cancel"));
+    drop([item("folder", true)]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toMatch(/Folders can't be sent/);
+  });
+
+  it("takes none during an edit", () => {
+    const t = setup({ pane: true });
+    t.rerender(original());
+    drop([item("a.txt")]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toMatch(/edit/);
+  });
+});

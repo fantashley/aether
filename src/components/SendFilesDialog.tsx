@@ -2,7 +2,7 @@ import { useEffect, useId, useState, type KeyboardEvent as ReactKeyboardEvent } 
 import { previewBlob } from "../matrix/pasted";
 
 /**
- * Shows what was pasted and asks before sending it. While `busy` (sending)
+ * Shows what was pasted or dropped and asks before sending it. While `busy` (sending)
  * it stays, and `error` says why an attempt failed, so you can try again.
  */
 export function SendFilesDialog({
