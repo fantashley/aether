@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, u
 import { ContextMenu } from "./ContextMenu";
 import { placeReceipts, useReceiptsVersion } from "../matrix/receipts";
 import { eventAt, landingIndex } from "../matrix/jump";
+import { WHEEL_MS, above, isWheelJump } from "./wheelJump";
 import { PinsContext, setPinned, usePins } from "../matrix/pins";
 import { PinnedBar } from "./PinnedBar";
 import { useIgnoredUsers } from "../matrix/ignore";
@@ -222,7 +223,7 @@ export function RoomView({
   // render. Only at the bottom of the present does the view follow the
   // bottom instead, as new messages arrive; in history it stays on what's
   // shown even at the bottom, so a page loading below doesn't skip past.
-  const anchor = useRef<{ id: string; top: number } | null>(null);
+  const anchor = useRef<{ id: string; top: number; above: number } | null>(null);
   const noteAnchor = useCallback(() => {
     const el = scroller.current;
     anchor.current = null;
@@ -234,16 +235,42 @@ export function RoomView({
     for (let i = rows.length - 1; i >= 0; i--) {
       const top = rows[i].getBoundingClientRect().top - box.top;
       if (top < box.height) {
-        anchor.current = { id: rows[i].id, top };
+        anchor.current = { id: rows[i].id, top, above: above(el, rows[i]) };
         return;
       }
     }
+  }, []);
+  // Older messages just added above what's in view: how tall they are, and
+  // where the view was then. Only for a scroll
+  // event in the next two frames (see settleScroll).
+  const grown = useRef<{ by: number; at: number } | null>(null);
+  /** When the wheel was last turned, with no press or key since (which may scroll too). */
+  const wheeled = useRef(-Infinity);
+  const notWheeling = () => {
+    wheeled.current = -Infinity;
+  };
+  /**
+   * Chrome keeps a wheel scroll under way by its distance from the top. If
+   * older messages go in there in the same frame, the view jumps up by their
+   * height (#227). Put back in the scroll event, that isn't drawn. Any other
+   * scroll (dragging the scrollbar, a jump, a smaller move) is left alone.
+   */
+  const settleScroll = useCallback((el: HTMLElement) => {
+    const g = grown.current;
+    grown.current = null;
+    if (!g || performance.now() - wheeled.current > WHEEL_MS) return;
+    if (isWheelJump(el.scrollTop - g.at, g.by)) el.scrollTop += g.by;
   }, []);
   useLayoutEffect(() => {
     const el = scroller.current;
     const a = anchor.current;
     const node = a && document.getElementById(a.id);
     if (el && a && node) el.scrollTop += node.getBoundingClientRect().top - el.getBoundingClientRect().top - a.top;
+    // The same row in the same view (a jump forgets it): what's new above it.
+    const by = el && a && node ? above(el, node) - a.above : 0;
+    const g = (grown.current = el && by > 0 ? { by, at: el.scrollTop } : null);
+    // Scroll events come before these in a frame, so this is after the second frame's.
+    if (g) requestAnimationFrame(() => requestAnimationFrame(() => grown.current === g && (grown.current = null)));
     noteAnchor();
   }, [events, noteAnchor]);
 
@@ -472,6 +499,7 @@ export function RoomView({
 
   function onScroll(e: UIEvent<HTMLDivElement>) {
     const el = e.currentTarget;
+    settleScroll(el);
     // column-reverse: scrollTop is 0 at the bottom and negative going up.
     const up = Math.abs(el.scrollTop);
     setAway(up > el.clientHeight);
@@ -604,6 +632,7 @@ export function RoomView({
     setLanding(null);
     if (!el) return;
     el.scrollIntoView({ block: "center" });
+    grown.current = null;
     noteAnchor();
     if (highlight.current) {
       window.clearTimeout(highlight.current.timer);
@@ -768,7 +797,7 @@ export function RoomView({
         </button>
       )}
 
-      <div className="timeline-scroller" ref={scroller} onScroll={onScroll}>
+      <div className="timeline-scroller" ref={scroller} onScroll={onScroll} onWheel={() => (wheeled.current = performance.now())} onPointerDown={notWheeling} onKeyDown={notWheeling}>
         <div className="timeline" onClick={followLink}>
           {loadingOlder && <div className="state-line">Loading earlier messages…</div>}
           {olderFailed && !loadingOlder && (
