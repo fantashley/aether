@@ -1,4 +1,4 @@
-import { PushRuleActionName, PushRuleKind, ReceiptType, type IPushRule, type MatrixClient, type MatrixEvent, type Room } from "matrix-js-sdk";
+import { EventType, PushRuleActionName, PushRuleKind, ReceiptType, type IPushRule, type MatrixClient, type MatrixEvent, type Room } from "matrix-js-sdk";
 
 export const FAVORITE = "m.favourite";
 export const LOW_PRIORITY = "m.lowpriority";
@@ -88,11 +88,11 @@ export async function setMentionsOnly(client: MatrixClient, room: Room, on: bool
   if (rule.enabled === false) await client.setPushRuleEnabled("global", PushRuleKind.RoomSpecific, id, true);
 }
 
-/** Mark everything in the room read, up to its newest event. */
 /**
  * Mark the whole room read, its threads included: an unthreaded receipt
  * (which reads everything up to it, in every thread) at the newest message
  * anywhere in the room: the room's own timeline, or a thread's latest reply.
+ * Marked as unread, it no longer is.
  */
 export async function markRead(client: MatrixClient, room: Room): Promise<void> {
   const confirmed = (e: MatrixEvent | null | undefined): e is MatrixEvent => !!e && !!e.getId() && !e.getId()!.startsWith("~") && !e.status;
@@ -102,7 +102,24 @@ export async function markRead(client: MatrixClient, room: Room): Promise<void> 
     if (last) candidates.push(last);
   }
   const newest = candidates.reduce<MatrixEvent | undefined>((a, e) => (!a || e.getTs() > a.getTs() ? e : a), undefined);
-  if (newest) await client.sendReadReceipt(newest, ReceiptType.Read, true);
+  await Promise.all([newest && client.sendReadReceipt(newest, ReceiptType.Read, true), isMarkedUnread(room) && setMarkedUnread(client, room, false)]);
+}
+
+/** What apps used before `m.marked_unread` was in the spec; some still do. */
+const OLD_MARKED_UNREAD = "com.famedly.marked_unread" as EventType.MarkedUnread;
+
+/** Whether you've marked the room as unread, here or in another app. */
+export function isMarkedUnread(room: Room): boolean {
+  return hasMark(room, EventType.MarkedUnread) || hasMark(room, OLD_MARKED_UNREAD);
+}
+const hasMark = (room: Room, type: EventType.MarkedUnread) => room.getAccountData(type)?.getContent().unread === true;
+
+/** Mark the room as unread (it stands out in the list until it's opened), or not. */
+export async function setMarkedUnread(client: MatrixClient, room: Room, unread: boolean): Promise<void> {
+  // Not marked: in neither form. (Should one fail, that one still marks it, to be cleared next time.)
+  const old = !unread && hasMark(room, OLD_MARKED_UNREAD);
+  if (old) await client.setRoomAccountData(room.roomId, OLD_MARKED_UNREAD, { unread });
+  if (!old || hasMark(room, EventType.MarkedUnread)) await client.setRoomAccountData(room.roomId, EventType.MarkedUnread, { unread });
 }
 
 /**

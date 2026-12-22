@@ -27,6 +27,9 @@ import { enterRoom, useSuccession, type Predecessor, type Successor } from "../m
 import { encryptionUnavailable } from "../matrix/crypto";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { ThreadPanel } from "./ThreadPanel";
+import { useFresh } from "../matrix/freshness";
+import { isMarkedUnread, setMarkedUnread } from "../matrix/roomActions";
+import { useUnreadLine } from "../matrix/unreadLine";
 import { mainTimelineAt, placeOf, threadIdOf, threadsOn, useRoomThreads } from "../matrix/threads";
 
 const GROUP_WINDOW_MS = 5 * 60_000;
@@ -99,6 +102,21 @@ export function RoomView({
   const [away, setAway] = useState(false);
   const [leftAt, setLeftAt] = useState<string | null>(null);
   const [jumpError, setJumpError] = useState<string | null>(null);
+  // Counts as unread, for the line above what is: a message shown, from someone else.
+  const isNews = useCallback(
+    (e: MatrixEvent) => timelineKind(e) === "message" && e.getSender() !== client.getUserId() && !ignored.has(e.getSender() ?? ""),
+    [client, ignored],
+  );
+  const { lineId: unreadFrom, onSent: receiptSent } = useUnreadLine(client, room, events, isNews);
+  // Opened: no longer marked as unread. Not before the app has caught up:
+  // nothing can be changed until then, and the mark may only come in then.
+  const fresh = useFresh(client, room.roomId);
+  const cleared = useRef(false);
+  useEffect(() => {
+    if (!fresh || cleared.current) return;
+    cleared.current = true;
+    if (isMarkedUnread(room)) setMarkedUnread(client, room, false).catch(() => {});
+  }, [client, room, fresh]);
   const typing = useTypingMembers(client, room);
   const [replyTo, setReplyTo] = useState<MatrixEvent | null>(null);
   const [editing, setEditing] = useState<MatrixEvent | null>(null);
@@ -292,7 +310,8 @@ export function RoomView({
     // Scroll events come before these in a frame, so this is after the second frame's.
     if (g) requestAnimationFrame(() => requestAnimationFrame(() => grown.current === g && (grown.current = null)));
     noteAnchor();
-  }, [events, noteAnchor]);
+    // (The unread line takes up room too, and can move by itself.)
+  }, [events, unreadFrom, noteAnchor]);
 
   /**
    * Jump to the event `find` gives (null: the latest), loading the history
@@ -481,10 +500,11 @@ export function RoomView({
     const id = newest.getId()!;
     if (lastReceipt.current === id) return;
     lastReceipt.current = id;
+    receiptSent(id);
     client.sendReadReceipt(newest).catch(() => {
       if (lastReceipt.current === id) lastReceipt.current = null;
     });
-  }, [client, newest]);
+  }, [client, newest, receiptSent]);
 
   useEffect(() => {
     markRead();
@@ -611,6 +631,14 @@ export function RoomView({
       }
       prev = null;
       continue;
+    }
+    if (unreadFrom && event.getId() === unreadFrom) {
+      rows.push(
+        <div key="unread-line" className="day-divider unread-line" role="separator" aria-label="Unread messages from here">
+          New
+        </div>,
+      );
+      prev = null;
     }
     const continuation =
       !!prev && prev.getSender() === event.getSender() && ts - prev.getTs() < GROUP_WINDOW_MS && !event.isRedacted();

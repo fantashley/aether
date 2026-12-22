@@ -180,6 +180,8 @@ body.resizing { cursor: col-resize; user-select: none; }
   font-size: 11.5px; font-weight: 700;
 }
 .badge-hl { background: var(--accent); color: var(--on-accent); }
+/* Marked as unread: nothing to count. */
+.badge-dot { width: 10px; height: 10px; margin: 0 6px; border-radius: 50%; background: var(--accent); }
 .invite-actions { display: flex; gap: 6px; padding: 4px 8px 8px 57px; }
 
 /* Your name keeps room for a few characters; where the sidebar is too
@@ -259,6 +261,9 @@ body.resizing { cursor: col-resize; user-select: none; }
 
 .day-divider { display: flex; align-items: center; gap: 12px; margin: 22px 0 10px; color: var(--text-muted); font-size: 12.5px; font-weight: 700; }
 .day-divider::before, .day-divider::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+/* Where the unread messages start. */
+.unread-line { margin: 14px 0 8px; color: var(--accent); }
+.unread-line::before, .unread-line::after { background: currentColor; opacity: 0.55; }
 
 /* Says it's loading only once that takes a while. */
 .state-line.patient { animation: patient 0.2s 1.5s backwards; }

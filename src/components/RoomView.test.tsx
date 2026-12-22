@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { EventEmitter } from "events";
 import type { MatrixClient, MatrixEvent, Room } from "matrix-js-sdk";
 import { ClientContext } from "../matrix/hooks";
+import { trackFreshness } from "../matrix/freshness";
 import { NavigateContext, type Target } from "./navigate";
 
 // The room view's children aren't under test: messages are bare rows.
@@ -175,6 +176,8 @@ const room = lenient({
   getMembers: () => [],
   // Read receipts: whom, and the event and time each has read up to.
   // The SDK's latest position: each person's receipt, or for the sender of every message, the latest.
+  getAccountData: (type: string) => (type === "m.marked_unread" ? { getContent: () => ({ unread: marked }) } : undefined),
+  getReadReceiptForUserId: (userId: string, _: boolean, type: string) => (type === "m.read" && receipts[userId] ? { eventId: receipts[userId].eventId, data: { ts: receipts[userId].ts } } : null),
   getEventReadUpTo: (userId: string) => receipts[userId]?.eventId ?? (userId === "@a:hs" ? live[live.length - 1]?.getId() : null) ?? null,
   getReceiptsForEvent: (e: MatrixEvent) =>
     Object.entries(receipts)
@@ -194,6 +197,9 @@ const room = lenient({
 }) as unknown as Room;
 // The room's pins, for the pinned bar.
 let pinned: string[] = [];
+// Marked as unread.
+let marked = false;
+const setAccountData = vi.fn(async (..._: unknown[]) => ({}));
 let receipts: Record<string, { eventId: string; ts: number }> = {};
 // Its upgrade: what replaced it, and what it replaced.
 let tombstone: { body?: string; replacement_room?: string } | null = null;
@@ -206,6 +212,7 @@ const client = Object.assign(new EventEmitter(), {
   getRoom: (id: string) => (id === "!r" ? room : id === "!other:hs" ? other : null),
   getRooms: () => [room, other],
   sendReadReceipt: vi.fn(async () => ({})),
+  setRoomAccountData: (...args: unknown[]) => setAccountData(...args),
   joinRoom: vi.fn(async () => ({})),
 }) as unknown as MatrixClient;
 
@@ -812,6 +819,33 @@ describe("the room's pinned messages", () => {
     show();
     await flush();
     expect(screen.getByRole("region", { name: "Pinned messages" }).textContent).toContain("Pinned");
+  });
+});
+
+describe("where the unread messages start (#245)", () => {
+  afterEach(() => {
+    receipts = {};
+    marked = false;
+  });
+
+  it("shows a line above the first of them", () => {
+    receipts = { "@me:hs": { eventId: "$live1", ts: 1 } };
+    show();
+    expect(screen.getByRole("separator", { name: "Unread messages from here" }).nextElementSibling?.id).toBe("evt-$live2");
+  });
+
+  it("clears the room's mark as unread once the app has caught up, and only then", async () => {
+    const stop = trackFreshness(client);
+    const sync = () => act(async () => void (client as unknown as EventEmitter).emit("sync", "SYNCING", null, {}));
+    show();
+    expect(setAccountData).not.toHaveBeenCalled();
+    marked = true;
+    await sync();
+    expect(setAccountData).toHaveBeenCalledTimes(1);
+    // Marked again in the same visit, it stays so.
+    await sync();
+    expect(setAccountData).toHaveBeenCalledTimes(1);
+    stop();
   });
 });
 

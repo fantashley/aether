@@ -15,6 +15,7 @@ import {
 import { catchUp, type TimelineView } from "./timelineView";
 import { lastActive } from "./roomActivity";
 import { useOpened } from "./freshness";
+import { isMarkedUnread } from "./roomActions";
 
 export const ClientContext = createContext<MatrixClient | null>(null);
 
@@ -74,6 +75,8 @@ export interface RoomSummary {
   group: RoomGroup;
   unread: number;
   highlight: number;
+  /** Marked as unread by you, whatever the counts. */
+  marked: boolean;
 }
 
 function directRoomIds(client: MatrixClient): Set<string> {
@@ -128,6 +131,7 @@ export function useRoomList(client: MatrixClient): RoomSummary[] {
           group,
           unread: room.getUnreadNotificationCount() ?? 0,
           highlight: room.getUnreadNotificationCount("highlight" as never) ?? 0,
+          marked: isMarkedUnread(room),
         };
       })
       .sort((a, b) => activeAt(b.room) - activeAt(a.room));
