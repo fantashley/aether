@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { ReadReceipts } from "./ReadReceipts";
 import type { Reader } from "../matrix/receipts";
 import { EmojiPicker } from "./EmojiPicker";
+import { copyCode, withCopyButtons } from "./codeBlocks";
 import { useLongPress } from "./useLongPress";
 import { hapticTap } from "./haptics";
 import { ActionIcon } from "./actionIcons";
@@ -506,8 +507,10 @@ const URL_RE = /(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g;
 const EMOJI_ONLY = /^(?:\p{Extended_Pictographic}|\p{Emoji_Component}|\u200d|\ufe0f|\s){1,12}$/u;
 
 function TextBody({ content, isReply }: { content: Record<string, unknown>; isReply: boolean }) {
-  const html = formattedHtml(content);
-  if (html) return <span className="rich" onClick={revealSpoiler} onAuxClick={revealSpoiler} onKeyDown={revealSpoiler} dangerouslySetInnerHTML={{ __html: html }} />;
+  const formatted = formattedHtml(content);
+  // The same string each time, so a re-render leaves the button's "Copied" (and a shown spoiler) as it is.
+  const html = useMemo(() => formatted && withCopyButtons(formatted), [formatted]);
+  if (html) return <span className="rich" onClick={onRichClick} onAuxClick={revealSpoiler} onKeyDown={revealSpoiler} dangerouslySetInnerHTML={{ __html: html }} />;
   const body = stripReplyFallback(text(content.body), isReply);
   const big = EMOJI_ONLY.test(body) && /\p{Extended_Pictographic}/u.test(body);
   const parts = body.split(URL_RE);
@@ -524,6 +527,12 @@ function TextBody({ content, isReply }: { content: Record<string, unknown>; isRe
       )}
     </span>
   );
+}
+
+/** A click in formatted text: on a hidden spoiler it only shows it, even on a code block in it. */
+function onRichClick(e: ReactMouseEvent) {
+  revealSpoiler(e);
+  if (!e.defaultPrevented) copyCode(e);
 }
 
 /**
