@@ -48,6 +48,21 @@ function rendersInCode(text: string, mark: string): boolean {
   return false;
 }
 
+/** Whether something typed at `at` is in code, by the Markdown it will be sent as. */
+export function caretInCode(text: string, at: number): boolean {
+  return rendersInCode(text.slice(0, at) + CARET + text.slice(at), CARET);
+}
+
+/**
+ * Whether something typed at `at` would be in code once an inline code span
+ * still being typed is closed: `echo :tada before its last backtick.
+ */
+export function caretInOpenCode(text: string, at: number): boolean {
+  const before = text.slice(0, at);
+  const runs = new Set(before.match(/`+/g));
+  return [...runs].some((run) => rendersInCode(before + CARET + run, CARET));
+}
+
 /**
  * The @-word being typed before the caret, if any: an @ at the start or
  * after a space, then up to 40 characters with no space or @. Not in code
@@ -58,7 +73,7 @@ export function mentionQuery(text: string, caret: number): { start: number; quer
   const m = /(^|\s)@([^\s@]{0,40})$/.exec(before);
   if (!m) return null;
   const start = before.length - m[2].length - 1;
-  if (rendersInCode(text.slice(0, start) + CARET + text.slice(start), CARET)) return null;
+  if (caretInCode(text, start)) return null;
   return { start, query: m[2] };
 }
 

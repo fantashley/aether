@@ -4,6 +4,7 @@ import { EventStatus, MatrixEvent, type MatrixClient, type Room, type RoomMember
 import { ClientContext } from "../matrix/hooks";
 import { Composer } from "./Composer";
 import { mentionLink } from "../matrix/mentions";
+import { loadEmoji, recentEmoji, saveTone } from "../matrix/emoji";
 
 const ME = "@me:hs";
 const member = (userId: string, name: string) => ({ userId, name, rawDisplayName: name, getMxcAvatarUrl: () => null }) as unknown as RoomMember;
@@ -225,6 +226,93 @@ describe("pasting an image", () => {
     setup();
     fireEvent.click(screen.getByRole("button", { name: "Attach" }));
     expect(screen.queryByRole("menuitem", { name: "Paste image" })).toBeNull();
+  });
+});
+
+describe("typing an emoji by name", () => {
+  /** Type `value`, and wait for the emoji to load. */
+  const typed = async (t: ReturnType<typeof setup>, value: string) => {
+    t.box().focus();
+    t.type(value);
+    await act(async () => void (await loadEmoji()));
+  };
+  beforeEach(() => localStorage.clear());
+
+  it("suggests emoji after :, Enter picks one, and only then does Enter send", async () => {
+    const t = setup();
+    await typed(t, "nice :tad");
+    expect(within(screen.getByRole("listbox", { name: "Emoji" })).getAllByRole("option")[0].textContent).toContain(":tada:");
+    expect(t.box().getAttribute("aria-activedescendant")).toBe(screen.getAllByRole("option")[0].id);
+    await t.enter();
+    expect(t.box().value).toBe("nice 🎉 ");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(t.client.sendMessage).not.toHaveBeenCalled();
+    expect(recentEmoji()[0]).toBe("🎉");
+    await t.enter();
+    expect(t.client.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses the saved skin tone, and arrows choose another", async () => {
+    saveTone(5);
+    const t = setup();
+    await typed(t, ":wave");
+    fireEvent.keyDown(t.box(), { key: "ArrowDown" });
+    expect(screen.getAllByRole("option")[1].getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(t.box(), { key: "ArrowUp" });
+    fireEvent.keyDown(t.box(), { key: "Tab" });
+    expect(t.box().value).toBe("👋🏿 ");
+  });
+
+  it("puts the emoji in when a full :shortcode: is closed", async () => {
+    const t = setup();
+    await typed(t, "yay :tada");
+    t.type("yay :tada:");
+    expect(t.box().value).toBe("yay 🎉");
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("does so too when it's closed before the emoji have loaded, unless more was typed", async () => {
+    const t = setup();
+    t.box().focus();
+    t.type(":tada");
+    t.type(":tada:");
+    expect(t.box().value).toBe(":tada:");
+    await act(async () => void (await loadEmoji()));
+    expect(t.box().value).toBe("🎉");
+    cleanup();
+    const u = setup();
+    u.box().focus();
+    u.type(":tada");
+    u.type(":tada:");
+    u.type(":tada: x");
+    await act(async () => void (await loadEmoji()));
+    expect(u.box().value).toBe(":tada: x");
+  });
+
+  it("leaves inline code as typed", async () => {
+    const t = setup();
+    await typed(t, "`echo :tada");
+    for (const next of ["`echo :tada:", "`echo :tada:`"]) t.type(next);
+    expect(t.box().value).toBe("`echo :tada:`");
+  });
+
+  it("Escape dismisses them for that word", async () => {
+    const t = setup();
+    await typed(t, ":tad");
+    fireEvent.keyDown(t.box(), { key: "Escape" });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    t.type(":tada");
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("keeps a mention before it", async () => {
+    const t = setup();
+    t.type("@an");
+    await t.enter();
+    await typed(t, "Ann Lee :tada");
+    t.type("Ann Lee :tada:");
+    await t.enter();
+    expect(t.client.sendMessage.mock.calls[0][2]).toMatchObject({ body: "Ann Lee 🎉", "m.mentions": { user_ids: ["@ann:hs"] } });
   });
 });
 

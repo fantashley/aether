@@ -66,6 +66,7 @@ button.msg-sender:not(:disabled):hover { text-decoration: underline; }
 }
 .mention-list li.active, .mention-list li:hover { background: var(--surface-hover); }
 .mention-name { font-weight: 600; }
+.emoji-option { font-size: 1.3em; line-height: 1; }
 .mention-id { color: var(--text-muted); font-size: 0.86em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (pointer: coarse) { .mention-list li { min-height: 44px; } }
 .msg.own .msg-bubble a { color: inherit; }
