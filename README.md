@@ -66,6 +66,7 @@ CI runs the typecheck, tests and build on every pull request and on main.
 - **Messages:**
   - Sending text in Markdown, with code blocks and quotes, plus images and files, uploaded or pasted
   - Replies, quoting, editing and deleting your own messages
+  - Emoji by name: type `:` and the start of it
   - Reactions with any emoji, with search, skin tones and recently used
   - Typing notices and read receipts
 - **Images:** a viewer that fits them to the screen, with zoom to actual size and dragging to move around

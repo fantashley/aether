@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState, type ChangeEvent, type ClipboardEvent, type KeyboardEvent, type SyntheticEvent } from "react";
 import { EmojiPicker } from "./EmojiPicker";
+import { loadEmoji, rememberEmoji, savedTone, withSkin, type Emoji } from "../matrix/emoji";
+import { closedShortcode, emojiQuery, shownShortcode, suggestEmoji } from "../matrix/emojiComplete";
 import { roomDisplayName, useRoomNames } from "../matrix/roomName";
 import { insertQuote } from "../matrix/quote";
 import { inCodeFence } from "../matrix/markdown";
@@ -95,9 +97,20 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
   // Suggestions for the @-word being typed; Escape dismisses them for that word.
   const [suggest, setSuggest] = useState<{ start: number; query: string; items: RoomMember[]; index: number } | null>(null);
   const dismissed = useRef<number | null>(null);
+  // Emoji for the :name being typed, in the same way.
+  const [emojiSuggest, setEmojiSuggest] = useState<{ start: number; query: string; items: Emoji[]; index: number } | null>(null);
+  const emojiDismissed = useRef<number | null>(null);
+  // Every emoji, once a :name has first been typed.
+  const allEmoji = useRef<Emoji[] | null>(null);
+  // A colon typed before they were loaded: it may close a :shortcode:, if nothing changes until then.
+  const closing = useRef<{ value: string; at: number } | null>(null);
+  function closeSuggest() {
+    setSuggest(null);
+    setEmojiSuggest(null);
+  }
   const listId = useId();
   // Commands matching what's typed: only at the start of a new message, and not while choosing someone to mention.
-  const hints = !editing && !suggest && hintsHidden !== text ? commandHints(text) : [];
+  const hints = !editing && !suggest && !emojiSuggest && hintsHidden !== text ? commandHints(text) : [];
 
   useEffect(() => {
     if (replyTo) input.current?.focus();
@@ -109,7 +122,7 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
   const draftMentions = useRef<Mention[]>([]);
   const editingId = editing?.getId();
   useEffect(() => {
-    setSuggest(null);
+    closeSuggest();
     if (!editing) {
       if (draft.current !== null) {
         setText(draft.current);
@@ -220,7 +233,7 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
       content = textMessage(MsgType.Text, plain, within(body.length - plain.length, plain.length));
     }
     setText("");
-    setSuggest(null);
+    closeSuggest();
     onCancelReply();
     stopTyping();
     mentions.current = [];
@@ -410,8 +423,66 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [membersLoaded]);
 
-  /** Suggest people for the @-word before the caret, if there is one. */
+  /** Suggest emoji for the :name before the caret, if there is one. */
+  function refreshEmoji(value: string, at: number) {
+    const q = emojiQuery(value, at);
+    if (!q || q.start === emojiDismissed.current) {
+      if (!q) emojiDismissed.current = null;
+      setEmojiSuggest(null);
+      return;
+    }
+    const all = allEmoji.current;
+    if (!all) {
+      // Then suggest for what's being typed by the time they're loaded. A failed load is tried again at the next key.
+      loadEmoji().then(
+        (loaded) => {
+          const first = !allEmoji.current;
+          allEmoji.current = loaded;
+          const box = input.current;
+          const colon = closing.current;
+          closing.current = null;
+          if (first && box && colon && box.value === colon.value && box.selectionStart === colon.at && box.selectionEnd === colon.at) {
+            const closed = closedShortcode(loaded, colon.value, colon.at);
+            if (closed) return latestReplace.current(colon.value, closed.start, colon.at, closed.emoji, false);
+          }
+          if (first && box && document.activeElement === box && box.selectionStart === box.selectionEnd) refreshEmoji(box.value, box.selectionStart);
+        },
+        () => {},
+      );
+      return;
+    }
+    const items = suggestEmoji(all, q.query);
+    // What's typed changed: the best match is first again.
+    setEmojiSuggest((s) => (items.length ? { ...q, items, index: s && s.start === q.start && s.query === q.query ? s.index : 0 } : null));
+  }
+
+  /** Put an emoji in place of the :name typed for it. */
+  function replaceWithEmoji(value: string, start: number, end: number, emoji: Emoji, space: boolean) {
+    const unicode = withSkin(emoji, savedTone());
+    const put = unicode + (space && !/^\s/.test(value.slice(end)) ? " " : "");
+    const next = value.slice(0, start) + put + value.slice(end);
+    const after = start + put.length;
+    rememberEmoji(unicode);
+    changeText(next, { start, end: end - (value.length - text.length) });
+    caretAt(after);
+    setEmojiSuggest(null);
+    requestAnimationFrame(() => {
+      input.current?.focus();
+      input.current?.setSelectionRange(after, after);
+    });
+  }
+
+  // The current one, for when the emoji finish loading.
+  const latestReplace = useRef(replaceWithEmoji);
+  latestReplace.current = replaceWithEmoji;
+
+  function chooseEmoji(emoji: Emoji) {
+    if (emojiSuggest && input.current) replaceWithEmoji(text, emojiSuggest.start, input.current.selectionStart, emoji, true);
+  }
+
+  /** Suggest people for the @-word before the caret, or emoji for the :name, if there is one. */
   function refreshSuggest(value: string, at: number) {
+    refreshEmoji(value, at);
     const q = mentionQuery(value, at);
     if (!q || q.start === dismissed.current) {
       if (!q) dismissed.current = null;
@@ -438,7 +509,7 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
     const next = insertMention(text, mentions.current, suggest.start, box.selectionStart, { userId: member.userId, name });
     mentions.current = next.mentions;
     caretAt(next.caret);
-    setSuggest(null);
+    closeSuggest();
     setText(next.text);
     requestAnimationFrame(() => {
       box.focus();
@@ -467,6 +538,14 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
 
   function onChange(e: ChangeEvent<HTMLTextAreaElement>) {
     const sel = selection.current;
+    // The closing colon of a :shortcode: typed in full: the emoji takes its place.
+    const at = e.target.selectionEnd;
+    closing.current = null;
+    if (e.target.value.length === text.length + 1 && e.target.value[at - 1] === ":" && !(e.nativeEvent as InputEvent).isComposing) {
+      if (!allEmoji.current) closing.current = { value: e.target.value, at };
+      const closed = allEmoji.current && closedShortcode(allEmoji.current, e.target.value, at);
+      if (closed) return replaceWithEmoji(e.target.value, closed.start, at, closed.emoji, false);
+    }
     changeText(e.target.value, sel && editRange(text, e.target.value, sel, e.target.selectionEnd));
     selection.current = { start: e.target.selectionStart, end: e.target.selectionEnd };
     refreshSuggest(e.target.value, e.target.selectionStart);
@@ -530,7 +609,27 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
         // Handled: nothing else (a reply, an edit, a panel) closes.
         e.preventDefault();
         dismissed.current = suggest.start;
-        setSuggest(null);
+        closeSuggest();
+        return;
+      }
+    }
+    // Choosing an emoji.
+    if (emojiSuggest && !e.nativeEvent.isComposing && !e.altKey && !e.metaKey && !e.ctrlKey) {
+      const n = emojiSuggest.items.length;
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        setEmojiSuggest({ ...emojiSuggest, index: (emojiSuggest.index + (e.key === "ArrowDown" ? 1 : n - 1)) % n });
+        return;
+      }
+      if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
+        e.preventDefault();
+        chooseEmoji(emojiSuggest.items[emojiSuggest.index]);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        emojiDismissed.current = emojiSuggest.start;
+        setEmojiSuggest(null);
         return;
       }
     }
@@ -739,6 +838,28 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
           ))}
         </ul>
       )}
+      {emojiSuggest && (
+        <ul className="mention-list" role="listbox" id={listId} aria-label="Emoji">
+          {emojiSuggest.items.map((m, i) => (
+            <li
+              key={m.unicode}
+              id={`${listId}-${i}`}
+              role="option"
+              aria-selected={i === emojiSuggest.index}
+              className={i === emojiSuggest.index ? "active" : undefined}
+              // Keep focus (and the caret) in the text box.
+              onMouseDown={(e) => {
+                e.preventDefault();
+                chooseEmoji(m);
+              }}
+            >
+              <span className="emoji-option">{withSkin(m, savedTone())}</span>
+              <span className="mention-name">{shownShortcode(m, emojiSuggest.query)}</span>
+              <span className="mention-id">{m.label}</span>
+            </li>
+          ))}
+        </ul>
+      )}
       {uploading && <div className="composer-status">Uploading {uploading}…</div>}
       {error && <div className="composer-status form-error" role="alert">{error}</div>}
       <div className="composer">
@@ -817,16 +938,16 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
             const el = e.currentTarget;
             selection.current = { start: el.selectionStart, end: el.selectionEnd };
             if (el.selectionStart === el.selectionEnd) refreshSuggest(el.value, el.selectionStart);
-            else setSuggest(null);
+            else closeSuggest();
           }}
           onBlur={(e) => {
             caret.current = { start: e.target.selectionStart, end: e.target.selectionEnd };
             stopTyping();
-            setSuggest(null);
+            closeSuggest();
           }}
           aria-autocomplete="list"
-          aria-controls={suggest || hints.length ? listId : undefined}
-          aria-activedescendant={suggest ? `${listId}-${suggest.index}` : hints.length ? `${listId}-${Math.min(hintIndex, hints.length - 1)}` : undefined}
+          aria-controls={suggest || emojiSuggest || hints.length ? listId : undefined}
+          aria-activedescendant={suggest ? `${listId}-${suggest.index}` : emojiSuggest ? `${listId}-${emojiSuggest.index}` : hints.length ? `${listId}-${Math.min(hintIndex, hints.length - 1)}` : undefined}
           placeholder={threadId ? "Reply in thread" : `Message ${roomName}`}
           aria-label={threadId ? `Reply in thread in ${roomName}` : `Message ${roomName}`}
         />
