@@ -8,16 +8,17 @@ import { decryptAttachment, encryptAttachment, type IEncryptedFile } from "matri
 // out a blob: URL.
 //
 // Blob URLs share Aether's origin, so a blob we let the browser render or
-// navigate to must never be active content (HTML, SVG, XML...). Two kinds:
+// navigate to must never be active content (HTML, SVG, XML...). Three kinds:
 //  - "image": only verified raster image types, re-wrapped with that type;
 //    anything else is refused. Safe to show inline and to open in a tab.
+//  - "playable": likewise, only known video and audio types.
 //  - "download": always re-typed as application/octet-stream, so opening it
 //    can only ever download it.
 //
 // The cache is per client (so per session), reference-counted so blobs are
 // revoked once nothing shows them, and disposed of on sign-out.
 
-export type MediaKind = "image" | "download";
+export type MediaKind = "image" | "playable" | "download";
 
 // ---------------------------------------------------------------------------
 // Encrypted attachments (part C of #9). In an encrypted room a file is
@@ -67,6 +68,16 @@ export function cacheKey(kind: MediaKind, httpUrl: string, source: MediaSource |
     maxBytes ?? null,
     f ? [f.v, f.key.k, f.iv, f.hashes.sha256, (source as { mimetype?: string }).mimetype ?? null] : null,
   ]);
+}
+
+/** What tells one source from another, whatever object holds it. */
+export function sourceId(source: MediaSource): string {
+  return typeof source === "string" ? source : cacheKey("playable", source.file.url, source, undefined);
+}
+
+/** The mxc:// URI a source is at. */
+export function sourceUri(source: MediaSource): string {
+  return typeof source === "string" ? source : source.file.url;
 }
 
 /** Thrown when an automatic load (a preview) would be bigger than it may be. */
@@ -130,6 +141,34 @@ const SAFE_IMAGE_TYPES = new Set([
 /** Whether Aether shows images of this type (and accepts them as avatars). */
 export function isSafeImageType(type: string): boolean {
   return SAFE_IMAGE_TYPES.has(type);
+}
+
+const SAFE_PLAYABLE_TYPES = new Set([
+  "video/mp4",
+  "video/webm",
+  "video/ogg",
+  "video/quicktime",
+  "audio/mpeg",
+  "audio/mp4",
+  "audio/x-m4a",
+  "audio/aac",
+  "audio/ogg",
+  "audio/webm",
+  "audio/wav",
+  "audio/x-wav",
+  "audio/wave",
+  "audio/flac",
+  "audio/x-flac",
+]);
+
+/** Whether Aether plays video or audio of this type (if the browser can). */
+export function isPlayableType(type: string): boolean {
+  return SAFE_PLAYABLE_TYPES.has(type);
+}
+
+/** The types media may have to be shown as this kind; null for any (a download is made inert). */
+function typesFor(kind: MediaKind): Set<string> | null {
+  return kind === "image" ? SAFE_IMAGE_TYPES : kind === "playable" ? SAFE_PLAYABLE_TYPES : null;
 }
 
 /** How long an unused blob stays cached, in case it's shown again (scrolling, re-renders). */
@@ -202,10 +241,11 @@ class MediaStore {
 
   private async load(httpUrl: string, kind: MediaKind, source?: MediaSource, maxBytes?: number): Promise<string> {
     const encrypted = source && typeof source !== "string" ? source : undefined;
-    // An encrypted image of a type we won't show isn't worth fetching.
-    if (encrypted && kind === "image") {
+    const safe = typesFor(kind);
+    // Something encrypted of a type we won't show isn't worth fetching.
+    if (encrypted && safe) {
       const type = (encrypted.mimetype ?? "").split(";")[0].trim().toLowerCase();
-      if (!SAFE_IMAGE_TYPES.has(type)) throw new MediaRefusedError(type);
+      if (!safe.has(type)) throw new MediaRefusedError(type);
     }
     // The SDK's authenticated fetch: it adds the current token, and refreshes
     // and retries once if the homeserver rejects it.
@@ -221,9 +261,9 @@ class MediaStore {
     } else {
       blob = await res.blob();
     }
-    if (kind === "image") {
+    if (safe) {
       const type = blob.type.split(";")[0].trim().toLowerCase();
-      if (!SAFE_IMAGE_TYPES.has(type)) throw new MediaRefusedError(type);
+      if (!safe.has(type)) throw new MediaRefusedError(type);
       return URL.createObjectURL(new Blob([blob], { type }));
     }
     return URL.createObjectURL(new Blob([blob], { type: "application/octet-stream" }));
@@ -479,7 +519,7 @@ export function useMxcMedia(
       broken: () => {
         // Evict the bad blob so a retry refetches it rather than reusing it.
         storeFor(client).evict(httpUrl, kind, url, source ?? undefined, maxBytes);
-        setResult({ error: new Error("image could not be decoded") });
+        setResult({ error: new Error("media could not be decoded") });
       },
     };
   }

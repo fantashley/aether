@@ -3,6 +3,8 @@ import { ReadReceipts } from "./ReadReceipts";
 import type { Reader } from "../matrix/receipts";
 import { EmojiPicker } from "./EmojiPicker";
 import { copyCode, withCopyButtons } from "./codeBlocks";
+import { MediaBody } from "./MediaBody";
+import { mediaKindOf } from "../matrix/playable";
 import { useLongPress } from "./useLongPress";
 import { hapticTap } from "./haptics";
 import { ActionIcon } from "./actionIcons";
@@ -573,7 +575,7 @@ function MessageBody({ room, event }: { room: Room; event: MatrixEvent }) {
     case MsgType.File:
     case MsgType.Video:
     case MsgType.Audio:
-      return <FileBody content={content} />;
+      return <PlayableBody content={content} />;
     case MsgType.Emote:
       return (
         <p className="msg-text msg-emote">
@@ -1149,11 +1151,42 @@ export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string;
   );
 }
 
+/** A video or audio message to play here, or any other file to download. */
+function PlayableBody({ content }: { content: Record<string, unknown> }) {
+  const info = infoOf(content);
+  const source = originalOf(content);
+  // Aether used to send these as plain files.
+  const kind = content.msgtype === MsgType.Video ? "video" : content.msgtype === MsgType.Audio ? "audio" : mediaKindOf(info.mimetype);
+  const file = <FileBody content={content} />;
+  if (!kind || !source) return file;
+  const hasStill = kind === "video" && (typeof info.thumbnail_url === "string" || !!info.thumbnail_file);
+  const still = hasStill ? previewOf(content, source) : null;
+  return (
+    <MediaBody
+      kind={kind}
+      name={text(content.body, kind)}
+      source={source}
+      // (Without a usable one, that's the video itself: no picture.)
+      poster={still === source ? null : still}
+      width={num(info.w)}
+      height={num(info.h)}
+      download={file}
+    />
+  );
+}
+
+/** " (1.2 MB)", or "" if the size isn't known. */
+function sizeOf(info: Record<string, unknown>): string {
+  const bytes = num(info.size);
+  if (!bytes) return "";
+  if (bytes < 1024 * 100) return ` (${Math.max(1, Math.round(bytes / 1024))} KB)`;
+  return ` (${(bytes / 1024 / 1024).toFixed(bytes > 10_485_760 ? 0 : 1)} MB)`;
+}
+
 function FileBody({ content }: { content: Record<string, unknown> }) {
   const client = useClient();
   const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
-  const bytes = num(infoOf(content).size);
-  const size = bytes ? ` (${(bytes / 1024 / 1024).toFixed(bytes > 10_485_760 ? 0 : 1)} MB)` : "";
+  const size = sizeOf(infoOf(content));
   const name = text(content.body, "file");
 
   async function download() {
