@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { EventStatus, MatrixEvent, type MatrixClient, type Room, type RoomMember } from "matrix-js-sdk";
 import { ClientContext } from "../matrix/hooks";
@@ -115,6 +115,116 @@ describe("attaching a file", () => {
     fireEvent.click(attach);
     fireEvent.pointerDown(document.body);
     expect(screen.queryByRole("menu")).toBeNull();
+  });
+});
+
+describe("pasting an image", () => {
+  const png = (name = "image.png") => new File(["x"], name, { type: "image/png" });
+  const paste = (box: HTMLElement, files: File[], text = "") => fireEvent.paste(box, { clipboardData: { files, getData: (t: string) => (t === "text/plain" ? text : "") } });
+  const upload = (client: MatrixClient) => {
+    const authedRequest = vi.fn(async () => ({ content_uri: "mxc://hs/up" }));
+    Object.assign(client, { http: { authedRequest } });
+    return authedRequest;
+  };
+  const send = () => act(async () => void fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Send" })));
+
+  beforeEach(() => {
+    URL.createObjectURL = vi.fn(() => "blob:x");
+    URL.revokeObjectURL = vi.fn();
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("shows it and sends it only once confirmed, keeping the text typed", async () => {
+    const t = setup();
+    const request = upload(t.client);
+    t.type("draft");
+    expect(paste(t.box(), [png()])).toBe(false);
+    expect(screen.getByRole("dialog", { name: "Send this image?" })).toBeTruthy();
+    expect(request).not.toHaveBeenCalled();
+    await send();
+    expect(t.client.sendMessage).toHaveBeenCalledTimes(1);
+    expect(t.client.sendMessage).toHaveBeenCalledWith("!r", null, expect.objectContaining({ msgtype: "m.image", body: "image.png", url: "mxc://hs/up" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(t.box().value).toBe("draft");
+  });
+
+  it("sends nothing when canceled", () => {
+    const t = setup();
+    const request = upload(t.client);
+    paste(t.box(), [png()]);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("leaves text to the browser, even with a picture of it alongside", () => {
+    const t = setup();
+    expect(paste(t.box(), [], "hello")).toBe(true);
+    expect(paste(t.box(), [png()], "a\tb")).toBe(true);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("takes files copied in a file manager, whose text is only their names", () => {
+    const t = setup();
+    expect(paste(t.box(), [png("a.png"), png("b.png")], "a.png\nb.png")).toBe(false);
+    expect(screen.getByRole("dialog", { name: "Send these 2 images?" })).toBeTruthy();
+  });
+
+  it("drops a slow clipboard read once something else was pasted", async () => {
+    const t = setup();
+    let finish!: (items: unknown) => void;
+    await pasteFromMenu(() => new Promise((resolve) => (finish = resolve)));
+    paste(t.box(), [png("newer.png")]);
+    await act(async () => finish([{ types: ["image/png"], getType: async (type: string) => new Blob(["x"], { type }) }]));
+    expect(screen.getByAltText("newer.png")).toBeTruthy();
+    expect(screen.queryByAltText("image.png")).toBeNull();
+  });
+
+  it("after a failed upload, sends again only what wasn't sent", async () => {
+    const t = setup();
+    const request = upload(t.client);
+    request.mockResolvedValueOnce({ content_uri: "mxc://hs/a" }).mockRejectedValueOnce(new Error("offline"));
+    paste(t.box(), [png("a.png"), png("b.png")]);
+    await send();
+    expect(within(screen.getByRole("dialog")).getByRole("alert").textContent).toMatch(/b\.png: offline/);
+    await send();
+    expect(t.client.sendMessage.mock.calls.map((c) => c[2].body)).toEqual(["a.png", "b.png"]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("won't mix a file into an edit", () => {
+    const t = setup();
+    t.rerender({ editing: new MatrixEvent({ type: "m.room.message", content: { msgtype: "m.text", body: "hi" }, sender: ME, event_id: "$e", room_id: "!r" }) });
+    expect(paste(t.box(), [png()])).toBe(false);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toMatch(/edit/);
+  });
+
+  async function pasteFromMenu(read: () => Promise<unknown>) {
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { read } });
+    fireEvent.click(screen.getByRole("button", { name: "Attach" }));
+    await act(async () => void fireEvent.click(screen.getByRole("menuitem", { name: "Paste image" })));
+  }
+
+  it("pastes from the + menu, for phones that don't offer it in the text box", async () => {
+    setup();
+    await pasteFromMenu(async () => [{ types: ["text/html", "image/png"], getType: async (type: string) => new Blob(["x"], { type }) }]);
+    expect(screen.getByRole("dialog", { name: "Send this image?" })).toBeTruthy();
+    expect(screen.getByAltText("image.png")).toBeTruthy();
+  });
+
+  it("says so when there's no image, or the clipboard can't be read", async () => {
+    setup();
+    await pasteFromMenu(async () => [{ types: ["text/plain"] }]);
+    expect(screen.getByRole("alert").textContent).toMatch(/no image/);
+    await pasteFromMenu(async () => Promise.reject(new Error("denied")));
+    expect(screen.getByRole("alert").textContent).toMatch(/Couldn't read the clipboard/);
+  });
+
+  it("isn't in the menu where the browser can't read the clipboard", () => {
+    setup();
+    fireEvent.click(screen.getByRole("button", { name: "Attach" }));
+    expect(screen.queryByRole("menuitem", { name: "Paste image" })).toBeNull();
   });
 });
 

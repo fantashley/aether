@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ChangeEvent, type KeyboardEvent, type SyntheticEvent } from "react";
+import { useEffect, useId, useRef, useState, type ChangeEvent, type ClipboardEvent, type KeyboardEvent, type SyntheticEvent } from "react";
 import { EmojiPicker } from "./EmojiPicker";
 import { roomDisplayName, useRoomNames } from "../matrix/roomName";
 import { insertQuote } from "../matrix/quote";
@@ -18,6 +18,8 @@ import { useNavigate } from "./navigate";
 import { LeaveDialog } from "./LeaveDialog";
 import { ContextMenu } from "./ContextMenu";
 import { CreatePollDialog } from "./CreatePollDialog";
+import { SendFilesDialog } from "./SendFilesDialog";
+import { canReadClipboard, clipboardImages, pastedFiles } from "../matrix/pasted";
 
 interface Props {
   room: Room;
@@ -60,6 +62,12 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
   const [attachMenu, setAttachMenu] = useState<{ x: number; y: number; keepFocus: boolean } | null>(null);
   const pointer = useRef<string>("mouse");
   const [creatingPoll, setCreatingPoll] = useState(false);
+  // Pasted files, shown before they're sent.
+  const [pasted, setPasted] = useState<File[] | null>(null);
+  const [pasteBusy, setPasteBusy] = useState(false);
+  const [pasteError, setPasteError] = useState<string | null>(null);
+  // Counts what's been picked to send, so a clipboard read that finishes after a newer pick is dropped.
+  const picks = useRef(0);
   const typingSent = useRef(0);
   const emojiButton = useRef<HTMLButtonElement>(null);
   const [emojiOpen, setEmojiOpen] = useState(false);
@@ -548,7 +556,70 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
     const f = e.target.files?.[0];
     e.target.value = "";
     if (!f) return;
+    picks.current++;
     setError(null);
+    const problem = await sendFile(f, true);
+    if (problem) setError(problem);
+  }
+
+  /** Ask before sending pasted files: a paste is easily a mistake, and may hold something unexpected. */
+  function offerFiles(files: File[]) {
+    picks.current++;
+    setError(null);
+    setPasteError(null);
+    setPasted(files);
+  }
+
+  function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
+    const files = pastedFiles(e.clipboardData);
+    if (!files.length) return; // text: the browser pastes it
+    e.preventDefault();
+    if (editing) return setError("Save or cancel your edit before pasting a file.");
+    if (uploading) return setError("Wait for the upload to finish before pasting another file.");
+    offerFiles(files);
+  }
+
+  /** Paste from the + menu: iPhones don't offer Paste in a text box when only an image is copied (#217). */
+  async function pasteImage() {
+    setError(null);
+    const pick = ++picks.current;
+    let files: File[];
+    try {
+      files = await clipboardImages();
+      if (pick !== picks.current) return;
+    } catch {
+      if (pick !== picks.current) return;
+      return setError("Couldn't read the clipboard. Your browser may need you to allow pasting.");
+    }
+    if (files.length) offerFiles(files);
+    else setError("There's no image on the clipboard.");
+  }
+
+  async function sendPasted(files: File[]) {
+    setPasteBusy(true);
+    setPasteError(null);
+    for (const [i, f] of files.entries()) {
+      // Only the first is the reply.
+      const problem = await sendFile(f, i === 0);
+      if (problem) {
+        // Those already sent aren't sent again.
+        setPasted(files.slice(i));
+        setPasteError(problem);
+        setPasteBusy(false);
+        return;
+      }
+    }
+    setPasteBusy(false);
+    closePasted();
+  }
+
+  function closePasted() {
+    setPasted(null);
+    input.current?.focus();
+  }
+
+  /** Upload a file and send it; what went wrong if it couldn't be uploaded. */
+  async function sendFile(f: File, asReply: boolean): Promise<string | null> {
     setUploading(f.name);
     try {
       // Nothing goes to the media repository in the clear from an encrypted
@@ -574,10 +645,15 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
       }
       // A file mentions no one (its name might be someone's).
       content = { ...content, "m.mentions": { user_ids: [] } } as RoomMessageEventContent;
-      await client.sendMessage(room.roomId, threadId ?? null, withReply(content));
-      onCancelReply();
+      try {
+        await client.sendMessage(room.roomId, threadId ?? null, asReply ? withReply(content) : content);
+      } catch {
+        // Uploaded, but not sent: it stays in the timeline with a "Not sent" retry control.
+      }
+      if (asReply) onCancelReply();
+      return null;
     } catch (err) {
-      setError(`Couldn't upload ${f.name}: ${(err as Error).message}`);
+      return `Couldn't upload ${f.name}: ${(err as Error).message}`;
     } finally {
       setUploading(null);
     }
@@ -706,8 +782,18 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
             onClose={() => setAttachMenu(null)}
             items={[
               { label: "Upload a file", onSelect: () => file.current?.click() },
+              ...(canReadClipboard() ? [{ label: "Paste image", onSelect: () => void pasteImage() }] : []),
               { label: "Poll", onSelect: () => setCreatingPoll(true) },
             ]}
+          />
+        )}
+        {pasted && (
+          <SendFilesDialog
+            files={pasted}
+            busy={pasteBusy}
+            error={pasteError}
+            onCancel={closePasted}
+            onSend={() => void sendPasted(pasted)}
           />
         )}
         {creatingPoll && (
@@ -726,6 +812,7 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
           value={text}
           onChange={onChange}
           onKeyDown={onKeyDown}
+          onPaste={onPaste}
           onSelect={(e: SyntheticEvent<HTMLTextAreaElement>) => {
             const el = e.currentTarget;
             selection.current = { start: el.selectionStart, end: el.selectionEnd };
