@@ -1,6 +1,8 @@
 /* ==== shared message pieces ============================================== */
 
 .msg { position: relative; }
+/* Only once sending has taken a while (Message.tsx). */
+.msg { transition: opacity 0.2s ease-out; }
 .msg.sending { opacity: 0.6; }
 .msg-sender { font-family: var(--font-display); font-weight: 650; color: var(--sender-c); }
 /* The sender's name and avatar open their details: buttons that look as before. */
@@ -211,9 +213,6 @@ button.msg-file:disabled { cursor: progress; }
 /* ==== Bubbles ============================================================ */
 
 [data-layout="bubbles"] .msg { display: flex; align-items: flex-end; gap: 9px; margin-top: 12px; }
-/* Read receipts: a row of their own at the timeline's right edge (#212). */
-[data-layout="bubbles"] .msg { flex-wrap: wrap; row-gap: 2px; }
-[data-layout="bubbles"] .msg > .read-receipts { flex: 1 0 100%; margin-top: 0; }
 [data-layout="bubbles"] .msg.cont { margin-top: 3px; }
 [data-layout="bubbles"] .msg-gutter { width: 36px; flex: none; }
 [data-layout="bubbles"] .msg.cont .msg-gutter-time { display: none; }
@@ -268,7 +267,6 @@ button.msg-file:disabled { cursor: progress; }
 [data-layout="cards"] .msg-gutter { padding-top: 2px; }
 [data-layout="cards"] .msg-gutter-time { display: block; text-align: right; padding-top: 0.25em; font-size: 0.7em; }
 [data-layout="cards"] .msg-main { min-width: 0; }
-[data-layout="cards"] .msg > .read-receipts { grid-column: 1 / -1; }
 [data-layout="cards"] .msg-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 1px; }
 [data-layout="cards"] .msg-head .msg-sender { font-size: 1em; }
 [data-layout="cards"] .msg-image { max-width: min(100%, 420px); }
@@ -284,6 +282,8 @@ button.msg-file:disabled { cursor: progress; }
 }
 [data-layout="compact"] .msg:hover { background: color-mix(in srgb, var(--surface) 70%, transparent); }
 [data-layout="compact"] .msg:not(.cont) { margin-top: 4px; }
+/* Its rows reach 8px into the margin. */
+[data-layout="compact"] .msg > .read-receipts { width: calc(var(--seen-width) - 8px); }
 [data-layout="compact"] .msg-gutter { display: none; }
 [data-layout="compact"] .msg-main { display: contents; }
 [data-layout="compact"] .msg-compact-time { display: block; grid-column: 1; grid-row: 1; text-align: right; }
@@ -291,9 +291,9 @@ button.msg-file:disabled { cursor: progress; }
 [data-layout="compact"] .msg.cont:hover .msg-compact-time { visibility: visible; }
 [data-layout="compact"] .msg-head { grid-column: 2; grid-row: 1; min-width: 0; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 [data-layout="compact"] .msg-head .msg-time { display: none; }
-[data-layout="compact"] .msg-bubble, [data-layout="compact"] .msg-reactions, [data-layout="compact"] .msg-failed, [data-layout="compact"] .thread-summary, [data-layout="compact"] .read-receipts { grid-column: 3; min-width: 0; }
+[data-layout="compact"] .msg-bubble, [data-layout="compact"] .msg-reactions, [data-layout="compact"] .msg-failed, [data-layout="compact"] .thread-summary { grid-column: 3; min-width: 0; }
 [data-layout="compact"] .msg-bubble { grid-row: 1; }
-[data-layout="compact"] .msg-image { max-width: 280px; margin: 4px 0; }
+[data-layout="compact"] .msg-image { max-width: min(100%, 280px); min-width: min(100%, 120px); margin: 4px 0; }
 /* The toolbar, over the row above, stays within the text column: never
    over that row's time or sender (which opens their details). Columns in
    ch follow the text size. Padding 8px, two 12px gaps, and the toolbar's
@@ -368,16 +368,24 @@ button.msg-file:disabled { cursor: progress; }
 .context-menu .pinned-text { max-width: 320px; display: inline-block; }
 
 /* ---- read receipts ------------------------------------------------------ */
-.read-receipts { position: relative; display: flex; justify-content: flex-end; align-self: stretch; margin-top: 2px; }
+/* In the timeline's right margin (--seen-width), level with the message's
+   last line, so they take no height and cover nothing. */
+.read-receipts { position: absolute; left: 100%; bottom: 0; width: var(--seen-width); display: flex; justify-content: flex-end; }
 .read-receipts-faces {
   display: inline-flex; align-items: center; padding: 1px 2px; border: 0; border-radius: 999px;
   background: none; color: var(--text-muted); font: inherit; font-size: 11px; cursor: pointer;
 }
-.read-receipts-faces > .avatar + .avatar { margin-left: -4px; }
+.read-receipts-faces > .avatar + .avatar { margin-left: -9px; }
 .read-receipts-faces > .avatar { box-shadow: 0 0 0 1.5px var(--bg); }
 .read-receipts-faces:hover, .read-receipts-faces[aria-expanded="true"] { background: var(--surface-hover); }
 .read-receipts-faces:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.read-receipts-more { margin-left: 4px; }
+.read-receipts-more { margin-left: 2px; font-size: 10px; letter-spacing: -0.02em; }
+@media (max-width: 760px) {
+  .read-receipts-faces { padding: 1px 0; }
+  .read-receipts-faces > .avatar + .avatar { margin-left: -12px; }
+  /* No room: the list, a tap away, has everyone. */
+  .read-receipts-more { display: none; }
+}
 .read-receipts-list {
   position: fixed; z-index: 40;
   min-width: 220px; max-width: min(320px, 80vw); max-height: 260px; overflow-y: auto;
