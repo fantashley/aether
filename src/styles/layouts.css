@@ -45,6 +45,21 @@ button.msg-sender:not(:disabled):hover { text-decoration: underline; }
 .rich code { font-family: var(--font-code, ui-monospace, monospace); font-size: 0.88em; padding: 0.1em 0.35em; border-radius: 5px; background: color-mix(in srgb, var(--text) 10%, transparent); }
 .rich pre { margin: 0.4em 0; padding: 0.7em 0.9em; overflow-x: auto; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--text) 8%, transparent); }
 .rich pre code { padding: 0; background: none; }
+/* Its Copy button (`button`: a message can give something else its class, but can't hold a button): shown on hover or focus; always where there's no hover. */
+.code-block { position: relative; }
+button.code-copy {
+  position: absolute; top: 5px; right: 5px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 6px;
+  font: inherit; font-size: 12px; line-height: 1.4; color: var(--text); background: var(--surface); cursor: pointer;
+  -webkit-user-select: none; user-select: none;
+}
+button.code-copy:hover { background: var(--surface-hover); }
+.spoiler:not(.revealed) button.code-copy { visibility: hidden; }
+@media (hover: hover) {
+  button.code-copy { opacity: 0; transition: opacity 100ms ease-out; }
+  .code-block:hover button.code-copy, button.code-copy:focus-visible { opacity: 1; }
+}
+/* Room for it past the end of a long line. */
+@media (hover: none) { .code-block pre { padding-right: 5em; } }
 /* A mention of a person (a matrix.to link to them) shows as a pill. */
 .rich a[href^="https://matrix.to/#/@"], .rich a[href^="https://matrix.to/#/%40"] {
   display: inline-block; padding: 0 0.45em; border-radius: 999px;
