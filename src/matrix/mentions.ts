@@ -54,6 +54,24 @@ export function caretInCode(text: string, at: number): boolean {
 }
 
 /**
+ * Whether `part`, at `at`, is only text to Markdown: not in code, in a
+ * link's address, or itself some of the syntax (so that anything put in its
+ * place leaves the rest as it was).
+ */
+export function showsAsText(text: string, at: number, part: string): boolean {
+  if (at < 0 || text.slice(at, at + part.length) !== part) return false;
+  const marked = text.slice(0, at) + CARET + text.slice(at + part.length);
+  const html = renderMarkdown(marked);
+  if (html.split(CARET).length !== 2 || html.replace(CARET, () => escapeHtml(part)) !== renderMarkdown(text)) return false;
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (n.nodeValue?.includes(CARET)) return !n.parentElement?.closest("code, pre");
+  }
+  return false;
+}
+
+/**
  * Whether something typed at `at` would be in code once an inline code span
  * still being typed is closed: `echo :tada before its last backtick.
  */

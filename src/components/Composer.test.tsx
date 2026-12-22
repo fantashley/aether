@@ -499,3 +499,126 @@ describe("dropping files on the conversation", () => {
     expect(screen.getByRole("alert").textContent).toMatch(/edit/);
   });
 });
+
+describe("emoticons (#236)", () => {
+  const T = "insertText";
+  const put = (t: ReturnType<typeof setup>, value: string, inputType: string, at = value.length) => fireEvent.input(t.box(), { target: { value, selectionStart: at, selectionEnd: at }, inputType });
+  // One key at a time, as typed at `at`.
+  const type = (t: ReturnType<typeof setup>, keys: string, at = t.box().value.length) => {
+    t.box().setSelectionRange(at, at);
+    fireEvent.keyDown(t.box(), { key: "a" });
+    for (const k of keys) {
+      const { value, selectionStart: c } = t.box();
+      put(t, value.slice(0, c) + k + value.slice(c), T, c + 1);
+    }
+  };
+  const enter = (t: ReturnType<typeof setup>) => act(async () => void fireEvent.keyDown(t.box(), { key: "Enter" }));
+  const sent = (t: ReturnType<typeof setup>) => (t.client.sendMessage as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[2];
+
+  it("turns one into its emoji at the space after it, and back at Backspace", async () => {
+    const t = setup();
+    type(t, "hi :P");
+    expect(t.box().value).toBe("hi :P");
+    type(t, " ");
+    expect(t.box().value).toBe("hi 😛 ");
+    put(t, "hi 😛", "deleteContentBackward");
+    expect(t.box().value).toBe("hi :P ");
+    // Brought back on purpose: it's sent as typed.
+    await enter(t);
+    expect(sent(t).body).toBe("hi :P");
+  });
+
+  it("deletes the space some other way without bringing it back", () => {
+    const t = setup();
+    type(t, "hi :P ");
+    t.box().setSelectionRange(5, 5);
+    fireEvent.keyDown(t.box(), { key: "Delete" });
+    put(t, "hi 😛", "deleteContentForward", 5);
+    expect(t.box().value).toBe("hi 😛");
+  });
+
+  it("turns one in the middle of the text", () => {
+    const t = setup();
+    type(t, "hi there");
+    type(t, ":) ", 3);
+    expect(t.box().value).toBe("hi 🙂 there");
+    expect(t.box().selectionStart).toBe("hi 🙂 ".length);
+  });
+
+  it("turns one typed at the end when you send, or save an edit", async () => {
+    const t = setup();
+    type(t, "hello :)");
+    await enter(t);
+    expect(sent(t).body).toBe("hello 🙂");
+    expect(t.box().value).toBe("");
+    t.rerender(original("fine"));
+    type(t, " :D");
+    await enter(t);
+    expect(sent(t)["m.new_content"].body).toBe("fine 😄");
+  });
+
+  it("leaves what was already in an edited message alone", async () => {
+    const t = setup();
+    t.rerender(original("fine :)"));
+    type(t, " ");
+    expect(t.box().value).toBe("fine :) ");
+    await enter(t);
+    expect(t.client.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("still turns it when you've changed something before it", async () => {
+    const t = setup();
+    type(t, "see you :)");
+    type(t, "Hey, ", 0);
+    await enter(t);
+    expect(sent(t).body).toBe("Hey, see you 🙂");
+  });
+
+  it("also when it was the whole text, or with a space typed after it then", async () => {
+    const t = setup();
+    type(t, ":)");
+    type(t, "Hi ", 0);
+    await enter(t);
+    expect(sent(t).body).toBe("Hi 🙂");
+    type(t, "see you :)");
+    type(t, "Hey, ", 0);
+    type(t, " ");
+    expect(t.box().value).toBe("Hey, see you 🙂 ");
+  });
+
+  it("forgets what was typed in an edit once it's canceled", async () => {
+    const t = setup();
+    const message = original("fine :)");
+    t.rerender(message);
+    put(t, "fine :", "deleteContentBackward");
+    type(t, ")");
+    t.rerender(null);
+    t.rerender(message);
+    await enter(t);
+    expect(t.client.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("doesn't take a message with the same text as your draft for one you typed", async () => {
+    const t = setup();
+    type(t, "fine :)");
+    t.rerender(original("fine :)"));
+    await enter(t);
+    expect(t.client.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("leaves pasted text alone, also with a space after it, and when sent", async () => {
+    const t = setup();
+    put(t, "see you :)", "insertFromPaste");
+    type(t, " ");
+    expect(t.box().value).toBe("see you :) ");
+    put(t, "see you :)", "deleteContentBackward");
+    await enter(t);
+    expect(sent(t).body).toBe("see you :)");
+    // A paste over everything that happens to add one space.
+    type(t, "Al :)");
+    t.box().setSelectionRange(0, 5);
+    fireEvent.keyDown(t.box(), { key: "v", ctrlKey: true });
+    put(t, "Al :) ", "insertFromPaste");
+    expect(t.box().value).toBe("Al :) ");
+  });
+});
