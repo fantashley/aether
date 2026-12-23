@@ -175,6 +175,8 @@ describe("verifying with another device", () => {
     );
     await act(tick);
     expect(req.raw.cancel).not.toHaveBeenCalled();
+    // It opened by itself: the keyboard is its own, though no button of it is pressed by a key on its way.
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Verify this device");
     act(() => s.dismiss());
     expect(req.raw.cancel).toHaveBeenCalled();
     cleanup();

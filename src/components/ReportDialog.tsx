@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { KnownMembership, type MatrixClient, type MatrixEvent, type Room } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
 import { setIgnored } from "../matrix/ignore";
+import { useModal } from "./useModal";
 
 /** A message to report, as it was shown when Report was chosen. */
 export interface Reported {
@@ -100,40 +101,7 @@ export function ReportDialog({ onClose, ...what }: Reported & { onClose(): void 
     }
   }
 
-  // While it's open, focus stays in it, whatever else tries to take it (the
-  // message's menu gives it back to the message as it closes, say).
-  useEffect(() => {
-    const box = dialog.current!;
-    const items = () => [...box.querySelectorAll<HTMLElement>("input, button")];
-    let last: HTMLElement = items()[0];
-    last.focus();
-    const onFocus = (e: FocusEvent) => {
-      const to = e.target as HTMLElement;
-      if (box.contains(to)) last = to;
-      else if (!to.closest?.('[aria-modal="true"]')) (last.isConnected ? last : items()[0]).focus();
-    };
-    // First of all, so Escape closes this and nothing under it (a thread, say).
-    const onKey = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-      } else if (e.key === "Tab") {
-        const all = items();
-        const i = all.indexOf(document.activeElement as HTMLElement);
-        e.preventDefault();
-        all[(i < 0 ? 0 : i + (e.shiftKey ? -1 : 1) + all.length) % all.length].focus();
-      }
-    };
-    document.addEventListener("focusin", onFocus);
-    window.addEventListener("keydown", onKey, true);
-    return () => {
-      document.removeEventListener("focusin", onFocus);
-      window.removeEventListener("keydown", onKey, true);
-      if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
-    };
-  }, [onClose, returnFocus]);
+  useModal(dialog, onClose, returnFocus);
   // What had focus goes once it's sent, and once they're ignored.
   useEffect(() => {
     if (state === "sent") dialog.current?.querySelector<HTMLElement>("[data-close]")?.focus();

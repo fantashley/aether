@@ -81,6 +81,14 @@ export const browserAdapter: SignInAdapter = {
 /** No redirects for anything that carries a token or code: a redirect could take it elsewhere. */
 export const noRedirectFetch: typeof fetch = (input, init) => fetch(input, { ...init, redirect: "error" });
 
+/**
+ * Signing devices out may carry the account's password in its body, which a
+ * redirect could take to another server: refuse to follow one there.
+ */
+export function keepPasswordsHome(send: typeof fetch): typeof fetch {
+  return (input, init) => send(input, urlOf(input).pathname.endsWith("/delete_devices") ? { ...init, redirect: "error" } : init);
+}
+
 export class OAuthSetupError extends Error {}
 
 /**
@@ -126,8 +134,7 @@ function checkMetadata(m: ValidatedAuthMetadata) {
 }
 
 /** The issuer's account page, only if it is HTTPS. */
-function accountUrl(m: ValidatedAuthMetadata): string | undefined {
-  const raw = m.account_management_uri;
+export function httpsAccountUrl(raw: string | undefined): string | undefined {
   if (!raw) return undefined;
   try {
     const url = new URL(raw);
@@ -231,7 +238,7 @@ export async function beginOAuthSignIn(
     redirectUri,
     tokenEndpoint: metadata.token_endpoint,
     revocationEndpoint: metadata.revocation_endpoint,
-    accountUrl: accountUrl(metadata),
+    accountUrl: httpsAccountUrl(metadata.account_management_uri),
     issParameterRequired:
       (metadata as { authorization_response_iss_parameter_supported?: unknown })
         .authorization_response_iss_parameter_supported === true,

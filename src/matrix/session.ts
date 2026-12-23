@@ -1,7 +1,7 @@
 import { AutoDiscovery, ClientEvent, HttpApiEvent, SyncState, createClient, type MatrixClient } from "matrix-js-sdk";
 import type { ValidatedAuthMetadata } from "matrix-js-sdk";
 import { disposeMedia } from "./media";
-import { OAuthSetupError, OAuthTokens, discoverOAuth, haltClient, revokeOAuthSession } from "./oauth";
+import { OAuthSetupError, OAuthTokens, keepPasswordsHome, discoverOAuth, haltClient, revokeOAuthSession } from "./oauth";
 import { cryptoCallbacksFor } from "./verification";
 import { cryptoKeyFor, cryptoPrefix, deviceCryptoBlocked, markStoreOpened, setEncryptionUnavailable } from "./crypto";
 import {
@@ -181,7 +181,7 @@ export async function startClient(
   const client = createClient({
     ...(saved ? { store: saved.store } : {}),
     fetchFn: refuseWhenStale(
-      rememberVersions(tokens?.fetch ?? ((input, init) => fetch(input, init)), secureBaseUrl(session.baseUrl), session.id, {
+      rememberVersions(keepPasswordsHome(tokens?.fetch ?? ((input, init) => fetch(input, init))), secureBaseUrl(session.baseUrl), session.id, {
         // The SDK sets itself up by the first answer (threads, say).
         onNewer: () => !ended && !signal?.aborted && onStartAgain?.("versions"),
         patience: saved ? PATIENCE_MS : undefined,

@@ -242,7 +242,7 @@ export function App({ finishingSignIn }: { finishingSignIn: Promise<Session> | n
 
   return (
     <ClientContext.Provider value={client}>
-      <Shell onSignOut={signOutHere} accountUrl={session.oauth?.accountUrl} />
+      <Shell onSignOut={signOutHere} oauth={session.oauth} />
     </ClientContext.Provider>
   );
 }

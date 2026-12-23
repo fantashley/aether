@@ -60,6 +60,7 @@ CI runs the typecheck, tests and build on every pull request and on main.
 ## What works
 
 - **Signing in:** through the homeserver's OAuth 2.0 API (Matrix Authentication Service, matrix.org), with password and access-token sign-in as fallbacks; homeserver discovery
+- **Your devices:** see where your account is signed in, rename a device, and sign it out (on the account's own site where the server uses OAuth)
 - **Encryption:** end-to-end encrypted rooms; verifying this device with another session or the recovery key; setting up encryption and key backup for a new account; restoring message history from backup
 - **Room list:** grouped into invites, favorites, people, rooms and low priority, with unread badges and a filter. Right-click a room to favorite it, move it to low priority, mark it read, get notified for mentions only, copy its link or leave it. Drag the edge to resize the sidebar.
 - **Timeline:** day dividers, grouping, membership and room changes, scrolling back through history; each person in a 1:1 gets their own color
