@@ -254,13 +254,16 @@ body.resizing { cursor: col-resize; user-select: none; }
   /* Room at the top for the first message's toolbar, which floats above it. */
   /* The right margin holds who has seen each message. */
   --seen-width: 64px;
-  padding: 40px var(--seen-width) 8px 20px;
+  --edge: 20px;
+  padding: 40px var(--seen-width) 8px var(--edge);
   max-width: 980px; width: 100%; margin: 0 auto;
 }
 .timeline-start { color: var(--text-muted); font-family: var(--font-display); font-size: 1.15em; padding: 28px 0 12px; }
 
 .day-divider { display: flex; align-items: center; gap: 12px; margin: 22px 0 10px; color: var(--text-muted); font-size: 12.5px; font-weight: 700; }
 .day-divider::before, .day-divider::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+/* What is centered reaches into the right margin, to be as far from both edges. (A thread's margins are even.) */
+.timeline:not(.thread-timeline) > :is(.day-divider, .state-line) { margin-right: calc(var(--edge) - var(--seen-width)); }
 /* Where the unread messages start. */
 .unread-line { margin: 14px 0 8px; color: var(--accent); }
 .unread-line::before, .unread-line::after { background: currentColor; opacity: 0.55; }
@@ -446,7 +449,7 @@ body.resizing { cursor: col-resize; user-select: none; }
   .head-wide { display: none; }
   .head-narrow { display: inline-grid; }
   .room-head { padding-left: 12px; padding-right: 12px; }
-  .timeline { --seen-width: 36px; padding-left: 12px; }
+  .timeline { --seen-width: 36px; --edge: 12px; }
   .composer-wrap { padding: 0 10px 10px; }
   .composer-note { margin: 0 10px 10px; }
   /* Sideways moves are ours (swipe back); vertical ones still scroll. */
