@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useId, useRef, useState, type ChangeEvent, type ClipboardEvent, type KeyboardEvent, type SyntheticEvent } from "react";
+import { useEffect, useLayoutEffect, useId, useRef, useState, useSyncExternalStore, type ChangeEvent, type ClipboardEvent, type KeyboardEvent, type SyntheticEvent } from "react";
 import { EmojiPicker } from "./EmojiPicker";
 import { loadEmoji, rememberEmoji, savedTone, withSkin, type Emoji } from "../matrix/emoji";
 import { emoticonBefore } from "../matrix/emoticons";
@@ -20,7 +20,9 @@ import { threadIdOf } from "../matrix/threads";
 import { commandHints, commandInfo, escapeMarkdown, FACES, parseCommand, type CommandInfo } from "../matrix/commands";
 import { joinByAddress, parseUserId, StartError } from "../matrix/rooms";
 import { useNavigate } from "./navigate";
-import { keepDraft, keepEdit, takeDraft, takeEdit } from "./drafts";
+import { keepDraft, keepEdit, keepVoice, takeDraft, takeEdit, takeVoice } from "./drafts";
+import { VoiceBar, hushVoices } from "./Voice";
+import { VoiceRecording, canRecordVoice, sendOrTakeBack, voiceContent, type VoiceClip } from "../matrix/voice";
 import { LeaveDialog } from "./LeaveDialog";
 import { ContextMenu } from "./ContextMenu";
 import { CreatePollDialog } from "./CreatePollDialog";
@@ -44,6 +46,8 @@ interface Props {
   /** A person to mention at the caret; a new object each time Mention is pressed. */
   mention?: { userId: string; name: string } | null;
 }
+
+const nothingToFollow = () => () => {};
 
 export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEditLast, quote, threadId, mention }: Props) {
   const client = useClient();
@@ -75,6 +79,11 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
   const [pasteError, setPasteError] = useState<string | null>(null);
   // Counts what's been picked to send, so a clipboard read that finishes after a newer pick is dropped.
   const picks = useRef(0);
+  // A voice message being recorded, or listened to before it's sent: in the
+  // message box's place, except while a message is being edited there.
+  const [newestVoice, setVoice] = useState<VoiceRecording | null>(null);
+  const voiceGone = useSyncExternalStore(newestVoice?.subscribe ?? nothingToFollow, () => newestVoice?.get().step === "gone");
+  const voice = voiceGone ? null : newestVoice;
   const typingSent = useRef(0);
   const emojiButton = useRef<HTMLButtonElement>(null);
   const [emojiOpen, setEmojiOpen] = useState(false);
@@ -175,6 +184,10 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
   // it has. Until then it's still a draft: changing it, or Escape, calls it off.
   const fresh = useFresh(client, room.roomId);
   const incomplete = useIncomplete(client, room.roomId);
+  // A recording's controls go with the message box: it may not go on without them.
+  useEffect(() => {
+    if (incomplete) void voice?.stop();
+  }, [incomplete, voice]);
   const [waiting, setWaiting] = useState<{ text: string; editingId: string | undefined; replyTo: MatrixEvent | null } | null>(null);
   useEffect(() => setWaiting(null), [text, editingId, replyTo]);
   useEffect(() => {
@@ -239,14 +252,23 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
   // app has started its client again by itself (which takes this away).
   const typedNow = useRef({ text, editing });
   typedNow.current = { text, editing };
+  // Known at once, not once rendered: the room may be left before that.
+  const ownVoice = useRef<VoiceRecording | null>(null);
+  const holdVoice = (v: VoiceRecording) => {
+    ownVoice.current = v;
+    setVoice(v);
+  };
   useEffect(() => {
     const kept = takeDraft(client, room.roomId, threadId);
     if (kept) {
       mentions.current = kept.mentions;
       setText(kept.text);
     }
+    const keptVoice = takeVoice(client, room.roomId, threadId);
+    if (keptVoice) holdVoice(keptVoice);
     return () => {
       const now = typedNow.current;
+      if (ownVoice.current) keepVoice(client, room.roomId, threadId, ownVoice.current);
       if (!now.editing) return keepDraft(client, room.roomId, threadId, { text: now.text, mentions: mentions.current });
       // The draft set aside, and the edit, for when that message is edited again.
       keepDraft(client, room.roomId, threadId, { text: draft.current ?? "", mentions: draftMentions.current });
@@ -841,12 +863,24 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
     input.current?.focus();
   }
 
-  /** Upload a file and send it; what went wrong if it couldn't be uploaded. */
-  async function sendFile(f: File, asReply: boolean): Promise<string | null> {
+  function recordVoice() {
+    setError(null);
+    hushVoices();
+    holdVoice(new VoiceRecording());
+  }
+
+  async function sendVoice(v: VoiceRecording) {
+    const sent = await v.send((clip) => sendFile(clip.file, true, { ...clip, txnId: v.txnId }));
+    // Back to typing; not on a touch screen, where that brings up the keyboard.
+    if (sent && !window.matchMedia?.("(pointer: coarse)").matches) requestAnimationFrame(() => input.current?.focus());
+  }
+
+  /** Upload a file and send it, as a voice message if it's one; what went wrong if it couldn't be uploaded. */
+  async function sendFile(f: File, asReply: boolean, clip?: VoiceClip & { txnId: string }): Promise<string | null> {
     setUploading(f.name);
     try {
       // Before the checks below, which must be the last thing before uploading.
-      const { audioOnly, ...shape } = mediaKindOf(f.type) ? await mediaInfo(f) : {};
+      const { audioOnly, ...shape } = !clip && mediaKindOf(f.type) ? await mediaInfo(f) : {};
       if (audioOnly) f = new File([f], f.name, { type: "audio/webm" });
       // Until it has caught up, the room may be encrypted without this device knowing.
       assertFresh(client, room.roomId);
@@ -863,7 +897,9 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
       assertFresh(client, room.roomId);
       const where = encrypt ? { file: await uploadEncryptedFile(client, f) } : { url: await uploadFile(client, f) };
       let content: RoomMessageEventContent;
-      if (f.type.startsWith("image/")) {
+      if (clip) {
+        content = voiceContent(clip, where);
+      } else if (f.type.startsWith("image/")) {
         const dims = await imageSize(f).catch(() => null);
         content = {
           msgtype: MsgType.Image,
@@ -883,10 +919,17 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
       }
       // A file mentions no one (its name might be someone's).
       content = { ...content, "m.mentions": { user_ids: [] } } as RoomMessageEventContent;
-      try {
-        await client.sendMessage(room.roomId, threadId ?? null, asReply ? withReply(content) : content);
-      } catch {
-        // Uploaded, but not sent: it stays in the timeline with a "Not sent" retry control.
+      const message = asReply ? withReply(content) : content;
+      if (clip) {
+        // It stays where it was recorded if it fails, to try again: left in the
+        // timeline as "Not sent", it would be lost when the app starts its client again.
+        if (!(await sendOrTakeBack(client, room, threadId, message, clip.txnId))) return "Couldn't send your voice message. Try again.";
+      } else {
+        try {
+          await client.sendMessage(room.roomId, threadId ?? null, message);
+        } catch {
+          // Uploaded, but not sent: it stays in the timeline with a "Not sent" retry control.
+        }
       }
       if (asReply) onCancelReply();
       return null;
@@ -1004,7 +1047,8 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
       )}
       {uploading && <div className="composer-status">Uploading {uploading}…</div>}
       {error && <div className="composer-status form-error" role="alert">{error}</div>}
-      <div className="composer">
+      {voice && <VoiceBar recording={voice} held={!fresh ? "Catching up…" : uploading ? "Another file is uploading" : null} onSend={() => void sendVoice(voice)} />}
+      <div className="composer" style={voice && !editing ? { display: "none" } : undefined}>
         <button
           ref={attach}
           className="icon-btn"
@@ -1115,6 +1159,11 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
             onPick={insertEmoji}
             onClose={() => setEmojiOpen(false)}
           />
+        )}
+        {!text && !editing && !voice && canRecordVoice() && (
+          <button type="button" className="icon-btn" onClick={recordVoice} disabled={!!uploading} aria-label="Record a voice message" title="Record a voice message">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden><rect x="9" y="3.5" width="6" height="11" rx="3" fill="none" stroke="currentColor" strokeWidth="1.8"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
+          </button>
         )}
         <button
           className={`send-btn ${waiting ? "waiting" : ""}`}
