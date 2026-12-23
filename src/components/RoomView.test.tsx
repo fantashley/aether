@@ -87,14 +87,16 @@ const { lookups, windows, next, released, roomListeners, FakeWindow, msg, lenien
   // arriving (the SDK giving up, its token moving on); "caught-up": the
   // server says nothing follows (its token stays). `hold`: its load waits
   // until released.
-  const next: { forward: MatrixEvent[][] | null | "caught-up"; hold: boolean; live?: MatrixEvent[] } = { forward: [], hold: false };
+  const next: { older: MatrixEvent[][]; holdOlder?: boolean; capped?: number; limit?: number; fill?: MatrixEvent[]; forward: MatrixEvent[][] | null | "caught-up"; hold: boolean; live?: MatrixEvent[] } = { older: [], forward: [], hold: false };
   const released: (() => void)[] = [];
   const roomListeners: unknown[] = [];
   const liveEvents = () => next.live ?? [msg("$live1"), msg("$live2")];
   class FakeWindow {
     events: MatrixEvent[] = [];
     forward: MatrixEvent[][] | null | "caught-up" = [];
+    older: MatrixEvent[][] = next.older.map((p) => [...p]);
     token = 1;
+    pages = 0;
     constructor() {
       windows.push(this);
       // As the SDK's does: a room listener it never removes itself.
@@ -107,7 +109,7 @@ const { lookups, windows, next, released, roomListeners, FakeWindow, msg, lenien
         return Promise.resolve();
       }
       const fill = () => {
-        this.events = [msg(`${id}`), msg(`${id}-next`)];
+        this.events = next.fill ?? [msg(`${id}`), msg(`${id}-next`)];
         this.forward = Array.isArray(next.forward) ? next.forward.map((p) => [...p]) : next.forward;
       };
       if (!next.hold) {
@@ -123,16 +125,28 @@ const { lookups, windows, next, released, roomListeners, FakeWindow, msg, lenien
       return false;
     }
     canPaginate(dir: string) {
-      return dir === "f" && (!Array.isArray(this.forward) || this.forward.length > 0);
+      if (dir !== "f") return this.older.length > 0;
+      return (!Array.isArray(this.forward) || this.forward.length > 0);
     }
     async paginate(dir: string) {
-      if (dir !== "f") return false;
+      this.pages++;
+      if (dir !== "f") {
+        if (!this.older.length) return false;
+        if (next.holdOlder) await new Promise<void>((resolve) => released.push(resolve));
+        this.events = [...this.older.shift()!, ...this.events];
+        // As the SDK's does when full: the newest are dropped, and load back.
+        const over = next.capped ? this.events.splice(next.capped) : [];
+        if (over.length && Array.isArray(this.forward)) this.forward.unshift(over);
+        return true;
+      }
       if (this.forward === null) {
         this.token += 1;
         return false;
       }
       if (this.forward === "caught-up" || !this.forward.length) return false;
-      this.events = [...this.events, ...this.forward.shift()!];
+      this.events = [...this.events, ...this.forward.shift()!].slice(-(next.limit ?? 1000));
+      const over = next.capped ? this.events.splice(0, this.events.length - next.capped) : [];
+      if (over.length) this.older.unshift(over);
       return true;
     }
   }
@@ -819,6 +833,175 @@ describe("the room's pinned messages", () => {
     show();
     await flush();
     expect(screen.getByRole("region", { name: "Pinned messages" }).textContent).toContain("Pinned");
+  });
+});
+
+describe("older messages (#251)", () => {
+  afterEach(() => {
+    next.older = [];
+    next.holdOlder = false;
+    next.fill = undefined;
+    next.limit = undefined;
+    next.capped = undefined;
+  });
+  const touch = (type: string) => {
+    const e = new Event(type, { bubbles: true });
+    return Object.defineProperty(e, "changedTouches", { get: () => [{ identifier: 1, target: e.target }] });
+  };
+  const wait = (ms: number) => act(async () => void (await new Promise((r) => setTimeout(r, ms))));
+
+  it("aren't added while a finger scrolls, but once that has come to rest", async () => {
+    next.older = [[msg("$older1")], [msg("$older2")]];
+    // jsdom lays nothing out, so the room seems short and loads by itself: from the first page on, with a finger down.
+    const proto = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(10_000);
+    show();
+    await wait(0);
+    expect(document.getElementById("evt-$older1")).toBeNull();
+    const row = document.getElementById("evt-$live1")!;
+    const scroller = document.querySelector(".timeline-scroller")!;
+    row.dispatchEvent(touch("touchstart"));
+    proto.mockReturnValue(0);
+    fireEvent.scroll(scroller);
+    await wait(100);
+    expect(screen.getByText("Loading earlier messages…")).toBeTruthy();
+    expect(document.getElementById("evt-$older1")).toBeNull();
+    row.dispatchEvent(touch("touchend"));
+    await wait(50);
+    expect(document.getElementById("evt-$older1")).toBeNull();
+    proto.mockReturnValue(10_000);
+    await wait(300);
+    expect(document.getElementById("evt-$older1")).toBeTruthy();
+    expect(document.getElementById("evt-$older2")).toBeNull();
+    proto.mockRestore();
+  });
+});
+
+describe("paging one way at a time (#251)", () => {
+  afterEach(() => {
+    next.older = [];
+    next.holdOlder = false;
+    next.fill = undefined;
+    next.limit = undefined;
+    next.capped = undefined;
+  });
+  const wait = (ms: number) => act(async () => void (await new Promise((r) => setTimeout(r, ms))));
+  const size = (client: number, scroll: number) => {
+    const el = document.querySelector<HTMLElement>(".timeline-scroller")!;
+    Object.defineProperty(el, "clientHeight", { configurable: true, value: client });
+    Object.defineProperty(el, "scrollHeight", { configurable: true, value: scroll });
+    return el;
+  };
+
+  it("doesn't hold up a jump for the view it replaces", async () => {
+    next.older = [[msg("$older1")]];
+    next.holdOlder = true;
+    const { rerenderWith } = showWith();
+    await wait(0);
+    expect(released).toHaveLength(1);
+    next.older = [];
+    next.fill = [Object.assign(msg("$react"), { getType: () => "m.reaction" })];
+    next.forward = [[msg("$landed")]];
+    rerenderWith({ target: { eventId: "$react", n: 1 } });
+    await wait(50);
+    expect(document.getElementById("evt-$landed")?.classList.contains("jump-target")).toBe(true);
+    await act(async () => released[0]());
+  });
+
+  it("loads older ones that were due once a page of newer ones is done with", async () => {
+    next.older = [[msg("$older1")]];
+    next.forward = null;
+    const { rerenderWith } = showWith();
+    size(500, 10_000).scrollTop = -5000;
+    rerenderWith({ target: { eventId: "$there", n: 1 } });
+    await wait(50);
+    expect(document.getElementById("evt-$there")).toBeTruthy();
+    expect(document.getElementById("evt-$older1")).toBeNull();
+    const el = size(500, 700);
+    el.scrollTop = -200;
+    fireEvent.scroll(el);
+    await wait(50);
+    expect(document.getElementById("evt-$older1")).toBeTruthy();
+  });
+
+  it("loads them too when a full window took in a page at once, with nothing to show for it", async () => {
+    next.older = [[msg("$older1")]];
+    next.forward = [[Object.assign(msg("$react"), { getType: () => "m.reaction" })]];
+    next.limit = 2;
+    const { rerenderWith } = showWith();
+    size(500, 10_000).scrollTop = -5000;
+    rerenderWith({ target: { eventId: "$there", n: 1 } });
+    await wait(50);
+    const el = size(500, 700);
+    el.scrollTop = -200;
+    // Done before React renders again, so it never sees it loading.
+    await act(async () => {
+      el.dispatchEvent(new Event("scroll"));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await wait(50);
+    expect(document.getElementById("evt-$older1")).toBeTruthy();
+  });
+
+  it("doesn't go back and forth by itself when a full window doesn't fill the screen", async () => {
+    next.older = [[msg("$older1"), msg("$older2")]];
+    next.capped = 2;
+    show();
+    await wait(300);
+    const w = windows[windows.length - 1];
+    expect(w.pages).toBe(2);
+    expect(document.getElementById("evt-$live2")).toBeTruthy();
+    // Nor for a scroll nobody made: keeping the place as rows come and go is one.
+    const el = document.querySelector(".timeline-scroller")!;
+    for (let i = 0; i < 3; i++) {
+      fireEvent.scroll(el);
+      await wait(50);
+    }
+    expect(w.pages).toBe(2);
+    // Someone's own still asks for them.
+    fireEvent.wheel(el);
+    fireEvent.scroll(el);
+    await wait(300);
+    expect(w.pages).toBe(4);
+    fireEvent.scroll(el);
+    await wait(50);
+    expect(w.pages).toBe(4);
+  });
+
+  it("shows a new message in an empty room while older ones are held back", async () => {
+    next.live = [];
+    next.older = [[msg("$older1")]];
+    next.holdOlder = true;
+    show();
+    await wait(0);
+    const w = windows[windows.length - 1];
+    const finger = (type: string) => {
+      const e = new Event(type, { bubbles: true });
+      return Object.defineProperty(e, "changedTouches", { get: () => [{ identifier: 1, target: e.target }] });
+    };
+    const el = document.querySelector(".timeline-scroller")!;
+    el.dispatchEvent(finger("touchstart"));
+    const arrives = (e: MatrixEvent, liveEvent = true) => act(async () => void (client as unknown as EventEmitter).emit("Room.timeline", e, room, false, false, { liveEvent }));
+    const fresh = msg("$new");
+    w.events = [fresh];
+    await arrives(fresh);
+    await wait(50);
+    expect(document.getElementById("evt-$new")).toBeTruthy();
+    await act(async () => released[0]());
+    // The older ones were kept from before a gap: the SDK says nothing of them.
+    // And these came in late, for history that was on screen before.
+    const late = msg("$late");
+    await arrives(late, false);
+    const another = msg("$new2");
+    w.events = [late, ...w.events, another];
+    await arrives(another);
+    await wait(50);
+    expect(document.getElementById("evt-$new2")).toBeTruthy();
+    expect(document.getElementById("evt-$new")).toBeTruthy();
+    expect(document.getElementById("evt-$older1")).toBeNull();
+    expect(document.getElementById("evt-$late")).toBeNull();
+    el.dispatchEvent(finger("touchend"));
+    await wait(300);
+    expect(document.getElementById("evt-$older1")).toBeTruthy();
   });
 });
 
