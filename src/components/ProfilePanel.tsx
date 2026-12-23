@@ -3,13 +3,14 @@ import { useClient } from "../matrix/hooks";
 import { MAX_DISPLAY_NAME, refreshProfile, removeProfilePicture, saveDisplayName, saveProfilePicture, useOwnProfile } from "../matrix/profile";
 import { SettingsError } from "../matrix/roomSettings";
 import { Avatar } from "./Avatar";
+import { Devices } from "./Devices";
 
 function describe(err: unknown, what: string): string {
   return err instanceof SettingsError ? err.message : `Couldn't ${what}: ${(err as Error).message || "unknown error"}`;
 }
 
-/** Your profile: the name and picture everyone sees for you. */
-export function ProfilePanel({ onClose }: { onClose(): void }) {
+/** Your profile: the name and picture everyone sees for you, and the devices signed in as you. */
+export function ProfilePanel({ onClose, oauth }: { onClose(): void; oauth?: { accountUrl?: string } }) {
   const client = useClient();
   const me = client.getUserId()!;
   const profile = useOwnProfile(client);
@@ -30,7 +31,8 @@ export function ProfilePanel({ onClose }: { onClose(): void }) {
   useEffect(() => {
     panel.current?.focus();
     void refreshProfile(client);
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && close.current();
+    // Not while a dialog is open over it: Escape is that one's.
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && !document.querySelector('[aria-modal="true"]') && close.current();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- on opening only
@@ -163,6 +165,8 @@ export function ProfilePanel({ onClose }: { onClose(): void }) {
             </p>
           )}
         </form>
+
+        <Devices oauth={oauth} />
       </aside>
     </>
   );

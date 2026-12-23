@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "events";
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { uploadFile } from "../matrix/media";
-import type { MatrixClient } from "matrix-js-sdk";
+import { MatrixClient } from "matrix-js-sdk";
 import { ClientContext } from "../matrix/hooks";
 import { ProfilePanel } from "./ProfilePanel";
 import { useOwnProfile } from "../matrix/profile";
@@ -14,12 +14,18 @@ afterEach(cleanup);
 function show(opts: { setDisplayName?: () => Promise<unknown>; avatar?: string } = {}) {
   const client = Object.assign(new EventEmitter(), {
     getUserId: () => "@me:hs",
+    getSafeUserId: () => "@me:hs",
+    getDeviceId: () => "OWN",
+    getCrypto: () => undefined,
+    getDevices: async () => ({ devices: [] }),
+    getHomeserverUrl: () => "https://hs",
     getUser: () => null,
     getProfileInfo: vi.fn(async () => ({ displayname: "Ash", avatar_url: opts.avatar })),
     setDisplayName: vi.fn(opts.setDisplayName ?? (async () => ({}))),
     setAvatarUrl: vi.fn(async () => ({})),
     mxcUrlToHttp: () => null,
   });
+  vi.spyOn(MatrixClient.prototype, "getAuthMetadata").mockRejectedValue(new Error("404"));
   const onClose = vi.fn();
   const ui = (close: () => void) => (
     <ClientContext.Provider value={client as unknown as MatrixClient}>
@@ -34,6 +40,18 @@ const settle = () => act(async () => {});
 const nameBox = () => screen.getByRole("textbox", { name: "Display name" }) as HTMLInputElement;
 
 describe("the profile drawer", () => {
+  it("closes on Escape, but not from under a dialog", async () => {
+    const { onClose } = show();
+    await settle();
+    const over = document.body.appendChild(document.createElement("div"));
+    over.setAttribute("aria-modal", "true");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+    over.remove();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   it("shows your name and ID, and saves a new name", async () => {
     const { client } = show();
     await settle();
@@ -144,7 +162,7 @@ describe("the profile drawer, while things change around it", () => {
 
   it("reads your profile afresh each time it opens, though the account bar keeps showing it", async () => {
     const client = Object.assign(new EventEmitter(), {
-      getUserId: () => "@me:hs",
+      getUserId: () => "@me:hs", getSafeUserId: () => "@me:hs", getDeviceId: () => "OWN", getCrypto: () => undefined, getDevices: async () => ({ devices: [] }), getHomeserverUrl: () => "https://hs",
       getUser: () => null,
       getProfileInfo: vi.fn(async () => ({ displayname: "Ash" })),
       mxcUrlToHttp: () => null,

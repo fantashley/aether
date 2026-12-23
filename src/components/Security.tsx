@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import type { MatrixClient } from "matrix-js-sdk";
 import { useDeviceTrust } from "../matrix/verification";
 import { securityFor, type Dialog } from "../matrix/security";
+import { useModal } from "./useModal";
 import { SetupBanner, SetupDialog, useSetupStatus } from "./Setup";
 
 // This device's place in the account's encryption: a banner while it isn't
@@ -92,8 +93,13 @@ function VerifyDialog({
   security: ReturnType<typeof securityFor>;
 }) {
   const finished = dialog.step === "done" || dialog.step === "recovered";
+  const box = useRef<HTMLDivElement>(null);
+  // Another device can open this, over whatever is being done here: the
+  // keyboard is this dialog's then. Escape doesn't end a verification.
+  const [before] = useState(() => document.activeElement as HTMLElement | null);
+  useModal(box, null, before, "dialog");
   return (
-    <div className="dialog-backdrop" role="dialog" aria-modal="true" aria-label="Verify this device">
+    <div ref={box} tabIndex={-1} className="dialog-backdrop" role="dialog" aria-modal="true" aria-label="Verify this device">
       <div className="dialog">
         <h2>Verify this device</h2>
         <Step dialog={dialog} recovery={recovery} security={security} />

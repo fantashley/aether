@@ -23,7 +23,7 @@ import { QuickSwitcher, useSwitcherShortcut } from "./QuickSwitcher";
 
 const LAST_ROOM_KEY = "aether.lastRoom";
 
-export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl?: string }) {
+export function Shell({ onSignOut, oauth }: { onSignOut(): void; oauth?: { accountUrl?: string } }) {
   const client = useClient();
   const sync = useSyncState(client);
   const opened = useOpened(client);
@@ -99,7 +99,7 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
         onOpenNotifications={() => setDrawer("notifications")}
         onOpenProfile={() => setDrawer("profile")}
         onSignOut={onSignOut}
-        accountUrl={accountUrl}
+        accountUrl={oauth?.accountUrl}
       />
       <SidebarResizer width={sidebarWidth} max={sidebarMax} onResize={setSidebarWidth} />
       <main className="stage" {...swipe.handlers} style={swipe.style}>
@@ -122,7 +122,7 @@ export function Shell({ onSignOut, accountUrl }: { onSignOut(): void; accountUrl
       </main>
       {drawer === "appearance" && <AppearancePanel onClose={closeDrawer} />}
       {drawer === "notifications" && <NotificationsPanel onClose={closeDrawer} />}
-      {drawer === "profile" && <ProfilePanel onClose={closeDrawer} />}
+      {drawer === "profile" && <ProfilePanel onClose={closeDrawer} oauth={oauth} />}
       {switching && <QuickSwitcher onOpen={(id) => navigate({ roomId: id })} onClose={() => setSwitching(false)} />}
     </div>
     </div>
