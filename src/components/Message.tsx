@@ -4,6 +4,8 @@ import type { Reader } from "../matrix/receipts";
 import { EmojiPicker } from "./EmojiPicker";
 import { copyCode, withCopyButtons } from "./codeBlocks";
 import { MediaBody } from "./MediaBody";
+import { VoiceBody } from "./Voice";
+import { isVoice, voiceDetails } from "../matrix/voice";
 import { mediaKindOf } from "../matrix/playable";
 import { useLongPress } from "./useLongPress";
 import { hapticTap } from "./haptics";
@@ -1174,6 +1176,7 @@ function PlayableBody({ content }: { content: Record<string, unknown> }) {
   const kind = content.msgtype === MsgType.Video ? "video" : content.msgtype === MsgType.Audio ? "audio" : mediaKindOf(info.mimetype);
   const file = <FileBody content={content} />;
   if (!kind || !source) return file;
+  if (isVoice(content)) return <VoiceBody source={source} {...voiceDetails(content)} download={(compact) => <FileBody content={content} compact={compact} />} />;
   const hasStill = kind === "video" && (typeof info.thumbnail_url === "string" || !!info.thumbnail_file);
   const still = hasStill ? previewOf(content, source) : null;
   return (
@@ -1198,7 +1201,8 @@ function sizeOf(info: Record<string, unknown>): string {
   return ` (${(bytes / 1024 / 1024).toFixed(bytes > 10_485_760 ? 0 : 1)} MB)`;
 }
 
-function FileBody({ content }: { content: Record<string, unknown> }) {
+/** `compact`: an icon alone, beside a voice message. */
+function FileBody({ content, compact = false }: { content: Record<string, unknown>; compact?: boolean }) {
   const client = useClient();
   const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
   const size = sizeOf(infoOf(content));
@@ -1217,6 +1221,14 @@ function FileBody({ content }: { content: Record<string, unknown> }) {
     }
   }
 
+  if (compact) {
+    const label = state === "busy" ? "Downloading…" : state === "failed" ? "Download failed. Try again" : "Download";
+    return (
+      <button type="button" className={`icon-btn ${state === "failed" ? "form-error" : ""}`} onClick={download} disabled={state === "busy"} aria-label={label} title={label}>
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d="M12 4.5v10M7.5 10.5 12 15l4.5-4.5M5.5 19h13" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>
+      </button>
+    );
+  }
   return (
     <button type="button" className="msg-file" onClick={download} disabled={state === "busy"}>
       <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden><path d="M7 3h7l5 5v13H7zM14 3v5h5" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round"/></svg>

@@ -1,3 +1,4 @@
+import { isVoice } from "./voice";
 import DOMPurify from "dompurify";
 import { EventStatus, EventType, MsgType, RelationType, type MatrixEvent, type Room } from "matrix-js-sdk";
 import { threadEchoes } from "./threadEchoes";
@@ -96,7 +97,7 @@ export function previewText(event: MatrixEvent | undefined): string {
     case MsgType.Video:
       return "Video";
     case MsgType.Audio:
-      return "Audio";
+      return isVoice(content) ? "Voice message" : "Audio";
     case MsgType.File:
       return `File: ${text(content.body)}`;
   }
