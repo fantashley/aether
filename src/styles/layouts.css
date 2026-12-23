@@ -255,7 +255,8 @@ audio.msg-player { width: 320px; }
 [data-layout="bubbles"] .msg:not(.own) .msg-main { align-self: flex-start; }
 [data-layout="bubbles"] .msg.cont .msg-gutter-time { display: none; }
 [data-layout="bubbles"] .msg-main { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; max-width: min(74%, 640px); }
-[data-layout="bubbles"] .msg-head { display: flex; align-items: baseline; gap: 8px; font-size: 0.82em; padding: 0 12px 3px; }
+/* In line with the bubble's text: its padding and border. */
+[data-layout="bubbles"] .msg-head { display: flex; align-items: baseline; gap: 8px; font-size: 0.82em; padding: 0 14px 3px; }
 /* One line: a long name is cut short to make room for the time, but in a very
    narrow pane the time gives way, so there's always some of the name. */
 [data-layout="bubbles"] .msg-head .msg-sender { flex-shrink: 9999; min-width: 2.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
