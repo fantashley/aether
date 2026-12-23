@@ -418,7 +418,8 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
         {eventId && <Reactions room={room} eventId={eventId} onToggle={react} />}
         {thread && <ThreadSummaryLine room={room} thread={thread} onOpen={() => onOpenThread!(thread.id)} />}
       </div>
-      {/* Beside the message, in the timeline's right margin, taking no
+      {/* Beside the message (in the timeline's right margin, or on the
+          free side of a bubble on a phone), taking no
           height: people reading on never moves the messages (#221). */}
       {readers && readers.length > 0 && <ReadReceipts room={room} readers={readers} />}
 

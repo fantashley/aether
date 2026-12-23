@@ -202,6 +202,9 @@ audio.msg-player { width: 320px; }
 
 .msg-reactions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .msg-reactions:empty { display: none; }
+/* A reaction can be any text, however long: cut short, with all of it in its tip. */
+.reaction { max-width: 100%; }
+.reaction > :first-child { min-width: 0; overflow-x: clip; text-overflow: ellipsis; white-space: nowrap; }
 .reaction {
   display: inline-flex; align-items: center; gap: 5px;
   padding: 2px 9px 2px 7px;
@@ -257,6 +260,7 @@ audio.msg-player { width: 320px; }
   border: 1px solid var(--line);
 }
 [data-layout="bubbles"] .msg-bubble:has(> .msg-image:only-child) { padding: 3px; }
+[data-layout="bubbles"] .msg-main > * { max-width: 100%; }
 [data-layout="bubbles"] .msg-reactions { padding: 0 4px; }
 
 [data-layout="bubbles"] .msg.own { flex-direction: row-reverse; }
@@ -339,7 +343,10 @@ audio.msg-player { width: 320px; }
 @media (max-width: 760px) {
   [data-layout="compact"] .msg { grid-template-columns: 4.5ch 9ch 1fr; column-gap: 8px; }
   [data-layout="compact"] .msg-actions { max-width: calc(100% - 13.5ch - 36px); }
-  [data-layout="bubbles"] .msg-main { max-width: 84%; }
+  /* Each side's messages reach its edge of the screen, and stop well short of
+     the other. There's room there for who has seen them (up to 24px), whatever the width. */
+  [data-layout="bubbles"] .timeline { --edge: 10px; --seen-width: 10px; }
+  [data-layout="bubbles"] .msg-main { max-width: min(78%, 100% - 80px); }
 }
 
 /* Dialogs (verifying this device). */
@@ -413,6 +420,10 @@ audio.msg-player { width: 320px; }
   /* Clear of the screen's edge. */
   .read-receipts { width: calc(var(--seen-width) - 8px); }
   [data-layout="compact"] .msg > .read-receipts { width: calc(var(--seen-width) - 16px); }
+  /* On the free side of the bubble: at the screen's edge, or beside your own.
+     No height of their own (they reach up from the bottom), so they never make a row taller. */
+  [data-layout="bubbles"] .msg > .read-receipts { position: static; width: auto; height: 0; align-items: flex-end; flex: none; margin-left: auto; }
+  [data-layout="bubbles"] .msg.own > .read-receipts { margin-left: 0; }
   .read-receipts-faces { padding: 1px 0; }
   .read-receipts-faces > .avatar + .avatar { margin-left: -12px; }
   /* No room: the list, a tap away, has everyone. */
