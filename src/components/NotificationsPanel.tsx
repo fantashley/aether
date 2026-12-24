@@ -53,7 +53,7 @@ export function NotificationSetting() {
               setBlocked(wanted && !now && refused());
             }}
           />{" "}
-          Desktop notifications for messages your notification settings cover (direct messages and mentions, by default)
+          Desktop notifications for messages your notification settings cover (direct messages and mentions, by default), and for invites
         </label>
       ) : (
         <p className="muted">This browser can't show notifications from Aether.</p>
