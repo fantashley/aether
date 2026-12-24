@@ -29,6 +29,7 @@ import { ContextMenu } from "./ContextMenu";
 import { CreatePollDialog } from "./CreatePollDialog";
 import { FileDrop } from "./FileDrop";
 import { SendFilesDialog } from "./SendFilesDialog";
+import { cleanPhoto } from "../matrix/cleanPhoto";
 import { canReadClipboard, clipboardImages, pastedFiles } from "../matrix/pasted";
 
 interface Props {
@@ -794,9 +795,17 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
     const f = e.target.files?.[0];
     e.target.value = "";
     if (!f) return;
-    picks.current++;
+    const pick = ++picks.current;
     setError(null);
-    const problem = await sendFile(f, true);
+    setUploading(f.name);
+    const { file: cleaned, mayTell, lostHdr } = await cleanPhoto(f);
+    if (mayTell || lostHdr) {
+      // It may say where it was taken, or lose something with that: for them to decide.
+      setUploading(null);
+      if (pick === picks.current) offerFiles([f]);
+      return;
+    }
+    const problem = await sendFile(cleaned, true);
     if (problem) setError(problem);
   }
 
@@ -840,11 +849,12 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
     else setError("There's no image on the clipboard.");
   }
 
-  async function sendPasted(files: File[]) {
+  /** `ready`: the same files, as they're to be sent. */
+  async function sendPasted(files: File[], ready: File[]) {
     if (pasteBusy) return;
     setPasteBusy(true);
     setPasteError(null);
-    for (const [i, f] of files.entries()) {
+    for (const [i, f] of ready.entries()) {
       // Only the first is the reply.
       const problem = await sendFile(f, i === 0);
       if (problem) {
@@ -876,7 +886,10 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
     if (sent && !window.matchMedia?.("(pointer: coarse)").matches) requestAnimationFrame(() => input.current?.focus());
   }
 
-  /** Upload a file and send it, as a voice message if it's one; what went wrong if it couldn't be uploaded. */
+  /**
+   * Upload a file and send it, as a voice message if it's one; what went wrong
+   * if it couldn't be uploaded. It goes as it is: see cleanPhoto first.
+   */
   async function sendFile(f: File, asReply: boolean, clip?: VoiceClip & { txnId: string }): Promise<string | null> {
     setUploading(f.name);
     try {
@@ -1102,7 +1115,7 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
             waiting={!fresh}
             error={pasteError}
             onCancel={closePasted}
-            onSend={() => void sendPasted(pasted)}
+            onSend={(ready) => void sendPasted(pasted, ready)}
           />
         )}
         {creatingPoll && (

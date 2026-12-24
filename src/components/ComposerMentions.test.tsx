@@ -217,7 +217,12 @@ describe("pasting an image", () => {
     Object.assign(client, { http: { authedRequest } });
     return authedRequest;
   };
-  const send = () => act(async () => void fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Send" })));
+  /** Once it has looked at the files. */
+  const send = async () => {
+    await vi.waitFor(() => expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Send" }).getAttribute("aria-disabled")).toBeNull());
+    await act(async () => void fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Send" })));
+    await vi.waitFor(() => expect(screen.queryByRole("button", { name: "Sending…" })).toBeNull());
+  };
 
   beforeEach(() => {
     URL.createObjectURL = vi.fn(() => "blob:x");
@@ -237,6 +242,48 @@ describe("pasting an image", () => {
     expect(t.client.sendMessage).toHaveBeenCalledWith("!r", null, expect.objectContaining({ msgtype: "m.image", body: "image.png", url: "mxc://hs/up" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(t.box().value).toBe("draft");
+  });
+
+  describe("a photo that says where it was taken", () => {
+    const text = (s: string) => Array.from(s, (c) => c.charCodeAt(0));
+    const plain = [0xff, 0xd8, 0xff, 0xc0, 0, 3, 8, 0xff, 0xda, 0, 2, 7, 0xff, 0xd9];
+    const located = [0xff, 0xd8, 0xff, 0xfe, 0, 8, ...text("SECRET"), ...plain.slice(2)];
+    const photo = () => new File([new Uint8Array(located)], "photo.jpg", { type: "image/jpeg" });
+    const pick = (file: File) => act(async () => void fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [file] } }));
+    const sent = async (request: ReturnType<typeof upload>) => {
+      await vi.waitFor(() => expect(request).toHaveBeenCalled());
+      const file = (request.mock.calls as unknown as [string, string, object, File][])[0][3];
+      return [...new Uint8Array(await file.arrayBuffer())];
+    };
+
+    it("is sent without that, pasted or picked", async () => {
+      const t = setup();
+      const pasted = upload(t.client);
+      paste(t.box(), [photo()]);
+      await send();
+      expect(await sent(pasted)).toEqual(plain);
+      const picked = upload(t.client);
+      await pick(photo());
+      expect(await sent(picked)).toEqual(plain);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("can be sent as it is", async () => {
+      const t = setup();
+      const request = upload(t.client);
+      paste(t.box(), [photo()]);
+      fireEvent.click(await screen.findByRole("checkbox", { name: /Remove photo details/ }));
+      await send();
+      expect(await sent(request)).toEqual(located);
+    });
+
+    it("asks first about a kind it can't be taken out of, even picked", async () => {
+      const t = setup();
+      const request = upload(t.client);
+      await pick(new File(["x"], "clip.mov", { type: "video/quicktime" }));
+      expect((await screen.findByRole("note")).textContent).toMatch(/can't remove/);
+      expect(request).not.toHaveBeenCalled();
+    });
   });
 
   it("sends nothing when canceled", () => {

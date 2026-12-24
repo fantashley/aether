@@ -48,7 +48,7 @@ describe("your profile", () => {
     await act(() => saveDisplayName(client as unknown as MatrixClient, "Ashley"));
     expect(a.result.current.displayName).toBe("Ashley");
     expect(b.result.current.displayName).toBe("Ashley");
-    await act(() => saveProfilePicture(client as unknown as MatrixClient, new File(["x"], "me.png", { type: "image/png" })));
+    await act(() => saveProfilePicture(client as unknown as MatrixClient, new File([`GIF89a${"\0".repeat(7)},${"\0".repeat(9)}\x02\0;`], "me.png", { type: "image/png" })));
     expect(a.result.current.avatarUrl).toBe("mxc://hs/new");
     await act(() => removeProfilePicture(client as unknown as MatrixClient));
     expect(b.result.current.avatarUrl).toBeNull();
@@ -131,8 +131,8 @@ describe("your profile", () => {
 
   it("refuses pictures that aren't safe images, or are too big", async () => {
     const { client } = fakeClient();
-    await expect(saveProfilePicture(client as unknown as MatrixClient, new File(["x"], "me.svg", { type: "image/svg+xml" }))).rejects.toThrow("Pick a PNG");
-    const big = new File(["x"], "big.png", { type: "image/png" });
+    await expect(saveProfilePicture(client as unknown as MatrixClient, new File([`GIF89a${"\0".repeat(7)},${"\0".repeat(9)}\x02\0;`], "me.svg", { type: "image/svg+xml" }))).rejects.toThrow("Pick a PNG");
+    const big = new File([`GIF89a${"\0".repeat(7)},${"\0".repeat(9)}\x02\0;`], "big.png", { type: "image/png" });
     Object.defineProperty(big, "size", { value: 11 * 1024 * 1024 });
     await expect(saveProfilePicture(client as unknown as MatrixClient, big)).rejects.toThrow("10 MB");
     expect(client.setAvatarUrl).not.toHaveBeenCalled();

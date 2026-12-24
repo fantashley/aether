@@ -1,9 +1,11 @@
 import { useEffect, useId, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { cleanPhoto, type Cleaned } from "../matrix/cleanPhoto";
 import { previewBlob } from "../matrix/pasted";
 
 /**
  * Shows what was pasted or dropped and asks before sending it. While `busy` (sending)
- * it stays, and `error` says why an attempt failed, so you can try again.
+ * it stays, and `error` says why an attempt failed, so you can try again. Says
+ * whether they hold details such as where they were taken, and what becomes of those.
  */
 export function SendFilesDialog({
   files,
@@ -19,9 +21,22 @@ export function SendFilesDialog({
   waiting?: boolean;
   error: string | null;
   onCancel(): void;
-  onSend(): void;
+  /** The files as they're to be sent: without the details in them, unless you chose to keep those. */
+  onSend(ready: File[]): void;
 }) {
   const titleId = useId();
+  const [strip, setStrip] = useState(true);
+  // What was found in them; none while still looking, a moment at most.
+  const [looked, setLooked] = useState<{ files: File[]; found: Cleaned[] } | null>(null);
+  useEffect(() => {
+    let current = true;
+    void Promise.all(files.map(cleanPhoto)).then((found) => current && setLooked({ files, found }));
+    return () => {
+      current = false;
+    };
+  }, [files]);
+  const found = looked?.files === files ? looked.found : null;
+  const removable = !!found?.some((c, i) => c.file !== files[i]);
 
   // Escape closes the dialog and nothing under it (a thread, say): handled
   // here first when focus is inside, and on the page otherwise.
@@ -53,6 +68,22 @@ export function SendFilesDialog({
             </li>
           ))}
         </ul>
+        {removable && (
+          <label className="setting-check">
+            <input type="checkbox" checked={strip} onChange={(e) => setStrip(e.target.checked)} disabled={busy} />
+            <span>
+              Remove photo details
+              <small className="muted">
+                Such as where and when it was taken. {found?.some((c) => c.lostHdr) ? "HDR photos lose their extra brightness." : "The picture itself doesn't change."}
+              </small>
+            </span>
+          </label>
+        )}
+        {found?.some((c) => c.mayTell) && (
+          <p className="muted" role="note">
+            {files.length === 1 ? "This file" : "One of these files"} may say where and when it was taken, and Aether can't remove that from it.
+          </p>
+        )}
         {error && (
           <p className="form-error" role="alert">
             {error}
@@ -62,7 +93,7 @@ export function SendFilesDialog({
           <button type="button" className="btn" onClick={onCancel} disabled={busy}>
             Cancel
           </button>
-          <button type="button" className="btn btn-primary" onClick={onSend} disabled={busy || waiting} autoFocus>
+          <button type="button" className="btn btn-primary" onClick={() => found && onSend(strip ? found.map((c) => c.file) : files)} aria-disabled={!found || undefined} disabled={busy || waiting} autoFocus>
             {busy ? "Sending…" : waiting ? "Catching up…" : "Send"}
           </button>
         </div>

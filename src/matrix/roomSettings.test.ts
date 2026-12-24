@@ -80,17 +80,17 @@ describe("name and topic", () => {
 });
 
 describe("picture", () => {
-  const png = (size = 100) => new File([new Uint8Array(size)], "a.png", { type: "image/png" });
+  const png = (size = 100) => new File([`GIF89a${"\0".repeat(7)},${"\0".repeat(9)}\x02\0;`, new Uint8Array(size - 26)], "a.png", { type: "image/png" });
 
   it("uploads it unencrypted and points the room at it", async () => {
     const { room, client } = world();
     await setRoomAvatar(client, room, png());
-    expect(client.sendStateEvent).toHaveBeenCalledWith("!r", "m.room.avatar", { url: "mxc://hs/pic", info: { mimetype: "image/png", size: 100 } }, "");
+    expect(client.sendStateEvent).toHaveBeenCalledWith("!r", "m.room.avatar", { url: "mxc://hs/pic", info: { mimetype: "image/png", size: 26 } }, "");
   });
 
   it("refuses other types, big files, and people who may not change it, before uploading", async () => {
     const { room, client } = world();
-    await expect(setRoomAvatar(client, room, new File(["<svg/>"], "a.svg", { type: "image/svg+xml" }))).rejects.toBeInstanceOf(SettingsError);
+    await expect(setRoomAvatar(client, room, new File([`GIF89a${"\0".repeat(7)},${"\0".repeat(9)}\x02\0;`], "a.svg", { type: "image/svg+xml" }))).rejects.toBeInstanceOf(SettingsError);
     const big = png();
     Object.defineProperty(big, "size", { value: MAX_AVATAR_BYTES + 1 });
     await expect(setRoomAvatar(client, room, big)).rejects.toBeInstanceOf(SettingsError);
@@ -122,7 +122,7 @@ describe("a room that isn't up to date", () => {
   it("gets no picture uploaded for it", async () => {
     const { client, room } = world({});
     const fresh = vi.spyOn(freshness, "isFresh").mockReturnValue(false);
-    await expect(setRoomAvatar(client, room, new File(["x"], "a.png", { type: "image/png" }))).rejects.toThrow(/catching up/);
+    await expect(setRoomAvatar(client, room, new File([`GIF89a${"\0".repeat(7)},${"\0".repeat(9)}\x02\0;`], "a.png", { type: "image/png" }))).rejects.toThrow(/catching up/);
     expect(client.http.authedRequest).not.toHaveBeenCalled();
     fresh.mockRestore();
   });
