@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MatrixClient } from "matrix-js-sdk";
-import { IGNORE_WAIT_MS, setIgnored } from "./ignore";
+import { IGNORE_WAIT_MS, setIgnored, Unconfirmed } from "./ignore";
 
 /** A client over a server that has this list; sync never brings any of it back. */
 function server(content: Record<string, unknown> | null) {
@@ -45,7 +45,7 @@ describe("ignoring people", () => {
     let finish = () => {};
     put.mockImplementationOnce((next) => new Promise((r) => (finish = () => ((s.content = next), r({})))));
     const bob = setIgnored(client, "@bob:hs", true);
-    const bobFails = expect(bob).rejects.toThrow("too long");
+    const bobFails = expect(bob).rejects.toThrow(Unconfirmed);
     await vi.advanceTimersByTimeAsync(IGNORE_WAIT_MS);
     await bobFails;
     // Bob's is still with the server: this one waits, gives up, and is never sent.

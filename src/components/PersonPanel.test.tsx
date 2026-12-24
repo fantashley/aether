@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { EventEmitter } from "events";
 import type { MatrixClient, Room } from "matrix-js-sdk";
 import { ClientContext } from "../matrix/hooks";
+import { Unconfirmed } from "../matrix/ignore";
 import { NavigateContext } from "./navigate";
 
 vi.mock("../matrix/rooms", async (actual) => ({
@@ -335,6 +336,9 @@ describe("ignoring a person", () => {
     const dialog = screen.getByRole("dialog", { name: "Ignore Bob?" });
     await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Ignore" })));
     expect(within(dialog).getByRole("alert").textContent).toContain("Couldn't ignore them");
+    setIgnoredUsers.mockRejectedValueOnce(new Unconfirmed());
+    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Ignore" })));
+    expect(within(dialog).getByRole("alert").textContent).toContain("hasn't confirmed it yet");
   });
 });
 

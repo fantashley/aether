@@ -26,8 +26,10 @@ function describe(err: unknown, what: string): string {
  * A room's settings, or a space's: a space has no conversation to
  * encrypt, and is left from the spaces rail, so it shows only its picture,
  * name and topic.
+ *
+ * `returnFocus`: what opened it, which gets the keyboard back as it closes.
  */
-export function RoomSettingsPanel({ room, onClose, space = false }: { room: Room; onClose(): void; space?: boolean }) {
+export function RoomSettingsPanel({ room, onClose, returnFocus, space = false }: { room: Room; onClose(): void; returnFocus: HTMLElement | null; space?: boolean }) {
   const title = space ? "Space settings" : "Room settings";
   const panel = useRef<HTMLElement>(null);
   useRoomState(room);
@@ -38,6 +40,14 @@ export function RoomSettingsPanel({ room, onClose, space = false }: { room: Room
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
+  useEffect(
+    () => () => {
+      // Unless something else has it by now.
+      const at = document.activeElement;
+      if ((!at || at === document.body) && returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+    },
+    [returnFocus],
+  );
 
   return (
     <>

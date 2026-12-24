@@ -183,8 +183,9 @@ export function RoomView({
     setShowPeople(false);
   }, []);
   const backToPeople = useCallback(() => setPerson(null), []);
-  const [showSettings, setShowSettings] = useState(false);
-  const closeSettings = useCallback(() => setShowSettings(false), []);
+  /** What opened the room's settings, while they're open. */
+  const [settingsFrom, setSettingsFrom] = useState<HTMLElement | null>(null);
+  const closeSettings = useCallback(() => setSettingsFrom(null), []);
   const [showSearch, setShowSearch] = useState(false);
   const closeSearch = useCallback(() => setShowSearch(false), []);
   // The thread open beside the room (its root's id), if any.
@@ -813,7 +814,7 @@ export function RoomView({
         </button>
         )}
         {joined && (
-          <button className="icon-btn head-wide" onClick={() => setShowSettings(true)} data-tip="Room settings" aria-label="Room settings">
+          <button className="icon-btn head-wide" onClick={(e) => setSettingsFrom(e.currentTarget)} data-tip="Room settings" aria-label="Room settings">
             <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden><path d="M18.43 9.49 L20.99 10.03 L20.99 13.97 L18.43 14.51 L18.32 14.77 L19.75 16.96 L16.96 19.75 L14.77 18.32 L14.51 18.43 L13.97 20.99 L10.03 20.99 L9.49 18.43 L9.23 18.32 L7.04 19.75 L4.25 16.96 L5.68 14.77 L5.57 14.51 L3.01 13.97 L3.01 10.03 L5.57 9.49 L5.68 9.23 L4.25 7.04 L7.04 4.25 L9.23 5.68 L9.49 5.57 L10.03 3.01 L13.97 3.01 L14.51 5.57 L14.77 5.68 L16.96 4.25 L19.75 7.04 L18.32 9.23Z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"/><circle cx="12" cy="12" r="2.8" fill="none" stroke="currentColor" strokeWidth="1.6"/></svg>
           </button>
         )}
@@ -850,7 +851,7 @@ export function RoomView({
                 setJumpMenu({ x: r.right, y: r.bottom + 4, from });
               },
             },
-            { label: "Room settings", onSelect: () => setShowSettings(true) },
+            { label: "Room settings", onSelect: () => setSettingsFrom(moreMenu.from) },
           ]}
         />
       )}
@@ -858,7 +859,7 @@ export function RoomView({
       {threadId && joined && (
         <ThreadPanel key={threadId} room={room} threadId={threadId} focus={threadFocus} onClose={closeThread} onOpenPerson={openPersonInThread} mention={mention && mention.thread === threadId ? mention : null} />
       )}
-      {showSettings && joined && <RoomSettingsPanel room={room} onClose={closeSettings} />}
+      {settingsFrom && joined && <RoomSettingsPanel room={room} onClose={closeSettings} returnFocus={settingsFrom} />}
       {showSearch && joined && (
         <SearchPanel
           room={room}

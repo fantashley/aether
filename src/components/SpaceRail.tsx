@@ -189,7 +189,7 @@ function SpaceButton({
         />
       )}
       {adding && <AddRooms space={space} onClose={() => setAdding(false)} />}
-      {settings && <RoomSettingsPanel room={space} space onClose={closeSettings} />}
+      {settings && <RoomSettingsPanel room={space} space onClose={closeSettings} returnFocus={button.current} />}
       {inviting && <InviteToSpace space={space} onClose={() => setInviting(false)} />}
       {leaving && (
         <LeaveDialog

@@ -3,7 +3,7 @@ import { EventType, KnownMembership, RoomMemberEvent, RoomStateEvent, type Matri
 import { useClient } from "../matrix/hooks";
 import { memberColorSlot } from "../matrix/events";
 import { startDm, StartError } from "../matrix/rooms";
-import { setIgnored, useIgnored } from "../matrix/ignore";
+import { setIgnored, Unconfirmed, useIgnored } from "../matrix/ignore";
 import { ROLES, levelOf, powersOver } from "../matrix/moderation";
 import { Avatar } from "./Avatar";
 import { useNavigate } from "./navigate";
@@ -331,8 +331,13 @@ function IgnoreButton({ userId, name, onNote }: { userId: string; name: string; 
       await setIgnored(client, userId, to);
       setAsking(false);
       onNote({ error: false, text: to ? `Ignoring ${name}.` : `No longer ignoring ${name}.` });
-    } catch {
-      const text = to ? "Couldn't ignore them. Try again." : "Couldn't stop ignoring them. Try again.";
+    } catch (err) {
+      const text =
+        err instanceof Unconfirmed
+          ? "Your server hasn't confirmed it yet. It may still go through."
+          : to
+            ? "Couldn't ignore them. Try again."
+            : "Couldn't stop ignoring them. Try again.";
       if (to) setError(text);
       else onNote({ error: true, text });
     } finally {
