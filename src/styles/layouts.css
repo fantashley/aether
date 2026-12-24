@@ -24,6 +24,9 @@ button.msg-sender:not(:disabled):hover { text-decoration: underline; }
   background: var(--text-muted); color: transparent; border-radius: 3px; cursor: pointer;
   user-select: none;
 }
+/* A custom emoticon, as tall as the text, so that no line grows when it comes. */
+img.emoticon { height: 1.4em; max-width: 6em; margin: -0.2em 0; vertical-align: middle; object-fit: contain; pointer-events: none; }
+[data-mxc].drawn > span { display: none; }
 /* What's inside takes no clicks of its own (a link can't be opened) until revealed. */
 .spoiler:not(.revealed) * { color: transparent !important; background: transparent !important; pointer-events: none; }
 .spoiler:not(.revealed) img { visibility: hidden; }

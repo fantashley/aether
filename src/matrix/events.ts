@@ -50,13 +50,25 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
   }
 });
 
-// Images in a message (custom emoticons, mostly) become the text that
-// describes them, since Aether doesn't show them yet: only removed, they'd
-// leave no sign that something was there. Put in as text, never read as HTML;
-// the image itself then goes, as no allowed tag.
+const MXC = /^mxc:\/\/(?:\[[\da-f:.]+\]|[\w.-]+)(?::\d+)?\/[\w-]+$/i;
+export const isMxc = (v: unknown): v is string => typeof v === "string" && MXC.test(v);
+
+// Images in a message become the text that describes them: only removed,
+// they'd leave no sign that something was there. Put in as text, never read
+// as HTML; the image itself then goes, as no allowed tag. A custom emoticon's
+// text goes in a span that says where its picture is, for RichText to show.
+// (A sender can't write such a span: its attribute isn't allowed.)
 DOMPurify.addHook("uponSanitizeElement", (node) => {
   if (!(node instanceof Element) || node.tagName !== "IMG") return;
-  node.before(node.getAttribute("alt")?.trim() || node.getAttribute("title")?.trim() || "");
+  const label = node.getAttribute("alt")?.trim() || node.getAttribute("title")?.trim() || "";
+  const mxc = node.getAttribute("src");
+  if (!node.hasAttribute("data-mx-emoticon") || !isMxc(mxc)) return node.before(label);
+  const place = document.createElement("span");
+  const name = document.createElement("span");
+  name.textContent = label || "emoticon";
+  place.dataset.mxc = mxc;
+  place.append(name);
+  node.before(place);
 });
 
 const ALLOWED_TAGS = [
@@ -72,8 +84,18 @@ export function formattedHtml(content: Record<string, unknown>): string | null {
   return DOMPurify.sanitize(withoutReply, {
     ALLOWED_TAGS,
     ALLOWED_ATTR: ["href", "data-mx-color", "data-mx-bg-color", "data-mx-spoiler", "color", "start", "class"],
+    // Aether reads some itself (data-tip, data-mxc): only those above are a sender's to give.
+    ALLOW_DATA_ATTR: false,
+    // Not addresses, so not held to the rule for those.
+    ADD_URI_SAFE_ATTR: ["data-mx-color", "data-mx-bg-color", "data-mx-spoiler"],
     ALLOWED_URI_REGEXP: /^(?:https?|mailto|matrix):/i,
   });
+}
+
+/** Whether a message has custom emoticons in it that can be shown. */
+export function hasEmoticons(content: Record<string, unknown>): boolean {
+  // Looked for in the text first, so that few messages are read twice.
+  return typeof content.formatted_body === "string" && /data-mx-emoticon/i.test(content.formatted_body) && !!formattedHtml(content)?.includes("<span data-mxc=");
 }
 
 export function replyTargetId(event: MatrixEvent): string | undefined {
@@ -312,4 +334,13 @@ export function mentionedIn(event: MatrixEvent): string[] {
   const content = (event.replacingEvent()?.getContent()["m.new_content"] as Record<string, unknown> | undefined) ?? event.getContent();
   const ids = (content["m.mentions"] as { user_ids?: unknown } | undefined)?.user_ids;
   return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
+}
+
+/** The name of a reaction that's a picture (its key is an mxc:// address), such as ":blobcat:", if any of these say it. */
+export function reactionShortcode(reactions: Iterable<MatrixEvent>): string | undefined {
+  for (const event of reactions) {
+    const content = event.getContent();
+    const name = (text(content.shortcode) || text(content["com.beeper.reaction.shortcode"])).replace(/\s+/g, " ").trim();
+    if (name) return name.length > 60 ? `${name.slice(0, 59)}…` : name;
+  }
 }
