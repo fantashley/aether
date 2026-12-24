@@ -475,6 +475,45 @@ describe("invites", () => {
     expect(FakeNotification.shown).toHaveLength(0);
   });
 
+  /** `invited`, in a 1:1 whose person's name is still being looked up until `answer`. */
+  function nameless() {
+    const w = invited();
+    let answer!: (p: { displayname: string }) => void;
+    const profile = new Promise<{ displayname: string }>((r) => (answer = r));
+    Object.assign(w.room, { name: "@bob:hs", getMember: () => null, getJoinedMemberCount: () => 1, getCanonicalAlias: () => null, getInvitedAndJoinedMemberCount: () => 2, guessDMUserId: () => "@bob:hs" });
+    Object.assign(w.client, { getProfileInfo: vi.fn(() => profile) });
+    return { ...w, answer: async () => (answer({ displayname: "Bob" }), void (await new Promise((r) => setTimeout(r, 0)))) };
+  }
+
+  it("notify once when one is withdrawn and sent again while the name is looked up", async () => {
+    const w = nameless();
+    const stop = watchNotifications(w.client, { isViewing: () => false, onOpen: () => {} });
+    w.become("invite");
+    await w.synced();
+    w.become("leave");
+    await w.synced();
+    w.become("invite");
+    await w.synced();
+    expect(FakeNotification.shown).toHaveLength(0); // Both were waiting for the name.
+    await w.answer();
+    expect(FakeNotification.shown).toHaveLength(1);
+    stop();
+  });
+
+  it("aren't replaced by an older message that was waiting for the name", async () => {
+    const w = nameless();
+    const stop = watchNotifications(w.client, { isViewing: () => false, onOpen: () => {} });
+    w.become("join");
+    w.live(msg());
+    w.become("leave");
+    w.become("invite");
+    await w.synced();
+    expect(FakeNotification.shown).toHaveLength(0);
+    await w.answer();
+    expect(FakeNotification.shown.map((n) => n.opts.body)).toEqual([expect.stringMatching(/invited you$/)]);
+    stop();
+  });
+
   it("don't notify for those already there when the app starts", async () => {
     const w = invited();
     const stop = watchNotifications(w.client, { isViewing: () => false, onOpen: () => {} });

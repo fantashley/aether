@@ -223,9 +223,16 @@ export function watchNotifications(
   // changing, once the sync that changed it has been taken in (until then the
   // room may not be in the store, and the same sync may answer the invite).
   // Ones already there when the app starts don't notify.
+  // Per room, the invite you have and its place among arrivals: one that's
+  // withdrawn, answered or followed by another is no longer the one here.
+  const invites = new Map<string, { n: number }>();
   const invited = new Set<string>();
   const onMembership = (room: Room, membership: string) => {
-    if (membership === KnownMembership.Invite && client.getSyncState() === SyncState.Syncing) invited.add(room.roomId);
+    invites.delete(room.roomId);
+    invited.delete(room.roomId);
+    if (membership !== KnownMembership.Invite || client.getSyncState() !== SyncState.Syncing) return;
+    invites.set(room.roomId, { n: ++arrivals });
+    invited.add(room.roomId);
   };
   const onSynced = (state: SyncState) => {
     if (state !== SyncState.Syncing) return;
@@ -237,12 +244,17 @@ export function watchNotifications(
     }
   };
   const showInvite = async (room: Room) => {
-    const wanted = () => (stopped || !notificationsOn() || viewing(room) ? null : inviteToNotify(client, room));
-    if (!wanted()) return;
+    const mine = invites.get(room.roomId);
+    const wanted = () =>
+      stopped || !mine || invites.get(room.roomId) !== mine || !notificationsOn() || viewing(room) ? null : inviteToNotify(client, room);
+    if (!mine || !wanted()) return;
+    const prev = latest.get(room.roomId);
+    if (prev && mine.n < prev.n) return;
+    latest.set(room.roomId, mine);
     const title = await settledRoomName(client, room);
-    // Asked again: it may have been answered while the name was looked up.
+    // Asked again: it may have been answered, or something newer notified, while the name was looked up.
     const invite = wanted();
-    if (invite) present(invite, room, title);
+    if (invite && latest.get(room.roomId) === mine) present(invite, room, title);
   };
 
   client.on(RoomEvent.Timeline, onTimeline);
