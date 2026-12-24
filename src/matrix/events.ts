@@ -56,11 +56,25 @@ const ALLOWED_TAGS = [
   "table", "thead", "tbody", "tr", "th", "td", "caption", "pre", "span", "details", "summary",
 ];
 
+/**
+ * Images in a message (custom emoticons, mostly) as the text that describes
+ * them, since Aether doesn't show them yet: removed, they'd leave no sign
+ * that something was there. The parsed document is inert: it loads nothing.
+ */
+function imagesAsText(html: string): string {
+  if (!/<img/i.test(html)) return html;
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  for (const img of doc.querySelectorAll("img")) {
+    img.replaceWith(img.getAttribute("alt")?.trim() || img.getAttribute("title")?.trim() || "");
+  }
+  return doc.body.innerHTML;
+}
+
 /** Sanitized HTML for formatted messages, or null when the body is plain text. */
 export function formattedHtml(content: Record<string, unknown>): string | null {
   if (content.format !== "org.matrix.custom.html" || typeof content.formatted_body !== "string") return null;
   const withoutReply = content.formatted_body.replace(/<mx-reply>[\s\S]*?<\/mx-reply>/gi, "");
-  return DOMPurify.sanitize(withoutReply, {
+  return DOMPurify.sanitize(imagesAsText(withoutReply), {
     ALLOWED_TAGS,
     ALLOWED_ATTR: ["href", "data-mx-color", "data-mx-bg-color", "data-mx-spoiler", "color", "start", "class"],
     ALLOWED_URI_REGEXP: /^(?:https?|mailto|matrix):/i,
