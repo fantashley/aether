@@ -392,6 +392,19 @@ export async function downloadMxc(client: MatrixClient, source: unknown, filenam
   }
 }
 
+/** A picture that isn't encrypted, a profile's say, as a file. */
+export async function imageBlob(client: MatrixClient, mxc: string): Promise<Blob> {
+  const httpUrl = httpUrlFor(client, mxc);
+  const store = storeFor(client);
+  if (!httpUrl || store.disposed) throw new Error("This picture can't be loaded.");
+  const { promise, release } = store.acquire(httpUrl, "image");
+  try {
+    return await (await fetch(await promise)).blob();
+  } finally {
+    release();
+  }
+}
+
 /** Whether this browser can put an image on the clipboard. */
 export function canCopyImages(): boolean {
   return typeof ClipboardItem !== "undefined" && !!navigator.clipboard?.write;

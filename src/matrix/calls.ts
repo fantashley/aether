@@ -1,6 +1,6 @@
-// Calls in a room, made in Element and other apps (MatrixRTC). Aether can't
-// join one yet, but shows that one is going on and who's in it, says in the
-// conversation when one was started, and notifies you when someone calls.
+// Calls in a room, made here, in Element or in other apps (MatrixRTC): that
+// one is going on and who's in it, that one was started, and that someone is
+// calling you. Being in one is callHost.ts.
 import { useEffect, useMemo, useReducer } from "react";
 import {
   EventTimeline,

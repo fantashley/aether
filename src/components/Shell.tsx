@@ -19,6 +19,7 @@ import { useLive, useOpened } from "../matrix/freshness";
 import { SidebarResizer, useSidebarWidth } from "./SidebarResizer";
 import { watchNotifications } from "../matrix/notify";
 import { NARROW, useMedia, useSwipeBack } from "./useSwipeBack";
+import { CallStrip, CallWindow, CallsProvider, useCallWindow } from "./CallWindow";
 import { QuickSwitcher, useSwitcherShortcut } from "./QuickSwitcher";
 
 const LAST_ROOM_KEY = "aether.lastRoom";
@@ -53,6 +54,8 @@ export function Shell({ onSignOut, oauth }: { onSignOut(): void; oauth?: { accou
     [setRoomId],
   );
 
+  const call = useCallWindow(room?.roomId ?? null, useCallback((id: string) => navigate({ roomId: id }), [navigate]));
+
   useEffect(() => guardDrops(), []);
 
   // Notifications skip the room on screen; clicking one opens its room.
@@ -81,9 +84,11 @@ export function Shell({ onSignOut, oauth }: { onSignOut(): void; oauth?: { accou
 
   return (
     <ReportHost>
+    <CallsProvider calls={call.calls}>
     <div className="frame">
       {/* Above both panes, so it shows on narrow screens whichever pane is open. */}
       <SecurityBanner client={client} />
+      <CallStrip state={call} />
       <Tooltips />
     <div
       className={`shell ${room ? "has-room" : ""} ${drawer ? "drawer-open" : ""} ${swipe.offset !== null ? "swiping" : ""}`}
@@ -102,7 +107,7 @@ export function Shell({ onSignOut, oauth }: { onSignOut(): void; oauth?: { accou
         accountUrl={oauth?.accountUrl}
       />
       <SidebarResizer width={sidebarWidth} max={sidebarMax} onResize={setSidebarWidth} />
-      <main className="stage" {...swipe.handlers} style={swipe.style}>
+      <main className="stage" {...swipe.handlers} style={swipe.style} inert={call.shown}>
         <ConnectionNotice sync={sync} live={live} />
         {room ? (
           <NavigateContext.Provider value={navigate}>
@@ -120,12 +125,14 @@ export function Shell({ onSignOut, oauth }: { onSignOut(): void; oauth?: { accou
           </div>
         )}
       </main>
+      <CallWindow state={call} />
       {drawer === "appearance" && <AppearancePanel onClose={closeDrawer} />}
       {drawer === "notifications" && <NotificationsPanel onClose={closeDrawer} />}
       {drawer === "profile" && <ProfilePanel onClose={closeDrawer} oauth={oauth} />}
       {switching && <QuickSwitcher onOpen={(id) => navigate({ roomId: id })} onClose={() => setSwitching(false)} />}
     </div>
     </div>
+    </CallsProvider>
     </ReportHost>
   );
 }

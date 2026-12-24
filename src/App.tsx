@@ -1,6 +1,7 @@
 import { forgetDrafts } from "./components/drafts";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { MatrixClient } from "matrix-js-sdk";
+import { leaveCalls } from "./matrix/callHost";
 import { ClientContext } from "./matrix/hooks";
 import {
   StartStopped,
@@ -79,11 +80,13 @@ export function App({ finishingSignIn }: { finishingSignIn: Promise<Session> | n
     // Stop the client, waiting for a start under way to settle first, so the
     // crypto store is closed when this resolves. (Awaits startClient's own
     // promise, never a handler of it, so a handler may call this.)
-    const stop = async (): Promise<MatrixClient | null> => {
+    // Any call is left first, unless the account can't be used any more.
+    const stop = async (leave = true): Promise<MatrixClient | null> => {
       abort.abort();
       const c = active ?? (await starting?.catch(() => null)) ?? null;
       starting = null;
       active = null;
+      if (c && leave) await leaveCalls(c).catch(() => {});
       if (c) await stopClient(c);
       if (!gone) setClient(null);
       return c;
@@ -103,7 +106,7 @@ export function App({ finishingSignIn }: { finishingSignIn: Promise<Session> | n
       ending = true;
       return step(async () => {
         try {
-          const c = await stop();
+          const c = await stop(remote);
           if (remote) await signOut(c, session).catch(() => {});
           else await endSessionLocally(c, id).catch(() => {});
           if (lock) await deleteCryptoStore(id).catch(() => {});
