@@ -106,6 +106,7 @@ export function SignOutHere({ client, returnFocus, onCancel, onSignOut }: { clie
         <p className={said?.tone === "warning" ? "form-error" : "muted"} role="status">
           {said ? said.text : "Checking that your encrypted messages are backed up…"}
         </p>
+        {said?.tone === "warning" && client && <p className="muted">You can also save this device's keys to a file first: open your profile and choose "Export keys".</p>}
         {risk?.kind === "backed-up" && risk.recovery && !covers(checked, risk) && client && <KeyCheck client={client} onChecked={onChecked} />}
         <div className="dialog-actions">
           <button type="button" className="btn" onClick={onCancel}>
