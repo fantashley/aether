@@ -1,8 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import type { MatrixClient } from "matrix-js-sdk";
+import { createClient, type MatrixClient } from "matrix-js-sdk";
+import { BackupDecryptionKey } from "@matrix-org/matrix-sdk-crypto-wasm";
+import { encodeBase64 } from "matrix-js-sdk/lib/base64";
+import { ServerSideSecretStorageImpl } from "matrix-js-sdk/lib/secret-storage";
 import { encodeRecoveryKey } from "matrix-js-sdk/lib/crypto-api/recovery-key";
 import {
   RecoveryError,
+  checkRecoveryKey, recoveryStored,
   cryptoCallbacksFor,
   deviceTrust,
   restoreBackup,
@@ -151,6 +155,56 @@ describe("this device's trust", () => {
     const b = fakeClient();
     b.crypto.getDeviceVerificationStatus.mockResolvedValue({ crossSigningVerified: true });
     expect(await deviceTrust(b.client)).toEqual({ kind: "verified" });
+  });
+});
+
+describe("checking the recovery key", () => {
+  // With the SDK's real crypto and secret storage; only the server is pretend.
+  async function account({ inStorage, inBackup }: { inStorage: Uint8Array; inBackup: Uint8Array }) {
+    const data = new Map<string, object>();
+    const client = createClient({ baseUrl: "https://hs", userId: "@me:hs", accessToken: "t", deviceId: "D", fetchFn: (async () => new Response("{}", { status: 404 })) as typeof fetch });
+    await client.initRustCrypto({ useIndexedDB: false });
+    const writer = new ServerSideSecretStorageImpl(
+      { getAccountDataFromServer: async (t: string) => data.get(t) ?? null, setAccountData: async (t: string, c: object) => (data.set(t, c), {}) } as never,
+      { getSecretStorageKey: async ({ keys }) => [Object.keys(keys)[0], KEY] },
+    );
+    const { keyId } = await writer.addKey("m.secret_storage.v1.aes-hmac-sha2", { key: KEY });
+    await writer.setDefaultKeyId(keyId);
+    for (const name of ALL) await writer.store(name as never, "secret");
+    await writer.store("m.megolm_backup.v1", encodeBase64(inStorage));
+    const publicKey = BackupDecryptionKey.fromBase64(encodeBase64(inBackup)).megolmV1PublicKey.publicKeyBase64;
+    const write = vi.fn();
+    vi.spyOn(client.http, "authedRequest").mockImplementation(async (method: unknown, path: string) => {
+      if (method !== "GET") return write() as never;
+      if (path === "/room_keys/version") return { version: "7", algorithm: "m.megolm_backup.v1.curve25519-aes-sha2", auth_data: { public_key: publicKey } } as never;
+      const found = data.get(decodeURIComponent(path.split("/").pop()!));
+      if (!found) throw Object.assign(new Error("none"), { errcode: "M_NOT_FOUND" });
+      return found as never;
+    });
+    return { client, data, write };
+  }
+  const now = new Uint8Array(32).fill(3);
+  const old = new Uint8Array(32).fill(4);
+
+  it("takes one that opens the server's current backup, though this device has no key to it, changing nothing", async () => {
+    const { client, write } = await account({ inStorage: now, inBackup: now });
+    const checked = await checkRecoveryKey(client, RECOVERY);
+    expect(checked).toEqual({ version: "7", recovery: await recoveryStored(client) });
+    expect(write).not.toHaveBeenCalled();
+    expect(await client.getCrypto()!.getSessionBackupPrivateKey()).toBeNull();
+  });
+
+  it("refuses one that opens only the key of an earlier backup", async () => {
+    const { client } = await account({ inStorage: old, inBackup: now });
+    await expect(checkRecoveryKey(client, RECOVERY)).rejects.toThrow(/current message backup/);
+  });
+
+  it("refuses one that isn't the account's, or without the cross-signing keys stored", async () => {
+    const { client, data } = await account({ inStorage: now, inBackup: now });
+    await expect(checkRecoveryKey(client, encodeRecoveryKey(new Uint8Array(32).fill(8))!)).rejects.toThrow(/doesn't match/);
+    await expect(checkRecoveryKey(client, "hello")).rejects.toThrow(/isn't a recovery key/);
+    data.delete(ALL[0]);
+    await expect(checkRecoveryKey(client, RECOVERY)).rejects.toThrow(/not everything needed/);
   });
 });
 

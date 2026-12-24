@@ -35,7 +35,7 @@ async function freshAccountData(client: MatrixClient, type: string): Promise<Rec
 }
 
 /** Whether the account has a key backup, as the server has it now. Throws if it can't tell. */
-async function hasKeyBackup(client: MatrixClient): Promise<boolean> {
+export async function hasKeyBackup(client: MatrixClient): Promise<boolean> {
   try {
     await client.http.authedRequest(Method.Get, "/room_keys/version");
     return true;
