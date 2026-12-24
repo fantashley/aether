@@ -7,6 +7,7 @@ import {
   editContent,
   editableBody,
   formattedHtml,
+  hasEmoticons,
   previewText,
   quotedReplyId,
   replyTargetId,
@@ -58,9 +59,19 @@ describe("formattedHtml", () => {
     expect(formattedHtml({ format: "org.matrix.custom.html", formatted_body: { evil: true } })).toBeNull();
   });
 
-  it("shows a custom emoticon as its description, else its shortcode", () => {
-    expect(html('I love <img data-mx-emoticon src="mxc://hs/cat" alt=":blobcat:" title="blobcat" height="32"> a lot')).toBe("I love :blobcat: a lot");
-    expect(html('<p><img data-mx-emoticon src="mxc://hs/cat" title="blobcat"></p>')).toBe("<p>blobcat</p>");
+  it("leaves a place for a custom emoticon, with its description, else its shortcode", () => {
+    const place = '<span data-mxc="mxc://hs/cat">';
+    expect(html('I love <img data-mx-emoticon src="mxc://hs/cat" alt=":blobcat:" title="blobcat" height="32"> a lot')).toBe(`I love ${place}<span>:blobcat:</span></span> a lot`);
+    expect(html('<p><img data-mx-emoticon src="mxc://hs/cat" title="blobcat"></p>')).toBe(`<p>${place}<span>blobcat</span></span></p>`);
+    expect(html('<img data-mx-emoticon src="mxc://hs/cat">')).toBe(`${place}<span>emoticon</span></span>`);
+    // Only the server's own media, and only a place Aether made itself.
+    for (const src of ["mxc://user@hs/cat", "mxc://hs%2fextra/cat", "https://e/x.png", "mxc://hs/a/../b", "mxc://hs", "javascript:x"]) expect(html(`<img data-mx-emoticon src="${src}" alt=":a:">`)).toBe(":a:");
+    expect(html('<span data-mxc="mxc://hs/cat">x</span>')).toBe("<span>x</span>");
+    const has = (formatted_body: string, format = "org.matrix.custom.html") => hasEmoticons({ format, formatted_body, body: "" });
+    expect(has('<img data-mx-emoticon src="mxc://[::1]:8448/cat">')).toBe(true);
+    expect(has('<img data-mx-emoticon src="https://e/cat">')).toBe(false);
+    expect(has("data-mx-emoticon &lt;span data-mxc=")).toBe(false);
+    expect(has('<img data-mx-emoticon src="mxc://hs/cat">', "other")).toBe(false);
     expect(html('one <img src="mxc://hs/x"> two')).toBe("one  two");
   });
 

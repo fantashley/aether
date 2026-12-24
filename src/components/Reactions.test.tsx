@@ -13,6 +13,8 @@ const reaction = (sender: string) => ({ getSender: () => sender, isRedacted: () 
 const names: Record<string, string> = { "@me:hs": "Me", "@ana:hs": "Ana", "@bo:hs": "Bo" };
 const room = {
   roomId: "!r",
+  getAccountData: () => undefined,
+  currentState: { getStateEvents: () => null },
   getMember: (id: string) => (names[id] ? { name: names[id], rawDisplayName: names[id] } : null),
   relations: {
     getChildEventsForEvent: () => ({
@@ -20,7 +22,7 @@ const room = {
     }),
   },
 } as unknown as Room;
-const client = { getUserId: () => "@me:hs" } as unknown as MatrixClient;
+const client = { getUserId: () => "@me:hs", getAccountData: () => undefined, on: () => {}, off: () => {} } as unknown as MatrixClient;
 
 describe("Reactions", () => {
   it("names who reacted in the quick tooltip and for screen readers", () => {

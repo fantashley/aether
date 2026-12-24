@@ -3,6 +3,7 @@ import { ReadReceipts } from "./ReadReceipts";
 import type { Reader } from "../matrix/receipts";
 import { EmojiPicker } from "./EmojiPicker";
 import { copyCode, withCopyButtons } from "./codeBlocks";
+import { ReactionPicture, RichText } from "./Emoticon";
 import { MediaBody } from "./MediaBody";
 import { VoiceBody } from "./Voice";
 import { isVoice, voiceDetails } from "../matrix/voice";
@@ -25,8 +26,11 @@ import {
   failedEdits,
   formatTime,
   formattedHtml,
+  hasEmoticons,
+  isMxc,
   previewText,
   quotedReplyId,
+  reactionShortcode,
   replyTargetId,
   senderName,
   stripReplyFallback,
@@ -148,14 +152,16 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
   }
 
   function addReaction(target: string, key: string) {
-    void act(`Couldn't react with ${key}.`, async (txnId) => {
+    // As others have it, so that it's named the same for everyone.
+    const shortcode = isMxc(key) ? reactionShortcode(reactionsOf(room, target, key)) : undefined;
+    void act(`Couldn't react with ${reactionName(room, target, key)}.`, async (txnId) => {
       // Trying again: it may be there by now.
       if (myReaction(room, target, key, client.getUserId()!)) return;
       await client.sendEvent(
         room.roomId,
         inThread,
         EventType.Reaction,
-        { "m.relates_to": { rel_type: RelationType.Annotation, event_id: target, key } },
+        { "m.relates_to": { rel_type: RelationType.Annotation, event_id: target, key }, ...(shortcode && { shortcode }) },
         txnId,
       );
     });
@@ -164,7 +170,7 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
   function takeBack(target: string, key: string, mine: MatrixEvent) {
     let quiet = false;
     // Refused, but wanted again by then: it's there, so nothing went wrong.
-    void act(() => (quiet ? null : `Couldn't remove your ${key} reaction.`), async (txnId) => {
+    void act(() => (quiet ? null : `Couldn't remove your ${reactionName(room, target, key)} reaction.`), async (txnId) => {
       quiet = false;
       stillWanted.get(mine)?.();
       if (mine.isRedacted()) return;
@@ -258,8 +264,8 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
   const body = event.getContent().body;
   // An image's original, for Copy image.
   const imageSource = isImageEvent(event) ? originalOf(event.getContent()) : undefined;
-  // A picture that shows by itself, an image or a video's still, can be hidden, and shown again.
-  const pictured = imageSource ? "image" : hasStill(event.getContent()) ? "preview" : null;
+  // A picture that shows by itself (an image, a video's still, custom emoticons, or one in a reaction) can be hidden, and shown again.
+  const pictured = imageSource ? "image" : hasStill(event.getContent()) ? "preview" : hasEmoticons(event.getContent()) || (eventId && hasPictureReactions(room, eventId)) ? "pictures" : null;
   const pictureShows = useMediaShows(client, room, eventId);
   const pictureLabel = `${pictureShows ? "Hide" : "Show"} ${pictured}`;
   const togglePicture = () => chooseMedia(client, eventId!, !pictureShows);
@@ -515,6 +521,14 @@ function reactionsOf(room: Room, eventId: string, key: string): MatrixEvent[] {
   return [...(rel?.getSortedAnnotationsByKey()?.find(([k]) => k === key)?.[1] ?? [])];
 }
 
+function hasPictureReactions(room: Room, eventId: string): boolean {
+  const rel = room.relations.getChildEventsForEvent(eventId, RelationType.Annotation, EventType.Reaction);
+  return !!rel?.getSortedAnnotationsByKey()?.some(([key, set]) => isMxc(key) && [...set].some(isThere));
+}
+
+/** A reaction as text: its emoji, or its name if it's a picture. */
+const reactionName = (room: Room, eventId: string, key: string) => (isMxc(key) ? (reactionShortcode(reactionsOf(room, eventId, key)) ?? "a picture") : key);
+
 function myReaction(room: Room, eventId: string, key: string, me: string): MatrixEvent | undefined {
   return reactionsOf(room, eventId, key).find((e) => e.getSender() === me && isThere(e));
 }
@@ -523,6 +537,7 @@ export function Reactions({ room, eventId, onToggle }: { room: Room; eventId: st
   const client = useClient();
   const rel = room.relations.getChildEventsForEvent(eventId, RelationType.Annotation, EventType.Reaction);
   const sorted = rel?.getSortedAnnotationsByKey();
+  const pictures = useMediaShows(client, room, eventId);
   if (!sorted?.length) return null;
   return (
     <div className="msg-reactions">
@@ -534,17 +549,19 @@ export function Reactions({ room, eventId, onToggle }: { room: Room; eventId: st
         const mine = live.some((e) => e.getSender() === client.getUserId());
         const names = live.map((e) => (e.getSender() === client.getUserId() ? "You" : senderName(room, e.getSender() ?? "")));
         const who = names.length > 12 ? `${names.slice(0, 12).join(", ")} and ${names.length - 12} others` : names.join(", ");
+        const picture = isMxc(key);
+        const name = picture ? (reactionShortcode(live) ?? "a picture") : key;
         return (
           <button
             key={key}
             className={`reaction ${mine ? "mine" : ""}`}
             onClick={() => onToggle(key)}
-            data-tip={`${who} reacted with ${key}`}
+            data-tip={`${who} reacted with ${name}`}
             data-tip-hold=""
-            aria-label={`${key}, ${live.length}: ${who}`}
+            aria-label={`${name}, ${live.length}: ${who}`}
             aria-pressed={mine}
           >
-            <span>{key}</span>
+            {picture ? <ReactionPicture mxc={key} label={name} pictures={pictures} /> : <span>{key}</span>}
             <span className="reaction-count">{live.length}</span>
           </button>
         );
@@ -589,6 +606,7 @@ function QuoteOf({ room, targetId, anchorPrefix }: { room: Room; targetId: strin
 
 function MessageBody({ room, event }: { room: Room; event: MatrixEvent }) {
   const client = useClient();
+  const pictures = useMediaShows(client, room, event.getId());
   if (event.isRedacted()) return <p className="msg-muted">Message deleted</p>;
   const undecrypted = undecryptedText(event, !!client.getCrypto());
   if (undecrypted) return <p className="msg-muted">{undecrypted}</p>;
@@ -608,19 +626,19 @@ function MessageBody({ room, event }: { room: Room; event: MatrixEvent }) {
     case MsgType.Emote:
       return (
         <p className="msg-text msg-emote">
-          * {senderName(room, event.getSender() ?? "")} <TextBody content={content} isReply={isReply} />
+          * {senderName(room, event.getSender() ?? "")} <TextBody content={content} isReply={isReply} pictures={pictures} />
         </p>
       );
     case MsgType.Notice:
       return (
         <div className="msg-text msg-notice">
-          <TextBody content={content} isReply={isReply} />
+          <TextBody content={content} isReply={isReply} pictures={pictures} />
         </div>
       );
     default:
       return (
         <div className="msg-text">
-          <TextBody content={content} isReply={isReply} />
+          <TextBody content={content} isReply={isReply} pictures={pictures} />
         </div>
       );
   }
@@ -629,11 +647,11 @@ function MessageBody({ room, event }: { room: Room; event: MatrixEvent }) {
 const URL_RE = /(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g;
 const EMOJI_ONLY = /^(?:\p{Extended_Pictographic}|\p{Emoji_Component}|\u200d|\ufe0f|\s){1,12}$/u;
 
-function TextBody({ content, isReply }: { content: Record<string, unknown>; isReply: boolean }) {
+function TextBody({ content, isReply, pictures }: { content: Record<string, unknown>; isReply: boolean; pictures: boolean }) {
   const formatted = formattedHtml(content);
   // The same string each time, so a re-render leaves the button's "Copied" (and a shown spoiler) as it is.
   const html = useMemo(() => formatted && withCopyButtons(formatted), [formatted]);
-  if (html) return <span className="rich" onClick={onRichClick} onAuxClick={revealSpoiler} onKeyDown={revealSpoiler} dangerouslySetInnerHTML={{ __html: html }} />;
+  if (html) return <RichText html={html} pictures={pictures} onClick={onRichClick} onAuxClick={revealSpoiler} onKeyDown={revealSpoiler} />;
   const body = stripReplyFallback(text(content.body), isReply);
   const big = EMOJI_ONLY.test(body) && /\p{Extended_Pictographic}/u.test(body);
   const parts = body.split(URL_RE);
