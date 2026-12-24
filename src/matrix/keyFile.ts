@@ -2,7 +2,7 @@
 // spec ("Key exports"), which Element and others write and read too. It's
 // locked with a passphrase, using the browser's own cryptography.
 import type { MatrixClient } from "matrix-js-sdk";
-import { keyCounts } from "./keysAtRisk";
+import { KeysClosed } from "./keyWrites";
 
 const BEGIN = "-----BEGIN MEGOLM SESSION DATA-----";
 const END = "-----END MEGOLM SESSION DATA-----";
@@ -16,7 +16,8 @@ const HEAD = 1 + SALT + IV + 4;
 const ROUNDS = 500_000;
 /** A file may ask for other numbers of rounds, but not so many that it would never open. */
 const MAX_ROUNDS = 10_000_000;
-export const MAX_FILE_BYTES = 200 * 1024 * 1024;
+/** About as much text as browsers can hold in one piece. */
+export const MAX_FILE_BYTES = 500 * 1024 * 1024;
 /** Bytes to a line of the file. */
 const LINE = 72;
 
@@ -94,30 +95,159 @@ function cryptoOf(client: MatrixClient) {
 export async function exportKeys(client: MatrixClient, passphrase: string): Promise<{ file: string; count: number }> {
   const keys = await cryptoOf(client).exportRoomKeys();
   if (!keys.length) throw new KeyFileError("This device has no encryption keys to export yet.");
-  return { file: await lock(JSON.stringify(keys), passphrase), count: keys.length };
+  const file = await lock(JSON.stringify(keys), passphrase);
+  if (file.length > MAX_FILE_BYTES) throw new KeyFileError("This device has too many encryption keys to fit in one file.");
+  return { file, count: keys.length };
+}
+
+const MEGOLM = "m.megolm.v1.aes-sha2";
+
+/** A key as files have it, and what's in it: where in its session it starts (it opens that message and all later ones). */
+interface Key {
+  entry: object;
+  /** Its room and session. */
+  id: string;
+  start: number;
+  raw: string;
+  /** Whose it's said to be: the library takes no copy of a key that says otherwise. */
+  sender: string;
+}
+
+/**
+ * Read a key, or null if it isn't one, or isn't of the session it says: the
+ * library would store it as that session's, and then refuse the real key.
+ * (The format is Olm's "session export": version, index, ratchet, public key.)
+ */
+function readKey(entry: unknown): Key | null {
+  const k = entry as Partial<Record<"algorithm" | "room_id" | "session_id" | "session_key" | "sender_key" | "sender_claimed_keys", unknown>> | null;
+  if (k?.algorithm !== MEGOLM || typeof k.room_id !== "string" || typeof k.session_id !== "string" || typeof k.session_key !== "string") return null;
+  let raw: string;
+  try {
+    raw = atob(k.session_key);
+  } catch {
+    return null;
+  }
+  if (raw.length !== 165 || raw.charCodeAt(0) !== 1) return null;
+  if (btoa(raw.slice(133)).replace(/=+$/, "") !== k.session_id) return null;
+  const start = [1, 2, 3, 4].reduce((n, i) => n * 256 + raw.charCodeAt(i), 0);
+  // As the library has it: the claimed keys may be left out, but not be anything else.
+  const { sender_key: from, sender_claimed_keys: claims = {} } = k;
+  if (typeof from !== "string" || typeof claims !== "object" || !claims) return null;
+  const claimed = Object.entries(claims);
+  if (!claimed.every(([, v]) => typeof v === "string")) return null;
+  const said = [from, ...claimed.map(([name, v]) => `${name}:${v as string}`).sort()];
+  const sender = JSON.stringify(said.map((v) => v.replace(/=+$/, "")));
+  return { entry: k, id: JSON.stringify([k.room_id, k.session_id]), start, raw, sender };
+}
+
+/** A key as it is from a later message on: Megolm's ratchet, four parts that each step 256 times as often as the one before. */
+async function advance(raw: string, from: number, to: number): Promise<string> {
+  const all = Uint8Array.from(raw, (c) => c.charCodeAt(0));
+  const part = (i: number) => all.subarray(5 + i * 32, 37 + i * 32);
+  const hash = async (i: number, into: number) => {
+    const key = await crypto.subtle.importKey("raw", part(i), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    part(into).set(new Uint8Array(await crypto.subtle.sign("HMAC", key, new Uint8Array([into]))));
+  };
+  let at = from;
+  for (let i = 0; i < 4; i++) {
+    const every = 256 ** (3 - i);
+    const steps = Math.floor(to / every) - Math.floor(at / every);
+    if (!steps) continue;
+    for (let n = 1; n < steps; n++) await hash(i, i);
+    // The last step starts the parts after it anew, and itself last.
+    for (let into = 3; into >= i; into--) await hash(i, into);
+    at = Math.floor(to / every) * every;
+  }
+  new DataView(all.buffer).setUint32(1, to);
+  return String.fromCharCode(...all);
+}
+
+/** Whether `mine` opens all that `theirs` does: the same key, from the same message or an earlier one. */
+async function covers(mine: Key, theirs: Key): Promise<boolean> {
+  if (mine.sender !== theirs.sender || mine.start > theirs.start) return false;
+  return (mine.start === theirs.start ? mine.raw : await advance(mine.raw, mine.start, theirs.start)) === theirs.raw;
+}
+
+/** Keys go in this many at a time, so sync, and stopping, needn't wait long. */
+const BATCH = 200;
+
+/** What came of an import: `count` keys in the file, of which `added` were new here (or start earlier than this device's) and `skipped` couldn't be used. */
+export interface Imported {
+  count: number;
+  added: number;
+  skipped: number;
 }
 
 /**
  * Add the keys in a file to this device: messages waiting for one become
- * readable, and the keys go to your key backup, if it's on. Says how many
- * the file holds, and how many this device didn't have (null if it can't tell).
+ * readable, and the keys go to your key backup, if it's on.
  */
-export async function importKeys(client: MatrixClient, file: Blob, passphrase: string): Promise<{ count: number; added: number | null }> {
+export async function importKeys(client: MatrixClient, file: Blob, passphrase: string): Promise<Imported> {
   const api = cryptoOf(client);
-  if (file.size > MAX_FILE_BYTES) throw new KeyFileError(NOT_ONE);
+  if (file.size > MAX_FILE_BYTES) throw new KeyFileError("This file is too big for Aether to read.");
   const text = await unlock(await file.text(), passphrase);
-  let keys: unknown;
+  let entries: unknown;
   try {
-    keys = JSON.parse(text);
+    entries = JSON.parse(text);
   } catch {
     // Reported below.
   }
-  if (!Array.isArray(keys)) throw new KeyFileError(DAMAGED);
-  if (!keys.length) return { count: 0, added: 0 };
-  const count = () => keyCounts(client).then((c) => c?.total ?? null, () => null);
-  const before = await count();
-  await api.importRoomKeysAsJson(text);
-  const after = await count();
-  // Others may have arrived meanwhile.
-  return { count: keys.length, added: before === null || after === null ? null : Math.min(Math.max(after - before, 0), keys.length) };
+  if (!Array.isArray(entries)) throw new KeyFileError(DAMAGED);
+
+  // Each session's keys, the earliest first.
+  const sessions = new Map<string, Key[]>();
+  let unusable = 0;
+  for (const entry of entries) {
+    const key = readKey(entry);
+    if (!key) {
+      unusable++;
+      continue;
+    }
+    // Every copy, even of the same key: the library may refuse one for what else it says, and take the next.
+    const copies = sessions.get(key.id);
+    if (copies) copies.push(key);
+    else sessions.set(key.id, [key]);
+  }
+  if (!sessions.size) return { count: unusable, added: 0, skipped: unusable };
+  for (const keys of sessions.values()) keys.sort((a, b) => a.start - b.start);
+
+  const held = async () => new Map((await api.exportRoomKeys()).flatMap((k) => readKey(k) ?? []).map((k) => [k.id, k]));
+  const before = await held();
+  const put = (keys: Key[]) => api.importRoomKeysAsJson(JSON.stringify(keys.map((k) => k.entry)));
+  // The library keeps the better of what it has and what comes, but of two
+  // that come together, the last: so never one session twice in a batch.
+  for (let nth = 0, left = [...sessions.values()]; left.length; left = left.filter((keys) => keys.length > ++nth)) {
+    for (let i = 0; i < left.length; i += BATCH) {
+      const batch = left.slice(i, i + BATCH).map((keys) => keys[nth]);
+      try {
+        await put(batch);
+      } catch (err) {
+        if (err instanceof KeysClosed) throw err;
+        // One it can't read keeps out the rest: one by one, then.
+        for (const key of batch) {
+          await put([key]).catch((e: unknown) => {
+            if (e instanceof KeysClosed) throw e;
+          });
+        }
+      }
+    }
+  }
+
+  // It doesn't say which it left out, so look.
+  const after = await held();
+  let added = 0;
+  let had = 0;
+  let skipped = unusable;
+  for (const [id, copies] of sessions) {
+    const was = before.get(id);
+    const is = after.get(id);
+    let covered = 0;
+    for (const key of copies) if (is && (await covers(is, key))) covered++;
+    skipped += copies.length - covered;
+    // Copies of one key count once.
+    if (!covered) continue;
+    if (was && was.start <= is!.start) had++;
+    else added++;
+  }
+  return { count: added + had + skipped, added, skipped };
 }

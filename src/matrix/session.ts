@@ -1,3 +1,4 @@
+import { endTurns, takeTurns } from "./keyWrites";
 import { AutoDiscovery, ClientEvent, HttpApiEvent, SyncState, createClient, type MatrixClient } from "matrix-js-sdk";
 import type { ValidatedAuthMetadata } from "matrix-js-sdk";
 import { disposeMedia } from "./media";
@@ -347,6 +348,7 @@ async function startCrypto(client: MatrixClient, session: Session, mode: CryptoM
     fence();
     if (blocked) return setEncryptionUnavailable(client, blocked);
     await client.initRustCrypto({ cryptoDatabasePrefix: cryptoPrefix(session.id), storageKey });
+    takeTurns(client);
     markStoreOpened(session.id);
   } catch (err) {
     if (err instanceof StartStopped) throw err;
@@ -359,10 +361,11 @@ async function startCrypto(client: MatrixClient, session: Session, mode: CryptoM
  * writes nothing more to this device, so another tab may take over.
  */
 export async function stopClient(client: MatrixClient): Promise<void> {
+  const written = endTurns(client);
   client.stopClient();
   const teardown = teardowns.get(client);
   teardowns.delete(client);
-  await teardown?.();
+  await Promise.all([written, teardown?.()]);
 }
 
 /**

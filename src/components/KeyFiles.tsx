@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useClient } from "../matrix/hooks";
-import { exportKeys, importKeys, KeyFileError } from "../matrix/keyFile";
+import { exportKeys, importKeys, KeyFileError, type Imported } from "../matrix/keyFile";
 import { useModal } from "./useModal";
 
 const MIN_PASSPHRASE = 12;
@@ -57,6 +57,7 @@ function ExportDialog({ returnFocus, onClose }: { returnFocus: HTMLElement; onCl
   const [passphrase, setPassphrase] = useState("");
   const [again, setAgain] = useState("");
   const work = useWork("export your keys");
+  const saved = useRef<{ file: string; name: string } | null>(null);
   const short = passphrase.trim().length < MIN_PASSPHRASE;
 
   function submit(e: FormEvent) {
@@ -67,13 +68,25 @@ function ExportDialog({ returnFocus, onClose }: { returnFocus: HTMLElement; onCl
       const { file, count } = await exportKeys(client, passphrase);
       if (!current()) return null; // Closed meanwhile: no file, then.
       const name = `aether-keys-${new Date().toISOString().slice(0, 10)}.txt`;
+      saved.current = { file, name };
       save(file, name);
       return `Your browser is saving ${plural(count)} as ${name}. Make sure the file is there, and keep its passphrase somewhere safe.`;
     });
   }
 
   return (
-    <KeyDialog title="Export encryption keys" returnFocus={returnFocus} onClose={onClose} done={work.done}>
+    <KeyDialog
+      title="Export encryption keys"
+      returnFocus={returnFocus}
+      onClose={onClose}
+      done={work.done}
+      // Browsers may block a download that comes long after the tap that asked for it, and don't say so.
+      again={
+        <button type="button" className="btn" onClick={() => saved.current && save(saved.current.file, saved.current.name)}>
+          Save again
+        </button>
+      }
+    >
       <form className="dialog-form" onSubmit={submit}>
         <p>The file will let anyone who has it and its passphrase read your encrypted messages, so choose a passphrase you use nowhere else. Several random words work well.</p>
         <p className="muted">Without the passphrase the file can't be opened, and nobody can recover it for you.</p>
@@ -99,6 +112,17 @@ function ExportDialog({ returnFocus, onClose }: { returnFocus: HTMLElement; onCl
   );
 }
 
+/** What came of an import: only what was seen to be so. */
+function report({ count, added, skipped }: Imported): string {
+  if (!count) return "There are no keys in this file.";
+  const had = count - added - skipped;
+  const said: string[] = [];
+  if (added) said.push(`Imported ${plural(added)}. Messages that needed ${added === 1 ? "it" : "them"} can now be read here.`);
+  if (had) said.push(`This device already had ${plural(had)}${had < count ? " from this file" : ", all that's in this file"}.`);
+  if (skipped) said.push(`${plural(skipped)} couldn't be imported. ${skipped === 1 ? "It" : "They"} may be damaged, or not match what this device has.`);
+  return said.join(" ");
+}
+
 function ImportDialog({ file, returnFocus, onClose }: { file: File; returnFocus: HTMLElement; onClose(): void }) {
   const client = useClient();
   const [passphrase, setPassphrase] = useState("");
@@ -111,11 +135,7 @@ function ImportDialog({ file, returnFocus, onClose }: { file: File; returnFocus:
   function submit(e: FormEvent) {
     e.preventDefault();
     void work.run(async () => {
-      const { count, added } = await importKeys(client, file, passphrase);
-      if (!count) return "There are no keys in this file.";
-      if (added === null) return `Imported ${plural(count)}.`;
-      if (!added) return count === 1 ? "This device already had the key in this file." : `This device already had all ${plural(count)} in this file.`;
-      return `Imported ${plural(added)}${added < count ? `. This device already had the other ${(count - added).toLocaleString()}` : ""}. Messages that needed ${added === 1 ? "it" : "them"} can now be read here.`;
+      return report(await importKeys(client, file, passphrase));
     });
   }
 
@@ -180,7 +200,7 @@ const Problem = ({ text }: { text: string | null }) =>
   );
 
 /** The dialog around either: what it asks (`children`), then only what came of it (`done`). */
-function KeyDialog({ title, returnFocus, onClose, done, children }: { title: string; returnFocus: HTMLElement; onClose(): void; done: string | null; children: ReactNode }) {
+function KeyDialog({ title, returnFocus, onClose, done, again, children }: { title: string; returnFocus: HTMLElement; onClose(): void; done: string | null; again?: ReactNode; children: ReactNode }) {
   const titleId = useId();
   const dialog = useRef<HTMLDivElement>(null);
   const ok = useRef<HTMLButtonElement>(null);
@@ -197,6 +217,7 @@ function KeyDialog({ title, returnFocus, onClose, done, children }: { title: str
           <>
             <p role="status">{done}</p>
             <div className="dialog-actions">
+              {again}
               <button ref={ok} type="button" className="btn btn-primary" onClick={onClose}>
                 Done
               </button>
