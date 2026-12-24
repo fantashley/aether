@@ -45,6 +45,10 @@ it("exports under a passphrase typed twice, and gives focus back", async () => {
   expect(saved).toEqual([expect.stringMatching(/^aether-keys-\d{4}-\d\d-\d\d\.txt$/)]);
   expect(screen.queryByLabelText("Passphrase")).toBeNull();
   expect(document.activeElement).toBe(button("Done"));
+  // In case the browser blocked the first: the same file, not locked anew.
+  fireEvent.click(button("Save again"));
+  expect(saved).toEqual([saved[0], saved[0]]);
+  expect(make).toHaveBeenCalledOnce();
   fireEvent.click(button("Done"));
   expect(document.activeElement).toBe(button("Export keys"));
 });
@@ -78,22 +82,23 @@ it("imports the file you choose, and stays until that's done", async () => {
   type("Passphrase", "wrong");
   fireEvent.click(button("Import"));
   expect((await screen.findByRole("alert")).textContent).toContain("not the passphrase");
-  let finish!: (r: { count: number; added: number | null }) => void;
+  let finish!: (r: { count: number; added: number; skipped: number }) => void;
   read.mockReturnValueOnce(new Promise((ok) => (finish = ok)));
   type("Passphrase", "right");
   fireEvent.click(button("Import"));
   fireEvent.keyDown(document.activeElement!, { key: "Escape" });
   expect(screen.getByRole("dialog")).toBeTruthy();
   expect(button("Cancel").disabled).toBe(true);
-  finish({ count: 12, added: 3 });
-  expect((await screen.findByRole("status")).textContent).toBe("Imported 3 keys. This device already had the other 9. Messages that needed them can now be read here.");
+  finish({ count: 12, added: 3, skipped: 0 });
+  expect((await screen.findByRole("status")).textContent).toBe("Imported 3 keys. Messages that needed them can now be read here. This device already had 9 keys from this file.");
   expect(read).toHaveBeenLastCalledWith(expect.anything(), file, "right");
   fireEvent.click(button("Done"));
   expect(document.activeElement).toBe(button("Import keys"));
   for (const [result, says] of [
-    [{ count: 0, added: 0 }, "There are no keys in this file."],
-    [{ count: 5, added: 0 }, "This device already had all 5 keys in this file."],
-    [{ count: 5, added: null }, "Imported 5 keys."],
+    [{ count: 0, added: 0, skipped: 0 }, "There are no keys in this file."],
+    [{ count: 5, added: 0, skipped: 0 }, "This device already had 5 keys, all that's in this file."],
+    [{ count: 5, added: 1, skipped: 4 }, "Imported 1 key. Messages that needed it can now be read here. 4 keys couldn't be imported. They may be damaged, or not match what this device has."],
+    [{ count: 1, added: 0, skipped: 1 }, "1 key couldn't be imported. It may be damaged, or not match what this device has."],
   ] as const) {
     read.mockResolvedValueOnce(result);
     choose();
