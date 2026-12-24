@@ -3,6 +3,7 @@ import { useCall } from "../matrix/calls";
 import { senderName } from "../matrix/events";
 import { useClient } from "../matrix/hooks";
 import { useIgnoredUsers } from "../matrix/ignore";
+import { useCalls, useCanCall } from "./CallWindow";
 
 const MOST_NAMES = 3;
 
@@ -11,6 +12,9 @@ export function CallBar({ room }: { room: Room }) {
   const client = useClient();
   const ignored = useIgnoredUsers(client);
   const me = client.getUserId();
+  const calls = useCalls();
+  const canCall = useCanCall(room);
+  const here = calls?.roomId === room.roomId;
   const people = useCall(client, room).filter((id) => !ignored.has(id));
   if (!people.length) return null;
   const names = people.map((id) => (id === me ? "You" : senderName(room, id)));
@@ -25,7 +29,14 @@ export function CallBar({ room }: { room: Room }) {
           {more > 0 && ` and ${more} more`}
         </span>
       </span>
-      {!people.includes(me ?? "") && <span className="muted call-how">Join from Element</span>}
+      {/* On this call already: the strip above has the way back to it. */}
+      {here ? null : canCall ? (
+        <button className="btn btn-sm btn-primary" onClick={() => calls?.open(room, "video", true)}>
+          Join
+        </button>
+      ) : (
+        canCall === false && !people.includes(me ?? "") && <span className="muted call-how">Join from Element</span>
+      )}
     </div>
   );
 }

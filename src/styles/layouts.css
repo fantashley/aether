@@ -441,6 +441,21 @@ audio.msg-player { width: 320px; }
 .call-people { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
 .call-how { flex: none; font-size: 12px; }
 
+/* The call you're in, over its room, beside the room list. Elsewhere in the
+   app it's out of sight but keeps its size, so it goes on undisturbed. */
+.call-window {
+  position: absolute; top: 0; bottom: 0; right: 0; left: var(--sidebar-width, 300px); z-index: 6;
+  display: flex; flex-direction: column; background: var(--bg); padding-bottom: var(--safe-bottom);
+}
+.call-window[data-shown="false"] { visibility: hidden; pointer-events: none; }
+.call-window iframe { flex: 1; min-height: 0; width: 100%; border: 0; background: var(--bg); }
+.call-head { display: flex; align-items: center; gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--bg-elev); }
+.call-head-name { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 760px) { .call-window { left: 0; } }
+/* While you're elsewhere: the way back to it. */
+.call-strip { display: flex; align-items: center; gap: 8px; padding: 6px 16px; background: color-mix(in srgb, var(--accent) 22%, var(--bg-elev)); }
+.call-strip-name { flex: 1; min-width: 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 /* Pinned messages: a bar under the room header. */
 .pinned-bar {
   display: flex; align-items: center; gap: 8px;

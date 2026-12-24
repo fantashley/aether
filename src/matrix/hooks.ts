@@ -96,7 +96,7 @@ export interface RoomSummary {
   marked: boolean;
 }
 
-function directRoomIds(client: MatrixClient): Set<string> {
+export function directRoomIds(client: MatrixClient): Set<string> {
   const content = client.getAccountData(EventType.Direct)?.getContent<Record<string, string[]>>() ?? {};
   return new Set(Object.values(content).flat());
 }

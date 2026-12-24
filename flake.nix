@@ -34,6 +34,7 @@
               ./index.html
               ./tsconfig.json
               ./vite.config.ts
+              ./elementCall.ts
               ./public
               ./src
             ];
@@ -41,7 +42,7 @@
 
           # Regenerate after any change to package-lock.json:
           #   nix run nixpkgs#prefetch-npm-deps -- package-lock.json
-          npmDepsHash = "sha256-PsuIr9GBwUJ4YLXWNeZyP9nScTcVLEvCD8LjXaeHBy0=";
+          npmDepsHash = "sha256-omLtzZtnsSQm0xmiTzHKSBUNWh6JUNL7xVI1Lw+o8Yg=";
           nodejs = pkgs.nodejs_24;
 
           # `npm run build` typechecks and bundles; the tests run as the check phase.

@@ -7,6 +7,8 @@ import { followTouch } from "./touchScroll";
 import { WHEEL_MS, above, isWheelJump } from "./wheelJump";
 import { PinsContext, setPinned, usePins } from "../matrix/pins";
 import { CallBar } from "./CallBar";
+import { useCalls, useCanCall } from "./CallWindow";
+import { useCall } from "../matrix/calls";
 import { PinnedBar } from "./PinnedBar";
 import { useIgnoredUsers } from "../matrix/ignore";
 import { JumpDateDialog, JumpMenu } from "./JumpToDate";
@@ -186,6 +188,7 @@ export function RoomView({
   }, []);
   const backToPeople = useCallback(() => setPerson(null), []);
   /** What opened the room's settings, while they're open. */
+  const [callMenu, setCallMenu] = useState<{ x: number; y: number; from: HTMLElement } | null>(null);
   const [settingsFrom, setSettingsFrom] = useState<HTMLElement | null>(null);
   const closeSettings = useCallback(() => setSettingsFrom(null), []);
   const [showSearch, setShowSearch] = useState(false);
@@ -644,6 +647,13 @@ export function RoomView({
   const cryptoOff = encryptionUnavailable(client);
   const invite = room.getMyMembership() === KnownMembership.Invite;
   const joined = room.getMyMembership() === KnownMembership.Join;
+  const calls = useCalls();
+  const canCall = !!useCanCall(room) && joined && calls?.roomId !== room.roomId;
+  // Where a call is going on already, this joins it.
+  const ongoing = useCall(client, room).length > 0;
+  const callItems = canCall
+    ? (["voice", "video"] as const).map((kind) => ({ label: kind === "voice" ? "Voice call" : "Video call", onSelect: () => calls?.open(room, kind, ongoing) }))
+    : [];
   const rawTopic: unknown = room.currentState.getStateEvents(EventType.RoomTopic, "")?.getContent().topic;
   const topic = typeof rawTopic === "string" ? rawTopic : undefined;
 
@@ -791,6 +801,20 @@ export function RoomView({
             <span className="pill-text">Encrypted</span>
           </span>
         )}
+        {canCall && (
+          <button
+            className="icon-btn head-wide"
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              setCallMenu({ x: r.left, y: r.bottom + 4, from: e.currentTarget });
+            }}
+            aria-haspopup="menu"
+            aria-label="Call"
+            data-tip="Call"
+          >
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden><path d="M6.5 3.5l3 .7 1 4-2 1.6a12 12 0 005.7 5.7l1.6-2 4 1 .7 3c-.4 1.7-1.8 3-3.6 3C9.5 20.5 3.5 14.5 3.5 7.1c0-1.8 1.3-3.2 3-3.6z" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"/></svg>
+          </button>
+        )}
         {joined && (
           <button
             className="icon-btn head-wide"
@@ -836,6 +860,9 @@ export function RoomView({
           </button>
         )}
       </header>
+      {callMenu && canCall && (
+        <ContextMenu x={callMenu.x} y={callMenu.y} label="Call" returnFocus={callMenu.from} trigger={callMenu.from} onClose={() => setCallMenu(null)} items={callItems} />
+      )}
       {moreMenu && (
         <ContextMenu
           x={moreMenu.x}
@@ -845,6 +872,7 @@ export function RoomView({
           trigger={moreMenu.from}
           onClose={() => setMoreMenu(null)}
           items={[
+            ...callItems,
             {
               label: "Jump to date",
               onSelect: () => {
