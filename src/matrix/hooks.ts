@@ -1,4 +1,4 @@
-import { useCallback, createContext, useContext, useEffect, useMemo, useReducer, useSyncExternalStore } from "react";
+import { useCallback, createContext, useContext, useEffect, useMemo, useReducer, useState, useSyncExternalStore } from "react";
 import {
   ClientEvent,
   EventType,
@@ -11,6 +11,7 @@ import {
   type MatrixClient,
   type MatrixEvent,
   type Room,
+  type RoomState,
 } from "matrix-js-sdk";
 import { catchUp, type TimelineView } from "./timelineView";
 import { lastActive } from "./roomActivity";
@@ -23,6 +24,22 @@ export function useClient(): MatrixClient {
   const client = useContext(ClientContext);
   if (!client) throw new Error("useClient outside ClientContext");
   return client;
+}
+
+/** Follow the room's state, re-rendering when it changes. */
+export function useRoomState(room: Room): number {
+  const client = useClient();
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    const onEvent = (_e: MatrixEvent, state: RoomState) => {
+      if (state.roomId === room.roomId) setVersion((v) => v + 1);
+    };
+    client.on(RoomStateEvent.Events, onEvent);
+    return () => {
+      client.off(RoomStateEvent.Events, onEvent);
+    };
+  }, [client, room]);
+  return version;
 }
 
 /** Re-render (at most once per frame) whenever any of the given client events fire. */

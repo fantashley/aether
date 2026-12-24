@@ -1,4 +1,4 @@
-import { EventType, type MatrixClient, type Room } from "matrix-js-sdk";
+import { EventType, HistoryVisibility, type MatrixClient, type Room } from "matrix-js-sdk";
 import { NotFresh, isFresh } from "./freshness";
 import { isSafeImageType, uploadFile } from "./media";
 
@@ -9,6 +9,19 @@ export interface RoomSettings {
   topic: string;
   avatar: string | null;
   encrypted: boolean;
+  /** Who can read what was sent before they joined. Without the event, "shared", as the spec has it. */
+  history: HistoryVisibility;
+}
+
+const isVisibility = (v: string): v is HistoryVisibility => (Object.values(HistoryVisibility) as string[]).includes(v);
+
+/**
+ * Whether inviting someone hands them the keys to earlier encrypted
+ * messages: the SDK does, wherever the room lets new members read them.
+ */
+export function inviteSharesHistory(room: Room): boolean {
+  const { encrypted, history } = currentSettings(room);
+  return encrypted && (history === HistoryVisibility.Shared || history === HistoryVisibility.WorldReadable);
 }
 
 /** What the room's settings are now. */
@@ -18,11 +31,13 @@ export function currentSettings(room: Room): RoomSettings {
     const v = state.getStateEvents(type, "")?.getContent()?.[key];
     return typeof v === "string" ? v : "";
   };
+  const history = text(EventType.RoomHistoryVisibility, "history_visibility");
   return {
     name: text(EventType.RoomName, "name"),
     topic: text(EventType.RoomTopic, "topic"),
     avatar: text(EventType.RoomAvatar, "url") || null,
     encrypted: room.hasEncryptionStateEvent(),
+    history: isVisibility(history) ? history : HistoryVisibility.Shared,
   };
 }
 
@@ -34,6 +49,7 @@ export function settingsPermissions(client: MatrixClient, room: Room) {
     topic: may(EventType.RoomTopic),
     avatar: may(EventType.RoomAvatar),
     encryption: may(EventType.RoomEncryption),
+    history: may(EventType.RoomHistoryVisibility),
   };
 }
 
@@ -112,4 +128,10 @@ export async function enableEncryption(client: MatrixClient, room: Room): Promis
   if (room.hasEncryptionStateEvent()) return;
   if (!settingsPermissions(client, room).encryption) throw new SettingsError("You can't turn on encryption here.");
   await client.sendStateEvent(room.roomId, EventType.RoomEncryption, { algorithm: "m.megolm.v1.aes-sha2" }, "");
+}
+
+/** Change who can read earlier messages. It holds for messages sent from then on. */
+export async function setHistoryVisibility(client: MatrixClient, room: Room, history: HistoryVisibility): Promise<void> {
+  if (!settingsPermissions(client, room).history) throw new SettingsError("You can't change who reads earlier messages here.");
+  await client.sendStateEvent(room.roomId, EventType.RoomHistoryVisibility, { history_visibility: history }, "");
 }

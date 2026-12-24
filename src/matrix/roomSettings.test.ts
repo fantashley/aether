@@ -32,7 +32,7 @@ export function world(opts: { state?: Record<string, Record<string, unknown>>; m
 describe("reading", () => {
   it("takes only string values", () => {
     const { room } = world({ state: { "m.room.name": { name: 7 }, "m.room.topic": { topic: "Hi" }, "m.room.avatar": { url: "mxc://hs/a" } } });
-    expect(currentSettings(room)).toEqual({ name: "", topic: "Hi", avatar: "mxc://hs/a", encrypted: false });
+    expect(currentSettings(room)).toEqual({ name: "", topic: "Hi", avatar: "mxc://hs/a", encrypted: false, history: "shared" });
   });
 });
 

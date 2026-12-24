@@ -85,6 +85,8 @@ button.code-copy:hover { background: var(--surface-hover); }
 .mention-name { font-weight: 600; }
 .emoji-option { font-size: 1.3em; line-height: 1; }
 .mention-id { color: var(--text-muted); font-size: 0.86em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* What a command does is read whole, however narrow the list. */
+.mention-id.command-help { white-space: normal; }
 @media (pointer: coarse) { .mention-list li { min-height: 44px; } }
 .msg.own .msg-bubble a { color: inherit; }
 

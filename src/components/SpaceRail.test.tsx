@@ -42,8 +42,8 @@ afterEach(() => {
 
 function show(current: string | null = "!work") {
   const onChoose = vi.fn();
-  const client = { getUserId: () => "@me:hs" } as unknown as MatrixClient;
-  const space = { roomId: "!work", name: "Work", canInvite: () => may.invite } as unknown as Room;
+  const client = { getUserId: () => "@me:hs", on: () => {}, off: () => {} } as unknown as MatrixClient;
+  const space = { roomId: "!work", name: "Work", canInvite: () => may.invite, hasEncryptionStateEvent: () => false, currentState: { getStateEvents: () => null } } as unknown as Room;
   render(
     <ClientContext.Provider value={client}>
       <SpaceRail spaces={[{ space, name: "Work", unread: 0, highlight: 0 }]} current={current} homeUnread={0} homeHighlight={0} onChoose={onChoose} onCreateSpace={() => {}} />

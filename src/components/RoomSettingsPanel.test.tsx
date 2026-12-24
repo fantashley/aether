@@ -46,6 +46,20 @@ function setup(opts: { crypto?: boolean; encrypted?: boolean; leave?: () => Prom
 }
 
 describe("room settings drawer", () => {
+  it("shows who can read earlier messages, as they are, and lets you change it", async () => {
+    const { client, changeState } = setup({ encrypted: true });
+    const who = () => screen.getByLabelText("Who can read a message") as HTMLSelectElement;
+    expect(who().value).toBe("shared");
+    // Not to people outside an encrypted room.
+    expect([...who().options].map((o) => o.value)).toEqual(["shared", "invited", "joined"]);
+    fireEvent.change(who(), { target: { value: "joined" } });
+    await waitFor(() => expect(client.sendStateEvent).toHaveBeenCalledWith("!r", "m.room.history_visibility", { history_visibility: "joined" }, ""));
+    changeState("m.room.history_visibility", { history_visibility: "invited" });
+    await waitFor(() => expect(who().value).toBe("invited"));
+    changeState("m.room.history_visibility", { history_visibility: "nonsense" });
+    expect(who().value).toBe("shared");
+  });
+
   it("saves only what you edited, showing others' changes to the rest", async () => {
     const { client, changeState } = setup();
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Mine" } });

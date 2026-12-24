@@ -18,6 +18,7 @@ import { mediaInfo, mediaKindOf } from "../matrix/playable";
 import { assertFresh, isFresh, useFresh, useIncomplete } from "../matrix/freshness";
 import { threadIdOf } from "../matrix/threads";
 import { commandHints, commandInfo, escapeMarkdown, FACES, parseCommand, type CommandInfo } from "../matrix/commands";
+import { inviteSharesHistory } from "../matrix/roomSettings";
 import { joinByAddress, parseUserId, StartError } from "../matrix/rooms";
 import { useNavigate } from "./navigate";
 import { keepDraft, keepEdit, keepVoice, takeDraft, takeEdit, takeVoice } from "./drafts";
@@ -984,7 +985,7 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
                 /{c.name}
                 {c.args && <span className="muted"> {c.args}</span>}
               </span>
-              <span className="mention-id">{c.description}</span>
+              <span className="mention-id command-help">{c.name === "invite" && inviteSharesHistory(room) ? "Invite someone, who can then read earlier messages" : c.description}</span>
             </li>
           ))}
         </ul>
