@@ -140,7 +140,7 @@ export function AppearancePanel({ onClose }: { onClose(): void }) {
             <input type="checkbox" checked={linkPreviews} onChange={(e) => update({ linkPreviews: e.target.checked })} />
             <span>
               Show link previews
-              <small className="muted">Only in unencrypted rooms, where your server can see messages anyway.</small>
+              <small className="muted">In encrypted rooms, only those that come with the message: your server is never asked about links there.</small>
             </span>
           </label>
         </fieldset>
