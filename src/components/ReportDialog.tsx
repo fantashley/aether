@@ -2,7 +2,7 @@ import { createContext, useCallback, useEffect, useId, useRef, useState, type Fo
 import { createPortal } from "react-dom";
 import { KnownMembership, type MatrixClient, type MatrixEvent, type Room } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
-import { setIgnored } from "../matrix/ignore";
+import { setIgnored, Unconfirmed } from "../matrix/ignore";
 import { useModal } from "./useModal";
 
 /** A message to report, as it was shown when Report was chosen. */
@@ -95,8 +95,8 @@ export function ReportDialog({ onClose, ...what }: Reported & { onClose(): void 
     try {
       await setIgnored(client, shown.getSender()!, true);
       setIgnoring("done");
-    } catch {
-      setError(`Couldn't ignore ${name}. Try again.`);
+    } catch (err) {
+      setError(err instanceof Unconfirmed ? `Your server hasn't confirmed ignoring ${name} yet. It may still go through.` : `Couldn't ignore ${name}. Try again.`);
       setIgnoring("no");
     }
   }

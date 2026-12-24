@@ -33,7 +33,7 @@ function setup(opts: { crypto?: boolean; encrypted?: boolean; leave?: () => Prom
   const onClose = vi.fn();
   render(
     <ClientContext.Provider value={client}>
-      <RoomSettingsPanel room={room} onClose={onClose} space={opts.space} />
+      <RoomSettingsPanel room={room} onClose={onClose} returnFocus={null} space={opts.space} />
     </ClientContext.Provider>,
   );
   const changeState = (type: string, content: Record<string, unknown>) => {
@@ -46,6 +46,30 @@ function setup(opts: { crypto?: boolean; encrypted?: boolean; leave?: () => Prom
 }
 
 describe("room settings drawer", () => {
+  it("gives the keyboard back to what opened it, unless something else has it", () => {
+    const { client } = setup();
+    cleanup();
+    const opener = document.body.appendChild(document.createElement("button"));
+    const other = document.body.appendChild(document.createElement("button"));
+    const room = { roomId: "!r", name: "Old", hasEncryptionStateEvent: () => false, getMyMembership: () => "join", getMxcAvatarUrl: () => null, getAvatarFallbackMember: () => null, currentState: { getStateEvents: () => null, mayClientSendStateEvent: () => true } } as unknown as Room;
+    const open = () =>
+      render(
+        <ClientContext.Provider value={client}>
+          <RoomSettingsPanel room={room} onClose={() => {}} returnFocus={opener} space />
+        </ClientContext.Provider>,
+      );
+    const first = open();
+    expect(document.activeElement).toBe(screen.getByRole("dialog", { name: "Space settings" }));
+    first.unmount();
+    expect(document.activeElement).toBe(opener);
+    const second = open();
+    other.focus();
+    second.unmount();
+    expect(document.activeElement).toBe(other);
+    opener.remove();
+    other.remove();
+  });
+
   it("shows who can read earlier messages, as they are, and lets you change it", async () => {
     const { client, changeState } = setup({ encrypted: true });
     const who = () => screen.getByLabelText("Who can read a message") as HTMLSelectElement;
