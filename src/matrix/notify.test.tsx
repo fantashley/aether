@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { EventEmitter } from "events";
-import { ClientEvent, createClient, MatrixEvent, MatrixEventEvent, RoomEvent, SyncState, type MatrixClient, type Room } from "matrix-js-sdk";
+import { ClientEvent, createClient, MatrixEvent, MatrixEventEvent, Room, RoomEvent, SyncState, type MatrixClient } from "matrix-js-sdk";
 import { setNotifications, shouldNotify, watchNotifications } from "./notify";
 import { showingThread } from "./threads";
 import { NotificationSetting } from "../components/NotificationsPanel";
@@ -76,6 +76,248 @@ describe("what notifies", () => {
     expect(shouldNotify(world({ notify: false }).client, msg(), room)).toBe(false);
     const invited = world({ membership: "invite" });
     expect(shouldNotify(invited.client, msg(), invited.room)).toBe(false);
+  });
+});
+
+describe("a call", () => {
+  const BOB = "@bob:hs", SLOT = "m.call#ROOM", STICKY = "msc4354_sticky_key";
+  const RING = "org.matrix.msc4075.rtc.notification", MEMBER = "org.matrix.msc3401.call.member";
+  let n = 0;
+  const raw = (type: string, sender: string, content: object, more: object = {}) => ({ type, sender, content, event_id: `$e${++n}`, room_id: "!r:hs", origin_server_ts: NOW - 1000, ...more });
+  const ring = (content: object = {}, more: object = {}, sender = BOB) => raw(RING, sender, { slot_id: SLOT, "m.mentions": { room: true }, sender_ts: NOW - 1000, lifetime: 30_000, ...content }, more);
+  const sticky = { msc4354_sticky: { duration_ms: 600_000 } };
+  const joinCall = (user: string) =>
+    raw(MEMBER, user, { application: "m.call", call_id: "", scope: "m.room", device_id: "D", expires: 9e6, focus_active: { type: "livekit", focus_selection: "oldest_membership" }, foci_preferred: [] }, { state_key: `_${user}_D_m.call` });
+  const slot = (status: string) => raw("org.matrix.msc4143.rtc.slot", BOB, { status, application: { type: "m.call" } }, { state_key: SLOT });
+
+  /** A real client and room, given events as a sync gives them: timeline, sticky, then each event. */
+  async function calling(rules: object[] = [], members = 3) {
+    const client = createClient({ baseUrl: "https://hs", userId: ME, deviceId: "D" });
+    const room = new Room("!r:hs", client, ME);
+    client.store.storeRoom(room);
+    client.pushRules = { global: { override: rules } } as never;
+    vi.spyOn(client, "getSyncState").mockReturnValue(SyncState.Syncing);
+    const viewing = { now: false };
+    const stop = watchNotifications(client, { isViewing: () => viewing.now, onOpen: () => {} });
+    const sync = async (...events: object[]) => {
+      const all = events.map((e) => (e instanceof MatrixEvent ? e : new MatrixEvent(e as never)));
+      room.currentState.setStateEvents(all.filter((e) => e.isState()));
+      await room.addLiveEvents(all.filter((e) => !e.isState() && !("outside" in e.event)), { addToState: false });
+      room._unstable_addStickyEvents(all.filter((e) => e.unstableStickyInfo));
+      for (const e of all) client.emit(ClientEvent.Event, e);
+      await new Promise((ok) => setTimeout(ok, 5));
+      return FakeNotification.shown.map((x) => x.opts.body);
+    };
+    const people = [ME, BOB, "@cy:hs"].slice(0, members);
+    await sync(
+      raw("m.room.create", BOB, { room_version: "10" }, { state_key: "" }),
+      ...people.map((u) => raw("m.room.member", u, { membership: "join", displayname: u === BOB ? "Bob" : u }, { state_key: u })),
+      raw("m.room.power_levels", ME, { users: { [ME]: 100, [BOB]: 50 } }, { state_key: "" }),
+      raw("m.room.name", ME, { name: "Lounge" }, { state_key: "" }),
+    );
+    room.updateMyMembership("join");
+    room.recalculate();
+    return { client, room, sync, stop, viewing };
+  }
+  /** What's shown for one notice, with what comes along in its sync. */
+  const shows = async (notice: object, along: object[] = [], rules?: object[]) => {
+    FakeNotification.shown = [];
+    const w = await calling(rules);
+    const bodies = await w.sync(notice, ...along);
+    w.stop();
+    return bodies.length === 1;
+  };
+
+  it("notifies when it's for you, by name or as everyone", async () => {
+    expect(await shows(ring())).toBe(true);
+    expect(FakeNotification.shown[0]).toMatchObject({ title: "Lounge", opts: { body: "Bob started a call" } });
+    const other = "@cy:hs"; // May not mention everyone.
+    expect(await shows(ring({ "m.mentions": { user_ids: [ME] } }, {}, other))).toBe(true);
+    expect(await shows(ring({}, {}, other))).toBe(false);
+    expect(await shows(ring({ "m.mentions": { user_ids: [other] } }))).toBe(false);
+    expect(await shows(ring({ "m.mentions": "junk" }))).toBe(false);
+    expect(await shows(ring({}, {}, ME))).toBe(false);
+  });
+
+  it("only while it rings, and only if it says how long that is", async () => {
+    expect(await shows(ring({ sender_ts: NOW - 40_000 }))).toBe(false);
+    expect(await shows(ring({ sender_ts: NOW - 119_000, lifetime: 9e9 }))).toBe(true);
+    for (const bad of [{ sender_ts: "x" }, { lifetime: undefined }, { lifetime: -5 }, { lifetime: 1.5 }]) expect(await shows(ring(bad)), JSON.stringify(bad)).toBe(false);
+  });
+
+  it("not once you've joined or declined on another device, even in the same sync", async () => {
+    expect(await shows(ring(), [joinCall(BOB)])).toBe(true);
+    expect(await shows(ring(), [joinCall(BOB), joinCall(ME)])).toBe(false);
+    const rtcJoin = raw("m.rtc.member", ME, { slot_id: SLOT, [STICKY]: "k", application: { type: "m.call" }, member: { user_id: ME, device_id: "D", id: "k", membership: "join" }, transports: { published: [], can_subscribe: [] } }, sticky);
+    expect(await shows(ring(), [rtcJoin, slot("open")])).toBe(false);
+    const call = ring();
+    const declined = raw("org.matrix.msc4310.rtc.decline", ME, { "m.relates_to": { rel_type: "m.reference", event_id: call.event_id }, [STICKY]: call.event_id }, sticky);
+    expect(await shows(call, [declined])).toBe(false);
+  });
+
+  it("not if it was taken back, followed by another, or its call is closed", async () => {
+    const kept = { [STICKY]: SLOT };
+    expect(await shows(ring(kept, sticky))).toBe(true);
+    expect(await shows(ring(kept, sticky), [raw(RING, BOB, kept, { ...sticky, origin_server_ts: NOW })])).toBe(false);
+    expect(await shows(ring(kept, sticky), [ring(kept, { ...sticky, origin_server_ts: NOW })])).toBe(true); // The later one, once.
+    expect(await shows(ring(), [slot("open")])).toBe(true);
+    expect(await shows(ring(), [slot("closed")])).toBe(false);
+  });
+
+  it("is told from outside the conversation too, after a gap, and once", async () => {
+    const w = await calling();
+    const event = new MatrixEvent({ ...ring({ [STICKY]: SLOT }, sticky), outside: true } as never);
+    expect(await w.sync(event)).toEqual(["Bob started a call"]);
+    expect(w.room.getLiveTimeline().getEvents()).not.toContain(event);
+    w.client.emit(ClientEvent.Event, event);
+    await new Promise((ok) => setTimeout(ok, 5));
+    expect(FakeNotification.shown).toHaveLength(1);
+    w.stop();
+  });
+
+  it("follows the push rules that turn a room off, whatever their form, and no others", async () => {
+    const off = (conditions: object[], more: object = {}) => [{ rule_id: "x", enabled: true, default: false, actions: [], conditions, ...more }];
+    const here = { kind: "event_match", key: "room_id", pattern: "!r:hs" };
+    expect(await shows(ring(), [], off([here]))).toBe(false);
+    expect(await shows(ring(), [], off([{ kind: "event_property_is", key: "room_id", value: "!r:hs" }]))).toBe(false);
+    expect(await shows(ring(), [], off([], { rule_id: ".m.rule.master" }))).toBe(false);
+    expect(await shows(ring(), [], off([here], { enabled: false }))).toBe(true);
+    expect(await shows(ring(), [], off([here, { kind: "event_match", key: "type", pattern: "m.room.message" }]))).toBe(true);
+    expect(await shows(ring(), [], off([here, { kind: "event_match", key: "sender", pattern: "@cy:hs" }]))).toBe(true);
+  });
+
+  it("asks again after looking up a name: it may have been answered meanwhile", async () => {
+    for (const answered of [false, true]) {
+      FakeNotification.shown = [];
+      const w = await calling([], 2);
+      w.room.currentState.setStateEvents([new MatrixEvent(raw("m.room.name", ME, {}, { state_key: "" }) as never), new MatrixEvent(raw("m.room.member", BOB, { membership: "join" }, { state_key: BOB }) as never)]);
+      w.room.recalculate();
+      let name!: (p: object) => void;
+      vi.spyOn(w.client, "getProfileInfo").mockReturnValue(new Promise((ok) => (name = ok)) as never);
+      expect(await w.sync(ring())).toEqual([]);
+      if (answered) await w.sync(joinCall(ME));
+      name({ displayname: "Bobby" });
+      await new Promise((ok) => setTimeout(ok, 5));
+      expect(FakeNotification.shown.map((x) => [x.title, x.opts.body])).toEqual(answered ? [] : [["Bobby", "Calling you"]]);
+      w.stop();
+    }
+  });
+
+  /** An encrypted event, readable once `read` is called. */
+  function sealed(w: { client: MatrixClient }, event: { type: string; content: object }, more: object = {}, keyless = false) {
+    const { type, content, ...rest } = event;
+    const sealedEvent = new MatrixEvent({ ...rest, ...more, type: "m.room.encrypted", content: { algorithm: "m.megolm.v1.aes-sha2", ciphertext: "x" } } as never);
+    let read!: () => void;
+    const key = new Promise<void>((ok) => (read = ok));
+    keys.set(sealedEvent, key.then(() => ({ clearEvent: { type, content } })));
+    vi.spyOn(w.client, "decryptEventIfNeeded").mockImplementation(async (e) => {
+      if (e.shouldAttemptDecryption()) return e.attemptDecryption({ decryptEvent: (x: MatrixEvent) => keys.get(x) } as never);
+      if (e.isBeingDecrypted()) return e.getDecryptionPromise()!;
+    });
+    // Its key is late: the first try fails, and the SDK tries again once it's here.
+    if (keyless) {
+      keys.set(sealedEvent, Promise.reject(new Error("no key")));
+      read = () => {
+        keys.set(sealedEvent, Promise.resolve({ clearEvent: { type, content } }));
+        void sealedEvent.attemptDecryption({ decryptEvent: (x: MatrixEvent) => keys.get(x) } as never, { isRetry: true });
+      };
+    }
+    return { event: sealedEvent, read };
+  }
+  const keys = new WeakMap<MatrixEvent, Promise<object>>();
+  const tick = (ms = 5) => new Promise((ok) => setTimeout(ok, ms));
+  const bodies = () => FakeNotification.shown.map((x) => x.opts.body);
+
+  it("waits to read what came with it, where that's encrypted", async () => {
+    const kept = { [STICKY]: SLOT };
+    const later = { ...sticky, origin_server_ts: NOW };
+    const join = () => raw("m.rtc.member", ME, { slot_id: SLOT, [STICKY]: "k", application: { type: "m.call" }, member: { user_id: ME, device_id: "D", id: "k", membership: "join" }, transports: { published: [], can_subscribe: [] } }, sticky);
+    const decline = (id: string, extra: object) => raw("org.matrix.msc4310.rtc.decline", ME, { "m.relates_to": { rel_type: "m.reference", event_id: id }, [STICKY]: id }, extra);
+    const cases: [string, (id: string) => { type: string; content: object }, number][] = [
+      ["a join", join, 0],
+      ["taken back", () => raw(RING, BOB, kept, later), 0],
+      ["declined", (id) => decline(id, sticky), 0],
+      ["something else", () => raw("m.room.message", BOB, { msgtype: "m.text", body: "hi" }, sticky), 1],
+    ];
+    for (const [name, make, count, keyless] of cases.flatMap((c) => [[...c, false], [...c, true]] as const)) {
+      FakeNotification.shown = [];
+      const w = await calling();
+      const notice = ring(kept, sticky);
+      const call = sealed(w, notice), other = sealed(w, make(notice.event_id), {}, keyless);
+      await w.sync(call.event, other.event);
+      call.read();
+      await tick(120);
+      expect(bodies(), name).toEqual([]); // Not decided yet.
+      other.read();
+      await tick(120);
+      expect(bodies().filter((b) => b === "Bob started a call"), name).toHaveLength(count);
+      w.stop();
+    }
+  });
+
+  it("rings anyway if something stays unreadable, and stops if that turns out to end it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      for (const [sender, ends] of [[ME, true], ["@cy:hs", false]] as const) {
+        FakeNotification.shown = [];
+        const started = calling();
+        await vi.advanceTimersByTimeAsync(20);
+        const w = await started;
+        const call = sealed(w, ring({ [STICKY]: SLOT }, sticky));
+        const join = raw("m.rtc.member", sender, { slot_id: SLOT, [STICKY]: "k", application: { type: "m.call" }, member: { user_id: sender, device_id: "D", id: "k", membership: "join" }, transports: { published: [], can_subscribe: [] } }, sticky);
+        const other = sealed(w, join, {}, true);
+        call.read();
+        void w.sync(call.event, other.event);
+        await vi.advanceTimersByTimeAsync(1000);
+        // Someone else's unreadable event says nothing about your part in it.
+        expect(bodies()).toHaveLength(ends ? 0 : 1);
+        await vi.advanceTimersByTimeAsync(2500);
+        expect(bodies()).toEqual(["Bob started a call"]);
+        other.read();
+        await vi.advanceTimersByTimeAsync(20);
+        expect(FakeNotification.shown[0].close).toHaveBeenCalledTimes(ends ? 1 : 0);
+        w.stop();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops once you've answered elsewhere, but stays if you missed it", async () => {
+    for (const missed of [false, true]) {
+      FakeNotification.shown = [];
+      vi.spyOn(Date, "now").mockReturnValue(NOW);
+      const w = await calling();
+      await w.sync(ring());
+      await w.sync(joinCall(BOB));
+      expect(FakeNotification.shown[0].close).not.toHaveBeenCalled();
+      if (missed) vi.spyOn(Date, "now").mockReturnValue(NOW + 60_000);
+      await w.sync(joinCall(ME));
+      expect(FakeNotification.shown[0].close).toHaveBeenCalledTimes(missed ? 0 : 1);
+      w.stop();
+    }
+  });
+
+  it("doesn't replace a newer message's notification when it's decrypted late", async () => {
+    const w = await calling();
+    vi.spyOn(w.client, "getPushActionsForEvent").mockReturnValue({ notify: true, tweaks: {} } as never);
+    const call = sealed(w, ring({ [STICKY]: SLOT }, sticky), { outside: true });
+    await w.sync(call.event);
+    const message = new MatrixEvent(raw("m.room.message", BOB, { msgtype: "m.text", body: "hi" }) as never);
+    w.client.emit(RoomEvent.Timeline, message, w.room, false, false, { liveEvent: true } as never);
+    await tick();
+    expect(bodies()).toEqual(["Bob: hi"]);
+    call.read();
+    await tick(120);
+    expect(bodies()).toEqual(["Bob: hi"]);
+    w.stop();
+  });
+
+  it("not while you're looking at the room", async () => {
+    const w = await calling();
+    w.viewing.now = true;
+    expect(await w.sync(ring())).toEqual([]);
+    w.stop();
   });
 });
 

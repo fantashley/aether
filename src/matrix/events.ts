@@ -3,6 +3,7 @@ import DOMPurify from "dompurify";
 import { EventStatus, EventType, MsgType, RelationType, type MatrixEvent, type Room } from "matrix-js-sdk";
 import { threadEchoes } from "./threadEchoes";
 import { isPollStart, pollOf } from "./polls";
+import { isCallNotice } from "./calls";
 
 /**
  * Event content is untrusted (anyone in a room can send any JSON): read a
@@ -245,16 +246,18 @@ export function timelineKind(event: MatrixEvent): TimelineKind {
   }
   // A poll, if it's well formed (a deleted one still shows as deleted).
   if (isPollStart(event)) return event.isRedacted() || pollOf(event) ? "message" : "hidden";
-  if (STATE_TYPES.has(type)) return "state";
+  if (STATE_TYPES.has(type) || isCallNotice(event)) return "state";
   return "hidden";
 }
 
-/** Human sentence for a state event, or null if it isn't worth showing. */
+/** Human sentence for a state event, or a call's start; or null if it isn't worth showing. */
 export function describeState(room: Room, event: MatrixEvent): string | null {
   const who = senderName(room, event.getSender() ?? "");
   const content = event.getContent();
   const prev = event.getPrevContent();
   switch (event.getType()) {
+    case EventType.RTCNotification:
+      return `${who} started a call`;
     case EventType.RoomCreate:
       return `${who} created the room`;
     case EventType.RoomName:
