@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { JoinRule, RoomStateEvent, type MatrixEvent, type Room, type RoomState } from "matrix-js-sdk";
-import { useClient } from "../matrix/hooks";
+import { HistoryVisibility, JoinRule, type Room } from "matrix-js-sdk";
+import { useClient, useRoomState } from "../matrix/hooks";
 import { encryptionUnavailable } from "../matrix/crypto";
 import {
   currentSettings,
@@ -9,6 +9,7 @@ import {
   MAX_TOPIC,
   removeRoomAvatar,
   saveNameAndTopic,
+  setHistoryVisibility,
   setRoomAvatar,
   settingsPermissions,
   SettingsError,
@@ -19,22 +20,6 @@ import { roomDisplayName } from "../matrix/roomName";
 
 function describe(err: unknown, what: string): string {
   return err instanceof SettingsError ? err.message : `Couldn't ${what}: ${(err as Error).message}`;
-}
-
-/** Follow the room's state, re-rendering when it changes. */
-function useRoomState(room: Room): number {
-  const client = useClient();
-  const [version, setVersion] = useState(0);
-  useEffect(() => {
-    const onEvent = (_e: MatrixEvent, state: RoomState) => {
-      if (state.roomId === room.roomId) setVersion((v) => v + 1);
-    };
-    client.on(RoomStateEvent.Events, onEvent);
-    return () => {
-      client.off(RoomStateEvent.Events, onEvent);
-    };
-  }, [client, room]);
-  return version;
 }
 
 /**
@@ -67,6 +52,7 @@ export function RoomSettingsPanel({ room, onClose, space = false }: { room: Room
         <AvatarSetting room={room} />
         <NameAndTopic room={room} />
         {!space && <EncryptionSetting room={room} />}
+        {!space && <HistorySetting room={room} />}
         {!space && <LeaveSetting room={room} onLeft={onClose} />}
       </aside>
     </>
@@ -262,6 +248,66 @@ function EncryptionSetting({ room }: { room: Room }) {
           </div>
         </>
       )}
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
+    </fieldset>
+  );
+}
+
+const HISTORY: Record<HistoryVisibility, string> = {
+  [HistoryVisibility.WorldReadable]: "Anyone, even without joining",
+  [HistoryVisibility.Shared]: "Everyone in the room",
+  [HistoryVisibility.Invited]: "Only people invited by then",
+  [HistoryVisibility.Joined]: "Only people who had joined by then",
+};
+
+/** Who can read what was sent before they came. */
+function HistorySetting({ room }: { room: Room }) {
+  const client = useClient();
+  const { encrypted, history } = currentSettings(room);
+  const may = settingsPermissions(client, room).history;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Offered only where the messages are open already: a public room's, unencrypted.
+  const open = !encrypted && room.getJoinRule() === JoinRule.Public;
+  const offered = (Object.keys(HISTORY) as HistoryVisibility[]).filter((h) => h !== HistoryVisibility.WorldReadable || open || h === history);
+
+  async function change(to: HistoryVisibility) {
+    setBusy(true);
+    setError(null);
+    try {
+      await setHistoryVisibility(client, room, to);
+    } catch (err) {
+      setError(describe(err, "change it"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <fieldset className="setting">
+      <legend>Earlier messages</legend>
+      {may ? (
+        <label className="field">
+          <span>Who can read a message</span>
+          <select value={history} disabled={busy} onChange={(e) => void change(e.target.value as HistoryVisibility)}>
+            {offered.map((h) => (
+              <option key={h} value={h}>
+                {HISTORY[h]}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : (
+        <p className="muted">Who can read a message: {HISTORY[history].replace(/^[A-Z]/, (c) => c.toLowerCase())}.</p>
+      )}
+      <p className="muted">
+        {history === HistoryVisibility.Shared && "People who join later can read what was sent before. "}
+        {may && "A change covers only messages sent after it."}
+      </p>
       {error && (
         <p className="form-error" role="alert">
           {error}

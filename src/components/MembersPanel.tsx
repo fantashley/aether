@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { Room } from "matrix-js-sdk";
-import { useClient } from "../matrix/hooks";
+import { useClient, useRoomState } from "../matrix/hooks";
 import { memberColorSlot } from "../matrix/events";
 import { inviteToRoom, useMembers, type Member } from "../matrix/members";
+import { inviteSharesHistory } from "../matrix/roomSettings";
 import { StartError } from "../matrix/rooms";
 import { Avatar } from "./Avatar";
 
@@ -95,6 +96,7 @@ function MemberList({
 
 export function InviteForm({ room, autoFocus }: { room: Room; autoFocus?: boolean }) {
   const client = useClient();
+  useRoomState(room);
   const [who, setWho] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
@@ -127,6 +129,7 @@ export function InviteForm({ room, autoFocus }: { room: Room; autoFocus?: boolea
           </button>
         </span>
       </label>
+      {inviteSharesHistory(room) && <p className="muted">People you invite can read earlier messages here, encrypted ones too.</p>}
       {message && (
         <p className={message.error ? "form-error" : "muted"} role={message.error ? "alert" : "status"}>
           {message.text}
