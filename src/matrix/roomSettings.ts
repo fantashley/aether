@@ -1,4 +1,5 @@
 import { EventType, HistoryVisibility, type MatrixClient, type Room } from "matrix-js-sdk";
+import { cleanPhoto } from "./cleanPhoto";
 import { NotFresh, isFresh } from "./freshness";
 import { isSafeImageType, uploadFile } from "./media";
 
@@ -102,6 +103,14 @@ export async function saveNameAndTopic(
 
 export const MAX_AVATAR_BYTES = 10 * 1024 * 1024;
 
+/** A picture for all to see, without where it was taken and the like. */
+export async function cleanAvatar(file: File): Promise<File> {
+  const cleaned = await cleanPhoto(file);
+  if (cleaned.mayTell) throw new SettingsError("This picture may say where it was taken, and Aether can't remove that from it. Try it as a PNG or JPEG.");
+  // One that was HDR isn't any more: it's only ever shown as a small copy the server makes, which isn't either.
+  return cleaned.file;
+}
+
 /**
  * Upload `file` and make it the room's picture. Room state is readable by
  * anyone who can see the room, so the picture is not encrypted, as in Element.
@@ -110,6 +119,10 @@ export async function setRoomAvatar(client: MatrixClient, room: Room, file: File
   if (!settingsPermissions(client, room).avatar) throw new SettingsError("You can't change this room's picture.");
   if (!isSafeImageType(file.type)) throw new SettingsError("Pick a PNG, JPEG, GIF, WebP, AVIF or BMP image.");
   if (file.size > MAX_AVATAR_BYTES) throw new SettingsError("Pick an image of 10 MB or less.");
+  if (!isFresh(client, room.roomId)) throw new SettingsError(new NotFresh().message);
+  file = await cleanAvatar(file);
+  // Again, right before uploading: either may have changed meanwhile.
+  if (!settingsPermissions(client, room).avatar) throw new SettingsError("You can no longer change this room's picture.");
   // An upload doesn't say which room it's for, so it isn't refused by itself.
   if (!isFresh(client, room.roomId)) throw new SettingsError(new NotFresh().message);
   const url = await uploadFile(client, file);

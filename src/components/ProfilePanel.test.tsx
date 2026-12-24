@@ -90,7 +90,7 @@ describe("the profile drawer", () => {
   it("changes and removes your picture", async () => {
     const { client } = show({ avatar: "mxc://hs/old" });
     await settle();
-    fireEvent.change(screen.getByLabelText("Choose a picture"), { target: { files: [new File(["x"], "me.png", { type: "image/png" })] } });
+    fireEvent.change(screen.getByLabelText("Choose a picture"), { target: { files: [new File([`GIF89a${"\0".repeat(7)},${"\0".repeat(9)}\x02\0;`], "me.png", { type: "image/png" })] } });
     await settle();
     expect(client.setAvatarUrl).toHaveBeenCalledWith("mxc://hs/new");
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
@@ -114,7 +114,7 @@ describe("the profile drawer, while things change around it", () => {
     const { client } = show();
     await settle();
     vi.mocked(uploadFile).mockRejectedValueOnce(new Error("Network down"));
-    const file = new File(["x"], "me.png", { type: "image/png" });
+    const file = new File([`GIF89a${"\0".repeat(7)},${"\0".repeat(9)}\x02\0;`], "me.png", { type: "image/png" });
     fireEvent.change(screen.getByLabelText("Choose a picture"), { target: { files: [file] } });
     await settle();
     expect(screen.getByRole("alert").textContent).toContain("Network down");
@@ -134,7 +134,7 @@ describe("the profile drawer, while things change around it", () => {
     const { client } = show({ avatar: "mxc://hs/old" });
     await settle();
     vi.mocked(uploadFile).mockRejectedValueOnce(new Error("Network down"));
-    fireEvent.change(screen.getByLabelText("Choose a picture"), { target: { files: [new File(["x"], "new.png", { type: "image/png" })] } });
+    fireEvent.change(screen.getByLabelText("Choose a picture"), { target: { files: [new File([`GIF89a${"\0".repeat(7)},${"\0".repeat(9)}\x02\0;`], "new.png", { type: "image/png" })] } });
     await settle();
     client.setAvatarUrl.mockRejectedValueOnce(new Error("Server error"));
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
@@ -150,7 +150,7 @@ describe("the profile drawer, while things change around it", () => {
   it("offers no retry for a picture that can't be used, and keeps picture and name errors apart", async () => {
     show({ setDisplayName: async () => ({}) });
     await settle();
-    fireEvent.change(screen.getByLabelText("Choose a picture"), { target: { files: [new File(["x"], "me.svg", { type: "image/svg+xml" })] } });
+    fireEvent.change(screen.getByLabelText("Choose a picture"), { target: { files: [new File([`GIF89a${"\0".repeat(7)},${"\0".repeat(9)}\x02\0;`], "me.svg", { type: "image/svg+xml" })] } });
     await settle();
     expect(screen.getByRole("alert").textContent).toContain("Pick a PNG");
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();

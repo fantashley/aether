@@ -2,7 +2,7 @@
 import { EventType, RoomStateEvent, type MatrixClient, type MatrixEvent } from "matrix-js-sdk";
 import { useSyncExternalStore } from "react";
 import { isSafeImageType, uploadFile } from "./media";
-import { MAX_AVATAR_BYTES, SettingsError } from "./roomSettings";
+import { cleanAvatar, MAX_AVATAR_BYTES, SettingsError } from "./roomSettings";
 
 /** The longest display name allowed (the spec's limit for one is 256 code points, Synapse's 256). */
 export const MAX_DISPLAY_NAME = 256;
@@ -146,7 +146,7 @@ export async function saveDisplayName(client: MatrixClient, name: string): Promi
 export async function saveProfilePicture(client: MatrixClient, file: File): Promise<void> {
   if (!isSafeImageType(file.type)) throw new SettingsError("Pick a PNG, JPEG, GIF, WebP, AVIF or BMP image.");
   if (file.size > MAX_AVATAR_BYTES) throw new SettingsError("Pick an image of 10 MB or less.");
-  const url = await uploadFile(client, file);
+  const url = await uploadFile(client, await cleanAvatar(file));
   await client.setAvatarUrl(url);
   const store = storeFor(client);
   store.writes++;
