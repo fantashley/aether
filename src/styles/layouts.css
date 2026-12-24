@@ -431,6 +431,16 @@ audio.msg-player { width: 320px; }
 .sas-glyph { font-size: 2.2rem; line-height: 1; }
 .sas-name { font-size: 0.8em; color: var(--text-muted); }
 
+/* A call in the room: a bar under its header. */
+.call-bar {
+  display: flex; align-items: center; gap: 10px; padding: 8px 16px;
+  border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--accent) 12%, var(--bg-elev));
+}
+.call-bar svg { flex: none; color: var(--accent); }
+.call-text { flex: 1; min-width: 0; display: grid; font-size: 13px; }
+.call-people { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
+.call-how { flex: none; font-size: 12px; }
+
 /* Pinned messages: a bar under the room header. */
 .pinned-bar {
   display: flex; align-items: center; gap: 8px;

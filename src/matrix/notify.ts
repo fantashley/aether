@@ -11,12 +11,13 @@ import {
   type Room,
 } from "matrix-js-sdk";
 import { settledRoomName } from "./roomName";
+import { isCallingYou, isCallNotice, stillRings } from "./calls";
 import { previewText, senderName, timelineKind } from "./events";
 import { threadsOn, viewingThread } from "./threads";
 
 // Desktop notifications, as Element shows them: for new messages your push
 // rules say to notify about (DMs, mentions, keywords, rooms set to all
-// messages) and for invites, not while you're looking at that room.
+// messages), for invites and for calls, not while you're looking at that room.
 
 const SETTING = "aether.notifications";
 
@@ -50,6 +51,10 @@ export async function setNotifications(on: boolean): Promise<boolean> {
   localStorage.setItem(SETTING, permission === "granted" ? "on" : "off");
   return permission === "granted";
 }
+
+/** How long a call waits for what you or the caller sent to become readable: it may say the call is over for you. */
+const UNREAD_WAIT_MS = 3000;
+const UNREAD_CHECK_MS = 50;
 
 /** Live messages older than this (delayed, or caught up after being offline) don't notify. */
 const MAX_AGE_MS = 5 * 60_000;
@@ -98,6 +103,10 @@ export function watchNotifications(
   const open = new Set<Notification>();
   // Encrypted events waiting for a successful decryption, with how to stop waiting.
   const waiting = new Map<MatrixEvent, () => void>();
+  // The same, for those that may turn out to be calls.
+  const waitingCalls = new Map<MatrixEvent, () => void>();
+  // Per room, the call notified last, while it may still turn out to be over for you.
+  const ringing = new Map<string, { event: MatrixEvent; n: Notification }>();
   let stopped = false;
 
   // Never let a notification problem reach the SDK's sync handling.
@@ -144,10 +153,11 @@ export function watchNotifications(
     const sender = senderName(room, event.getSender() ?? "");
     const direct = room.getJoinedMemberCount() <= 2;
     const invite = event.getType() === EventType.RoomMember;
+    const call = event.getType() === EventType.RTCNotification;
     let n: Notification;
     try {
       n = new Notification(title, {
-        body: invite ? `${sender} invited you` : direct ? previewText(event) : `${sender}: ${previewText(event)}`,
+        body: invite ? `${sender} invited you` : call ? (direct ? "Calling you" : `${sender} started a call`) : direct ? previewText(event) : `${sender}: ${previewText(event)}`,
         tag: room.roomId, // One per room: a newer message replaces the older one.
       });
     } catch (err) {
@@ -162,6 +172,7 @@ export function watchNotifications(
       onOpen(threadId ? { roomId: room.roomId, eventId: event.getId()! } : { roomId: room.roomId });
       n.close();
     };
+    return n;
   };
 
   const onTimeline = (
@@ -178,11 +189,23 @@ export function watchNotifications(
     arrived(event, room);
   };
 
-  // Each event a sync delivers: here, only a thread's replies.
+  // Each event a sync delivers, once all it brought to the room is in place:
+  // here, only calls and a thread's replies.
   const onSync = (event: MatrixEvent) => {
-    if (client.getSyncState() !== SyncState.Syncing || event.isState() || !threadsOn(client)) return;
+    if (client.getSyncState() !== SyncState.Syncing) return;
     const room = client.getRoom(event.getRoomId());
     if (!room) return;
+    void stopRinging(event, room).catch(report);
+    if (event.isState()) return;
+    // Its place is when it came, not when it's decrypted.
+    if (!arrival.has(event)) arrival.set(event, ++arrivals);
+    const call = () => {
+      void stopRinging(event, room).catch(report);
+      if (isCallNotice(event)) void showCall(event, room).catch(report);
+    };
+    if (undecrypted(event)) awaitDecryption(event, call, waitingCalls);
+    else call();
+    if (!threadsOn(client)) return;
     const where = room.eventShouldLiveIn(event);
     if (where.shouldLiveInRoom || !where.threadId) return;
     arrived(event, room, where.threadId);
@@ -190,23 +213,25 @@ export function watchNotifications(
 
   const arrived = (event: MatrixEvent, room: Room, threadId?: string) => {
     if (!arrival.has(event)) arrival.set(event, ++arrivals);
-    if (event.isBeingDecrypted() || event.shouldAttemptDecryption() || event.isDecryptionFailure()) {
-      awaitDecryption(event, room, threadId);
+    if (undecrypted(event)) {
+      awaitDecryption(event, () => show(event, room, threadId), waiting);
       return;
     }
     show(event, room, threadId);
   };
 
+  const undecrypted = (event: MatrixEvent) => event.isBeingDecrypted() || event.shouldAttemptDecryption() || event.isDecryptionFailure();
+
   // Push rules look at the content, so an encrypted message is judged once
   // it decrypts. A failure (a missing key, say) can be followed by a retry
   // when the key arrives: keep listening through failures until the message
   // is too old to notify about anyway.
-  const awaitDecryption = (event: MatrixEvent, room: Room, threadId?: string) => {
+  const awaitDecryption = (event: MatrixEvent, then: () => void, waiting: Map<MatrixEvent, () => void>) => {
     if (waiting.has(event)) return;
     const onDecrypted = () => {
       if (event.isDecryptionFailure()) return;
       done();
-      show(event, room, threadId);
+      then();
     };
     const remaining = Math.max(0, event.getTs() + MAX_AGE_MS - Date.now());
     const timer = setTimeout(() => done(), remaining);
@@ -217,6 +242,57 @@ export function watchNotifications(
     };
     waiting.set(event, done);
     event.on(MatrixEventEvent.Decrypted, onDecrypted);
+  };
+
+  // A call notifies as mentions do, though servers have no push rule for one
+  // yet. Whether it's still for you is asked again after each wait: it may
+  // have been answered, declined or taken back meanwhile.
+  const showCall = async (event: MatrixEvent, room: Room) => {
+    const id = event.getId();
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    const mine = { n: arrival.get(event) ?? ++arrivals };
+    // What you or the caller sent with it, or since, may say it's been
+    // answered, declined or taken back: read that first, where it's
+    // encrypted. A key can be late, but the call can't wait for long:
+    // stopRinging handles what's read later.
+    let checks = UNREAD_WAIT_MS / UNREAD_CHECK_MS;
+    const settled = async () => {
+      await Promise.resolve(); // The rest of its sync is still being gone through.
+      for (; checks > 0 && !stopped; checks--) {
+        const unread = [...waitingCalls.keys()].filter((e) => about(event, e));
+        if (!unread.length) return;
+        for (const e of unread) void client.decryptEventIfNeeded(e).catch(() => {});
+        await new Promise((ok) => setTimeout(ok, UNREAD_CHECK_MS));
+      }
+    };
+    const wanted = async () => {
+      await settled();
+      return (await isCallingYou(client, event, room)) && !stopped && notificationsOn() && !viewing(room);
+    };
+    if (!(await wanted())) return;
+    const prev = latest.get(room.roomId);
+    if (prev && mine.n < prev.n) return;
+    latest.set(room.roomId, mine);
+    const title = await settledRoomName(client, room);
+    if (!(await wanted()) || latest.get(room.roomId) !== mine) return;
+    ringing.set(room.roomId, { event, n: present(event, room, title) });
+  };
+
+  /** Whether `event` may change what a call notice says: it's from you or the caller, in the same room. */
+  const about = (notice: MatrixEvent, event: MatrixEvent) =>
+    event !== notice && event.getRoomId() === notice.getRoomId() && [client.getUserId(), notice.getSender()].includes(event.getSender());
+
+  // A call answered or declined on another device, or taken back, needs no
+  // notification any more. One that rang out keeps it: you missed it.
+  const stopRinging = async (event: MatrixEvent, room: Room) => {
+    const call = ringing.get(room.roomId);
+    if (!call || !about(call.event, event)) return;
+    await Promise.resolve(); // Just decrypted: let the SDK file it first.
+    if (!stillRings(call.event)) return;
+    if ((await isCallingYou(client, call.event, room)) || !stillRings(call.event)) return;
+    if (ringing.get(room.roomId) === call) ringing.delete(room.roomId);
+    call.n.close();
   };
 
   // Invites aren't in any timeline: they're told from your membership
@@ -267,7 +343,7 @@ export function watchNotifications(
     client.off(RoomEvent.MyMembership, onMembership);
     client.off(ClientEvent.Sync, onSynced);
     client.off(ClientEvent.Event, onSync);
-    for (const done of [...waiting.values()]) done();
+    for (const done of [...waiting.values(), ...waitingCalls.values()]) done();
     for (const n of open) n.close();
   };
 }

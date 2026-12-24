@@ -6,6 +6,7 @@ import { eventAt, landingIndex } from "../matrix/jump";
 import { followTouch } from "./touchScroll";
 import { WHEEL_MS, above, isWheelJump } from "./wheelJump";
 import { PinsContext, setPinned, usePins } from "../matrix/pins";
+import { CallBar } from "./CallBar";
 import { PinnedBar } from "./PinnedBar";
 import { useIgnoredUsers } from "../matrix/ignore";
 import { JumpDateDialog, JumpMenu } from "./JumpToDate";
@@ -14,6 +15,7 @@ import { roomDisplayName, useRoomNames } from "../matrix/roomName";
 import { Direction, EventType, KnownMembership, RoomEvent, type EventTimelineSet, type IRoomTimelineData, type MatrixEvent, type Room } from "matrix-js-sdk";
 import { liveView, newView, pageView, type TimelineView } from "../matrix/timelineView";
 import { useClient, useTimeline, useTypingMembers } from "../matrix/hooks";
+import { isCallNotice } from "../matrix/calls";
 import { canEdit, editableBody, describeState, formatDay, sameDay, timelineKind } from "../matrix/events";
 import { RoomAvatar } from "./Avatar";
 import { Message } from "./Message";
@@ -672,8 +674,8 @@ export function RoomView({
   for (const event of events) {
     const kind = timelineKind(event);
     if (kind === "hidden") continue;
-    // Messages from people you've ignored, already loaded before you did.
-    if (kind === "message" && ignored.has(event.getSender() ?? "")) continue;
+    // Messages and calls from people you've ignored, already loaded before you did.
+    if ((kind === "message" || isCallNotice(event)) && ignored.has(event.getSender() ?? "")) continue;
     const ts = event.getTs();
     if (lastTs === null || !sameDay(lastTs, ts)) {
       rows.push(
@@ -855,6 +857,7 @@ export function RoomView({
           ]}
         />
       )}
+      {joined && <CallBar room={room} />}
       {joined && <PinnedBar room={room} ids={pins.ids} onJump={(id) => void jumpToEvent(id)} />}
       {threadId && joined && (
         <ThreadPanel key={threadId} room={room} threadId={threadId} focus={threadFocus} onClose={closeThread} onOpenPerson={openPersonInThread} mention={mention && mention.thread === threadId ? mention : null} />
