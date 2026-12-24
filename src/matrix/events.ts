@@ -50,31 +50,26 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
   }
 });
 
+// Images in a message (custom emoticons, mostly) become the text that
+// describes them, since Aether doesn't show them yet: only removed, they'd
+// leave no sign that something was there. Put in as text, never read as HTML;
+// the image itself then goes, as no allowed tag.
+DOMPurify.addHook("uponSanitizeElement", (node) => {
+  if (!(node instanceof Element) || node.tagName !== "IMG") return;
+  node.before(node.getAttribute("alt")?.trim() || node.getAttribute("title")?.trim() || "");
+});
+
 const ALLOWED_TAGS = [
   "font", "del", "s", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "p", "a", "ul", "ol",
   "sup", "sub", "li", "b", "i", "u", "strong", "em", "strike", "code", "hr", "br", "div",
   "table", "thead", "tbody", "tr", "th", "td", "caption", "pre", "span", "details", "summary",
 ];
 
-/**
- * Images in a message (custom emoticons, mostly) as the text that describes
- * them, since Aether doesn't show them yet: removed, they'd leave no sign
- * that something was there. The parsed document is inert: it loads nothing.
- */
-function imagesAsText(html: string): string {
-  if (!/<img/i.test(html)) return html;
-  const doc = new DOMParser().parseFromString(html, "text/html");
-  for (const img of doc.querySelectorAll("img")) {
-    img.replaceWith(img.getAttribute("alt")?.trim() || img.getAttribute("title")?.trim() || "");
-  }
-  return doc.body.innerHTML;
-}
-
 /** Sanitized HTML for formatted messages, or null when the body is plain text. */
 export function formattedHtml(content: Record<string, unknown>): string | null {
   if (content.format !== "org.matrix.custom.html" || typeof content.formatted_body !== "string") return null;
   const withoutReply = content.formatted_body.replace(/<mx-reply>[\s\S]*?<\/mx-reply>/gi, "");
-  return DOMPurify.sanitize(imagesAsText(withoutReply), {
+  return DOMPurify.sanitize(withoutReply, {
     ALLOWED_TAGS,
     ALLOWED_ATTR: ["href", "data-mx-color", "data-mx-bg-color", "data-mx-spoiler", "color", "start", "class"],
     ALLOWED_URI_REGEXP: /^(?:https?|mailto|matrix):/i,
