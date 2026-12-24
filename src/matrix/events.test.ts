@@ -58,6 +58,26 @@ describe("formattedHtml", () => {
     expect(formattedHtml({ format: "org.matrix.custom.html", formatted_body: { evil: true } })).toBeNull();
   });
 
+  it("shows a custom emoticon as its description, else its shortcode", () => {
+    expect(html('I love <img data-mx-emoticon src="mxc://hs/cat" alt=":blobcat:" title="blobcat" height="32"> a lot')).toBe("I love :blobcat: a lot");
+    expect(html('<p><img data-mx-emoticon src="mxc://hs/cat" title="blobcat"></p>')).toBe("<p>blobcat</p>");
+    expect(html('one <img src="mxc://hs/x"> two')).toBe("one  two");
+  });
+
+  it("takes an image's description as text only, never as HTML", () => {
+    const out = html('<b>x</b><img src="mxc://hs/x" alt="<img src=y onerror=alert(1)><a href=&quot;https://e&quot;>z</a>">')!;
+    const box = document.createElement("div");
+    box.innerHTML = out;
+    expect([...box.querySelectorAll("*")].map((e) => e.tagName)).toEqual(["B"]);
+    expect(box.textContent).toContain("onerror");
+  });
+
+  it("shows a message with an image otherwise as it would without: names in it stand in for nothing, code keeps its lines", () => {
+    expect(html('<img name="querySelectorAll" alt=":a:"> <form name="body">b</form><img name="createElement" title=":c:">')).toBe(":a: b:c:");
+    const code = "<pre>\n\n\none\n</pre>";
+    expect(html(`${code}<img alt=":cat:">`)).toBe(`${html(code)}:cat:`);
+  });
+
   it("removes scripts, event handlers and dangerous URLs", () => {
     const out = html(
       `<b onclick="alert(1)">ok</b><script>alert(1)</script><img src=x onerror=alert(1)><a href="javascript:alert(1)" onmouseover="alert(1)">x</a><iframe src="https://e"></iframe>`,

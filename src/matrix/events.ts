@@ -50,6 +50,15 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
   }
 });
 
+// Images in a message (custom emoticons, mostly) become the text that
+// describes them, since Aether doesn't show them yet: only removed, they'd
+// leave no sign that something was there. Put in as text, never read as HTML;
+// the image itself then goes, as no allowed tag.
+DOMPurify.addHook("uponSanitizeElement", (node) => {
+  if (!(node instanceof Element) || node.tagName !== "IMG") return;
+  node.before(node.getAttribute("alt")?.trim() || node.getAttribute("title")?.trim() || "");
+});
+
 const ALLOWED_TAGS = [
   "font", "del", "s", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "p", "a", "ul", "ol",
   "sup", "sub", "li", "b", "i", "u", "strong", "em", "strike", "code", "hr", "br", "div",
