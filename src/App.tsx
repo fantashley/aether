@@ -1,5 +1,5 @@
 import { forgetDrafts } from "./components/drafts";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { MatrixClient } from "matrix-js-sdk";
 import { ClientContext } from "./matrix/hooks";
 import {
@@ -16,6 +16,7 @@ import { canOwnDevices, claimDevice, deleteCryptoStore, type DeviceLock } from "
 import { STORAGE_KEY, readSession } from "./matrix/storage";
 import { Login } from "./components/Login";
 import { Shell } from "./components/Shell";
+import { SignOutHere } from "./components/SignOutHere";
 
 export function App({ finishingSignIn }: { finishingSignIn: Promise<Session> | null }) {
   const [session, setSession] = useState<Session | null>(loadSession);
@@ -201,12 +202,21 @@ export function App({ finishingSignIn }: { finishingSignIn: Promise<Session> | n
 
   // Sign out even when the homeserver can't be reached: the local session goes regardless.
   const signOutHere = async () => {
+    setAsking(null);
     const run = signOutRef.current;
     if (run) await run();
     else if (session) await signOut(client, session).catch(() => {});
     setNotice(null);
     setSession(null);
   };
+
+  // Asking first, for this session only: one that ends meanwhile takes its question along.
+  const [asking, setAsking] = useState<{ id: string; from: HTMLElement | null } | null>(null);
+  const askSignOut = () => session && setAsking({ id: session.id, from: document.activeElement as HTMLElement | null });
+  const dontSignOut = useCallback(() => setAsking(null), []);
+  const question = session && asking?.id === session.id && (
+    <SignOutHere client={client} returnFocus={asking.from} onCancel={dontSignOut} onSignOut={() => void signOutHere()} />
+  );
 
   if (finishing) return <Splash text="Finishing sign-in" />;
   if (!session) return <Login notice={notice} onSignedIn={(s) => (setNotice(null), setSession(s))} />;
@@ -216,9 +226,10 @@ export function App({ finishingSignIn }: { finishingSignIn: Promise<Session> | n
         <button className="btn btn-primary btn-sm" onClick={() => setAttempt((n) => n + 1)}>
           Try again
         </button>
-        <button className="btn btn-sm" onClick={signOutHere}>
+        <button className="btn btn-sm" onClick={askSignOut}>
           Sign out
         </button>
+        {question}
       </Splash>
     );
   if (elsewhere)
@@ -233,16 +244,18 @@ export function App({ finishingSignIn }: { finishingSignIn: Promise<Session> | n
         >
           Use here
         </button>
-        <button className="btn btn-sm" onClick={signOutHere}>
+        <button className="btn btn-sm" onClick={askSignOut}>
           Sign out
         </button>
+        {question}
       </Splash>
     );
   if (!client) return <Splash patient text="Connecting to your homeserver" />;
 
   return (
     <ClientContext.Provider value={client}>
-      <Shell onSignOut={signOutHere} oauth={session.oauth} />
+      <Shell onSignOut={askSignOut} oauth={session.oauth} />
+      {question}
     </ClientContext.Provider>
   );
 }

@@ -71,6 +71,13 @@ const session: Session = { id: "s1", baseUrl: "https://hs.example.org", userId: 
 const client = { stopClient() {} } as unknown as MatrixClient;
 const tick = () => act(() => new Promise((r) => setTimeout(r, 0)));
 
+/** Sign out with that button, saying yes when asked. */
+async function signOutBy(button: string) {
+  fireEvent.click(screen.getByText(button));
+  await tick();
+  fireEvent.click(screen.getByRole("button", { name: "Sign out anyway" }));
+}
+
 beforeEach(() => {
   log.length = 0;
   localStorage.clear();
@@ -101,13 +108,27 @@ describe("App device lifecycle", () => {
     expect(screen.getByText("login screen")).toBeTruthy();
   });
 
+  it("asks before signing out, and Cancel changes nothing", async () => {
+    render(<App finishingSignIn={null} />);
+    await tick();
+    await act(async () => h.start!.resolve(client));
+    await tick();
+    fireEvent.click(screen.getByText("shell sign out"));
+    await tick();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await tick();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText("shell sign out")).toBeTruthy();
+    expect(log).toEqual(["start"]);
+  });
+
   it("a hand-over asked for during sign-out waits until the store is deleted", async () => {
     render(<App finishingSignIn={null} />);
     await tick();
     await act(async () => h.start!.resolve(client));
     await tick();
 
-    fireEvent.click(screen.getByText("shell sign out"));
+    await signOutBy("shell sign out");
     await tick();
     let handedOver = false;
     void h.onHandOver!().then(() => void (handedOver = true));

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { AutoDiscovery } from "matrix-js-sdk";
-import { resolveHomeserver, secureBaseUrl, signOut } from "./session";
+import { loginWithPassword, resolveHomeserver, secureBaseUrl, signOut } from "./session";
 import { readSession, saveSession, withSessionLock, type Session } from "./storage";
 import { installLocks } from "../test/locks";
 
@@ -104,5 +104,20 @@ describe("signOut", () => {
     await held;
     await signingOut;
     expect(savedWhenDone).toBeNull();
+  });
+});
+
+describe("loginWithPassword", () => {
+  it("doesn't follow a redirect with the password, and says why", async () => {
+    const fetchFn = vi.fn(async (_url: unknown, _init?: RequestInit) => ({ type: "opaqueredirect", status: 0, ok: false }) as Response);
+    vi.stubGlobal("fetch", fetchFn);
+    await expect(loginWithPassword("https://hs.example.org", "me", "secret")).rejects.toThrow(/won't send your password/);
+    expect(fetchFn).toHaveBeenCalledOnce();
+    expect(fetchFn.mock.calls[0][1]?.redirect).toBe("manual");
+  });
+
+  it("passes on what the homeserver says otherwise", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ errcode: "M_FORBIDDEN", error: "no" }), { status: 403, headers: { "Content-Type": "application/json" } })));
+    await expect(loginWithPassword("https://hs.example.org", "me", "secret")).rejects.toMatchObject({ errcode: "M_FORBIDDEN" });
   });
 });

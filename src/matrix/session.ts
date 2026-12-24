@@ -79,12 +79,25 @@ export async function probeHomeserver(input: string): Promise<SignInOptions> {
 }
 
 export async function loginWithPassword(baseUrl: string, username: string, password: string): Promise<Session> {
-  const res = await createClient({ baseUrl }).loginRequest({
-    type: "m.login.password",
-    identifier: { type: "m.id.user", user: username },
-    password,
-    initial_device_display_name: DEVICE_NAME,
-  });
+  // A redirect could take the password to another server, so none is followed.
+  let redirected = false;
+  const fetchFn: typeof fetch = async (input, init) => {
+    const res = await fetch(input, { ...init, redirect: "manual" });
+    redirected = res.type === "opaqueredirect";
+    if (redirected) throw new TypeError("redirected");
+    return res;
+  };
+  const res = await createClient({ baseUrl, fetchFn })
+    .loginRequest({
+      type: "m.login.password",
+      identifier: { type: "m.id.user", user: username },
+      password,
+      initial_device_display_name: DEVICE_NAME,
+    })
+    .catch((err) => {
+      if (redirected) throw new Error("This homeserver sends sign-ins on to another address. Aether won't send your password there: enter that server's own address instead.");
+      throw err;
+    });
 
   const session: Session = {
     id: randomId(),
