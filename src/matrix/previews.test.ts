@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { hidePreview, isPreviewHidden, previewLinkOf, toLinkPreview } from "./previews";
+import { bundledPreviewOf, hidePreview, isPreviewHidden, previewLinkOf, toLinkPreview } from "./previews";
 
 afterEach(() => localStorage.clear());
 
@@ -44,6 +44,35 @@ describe("which link to preview in formatted text, read in order", () => {
     expect(previewLinkOf(html('<span data-mx-spoiler>https://hidden.example</span><a href="https://shown.example">s</a>'), false)).toBe("https://shown.example/");
     // A link's text isn't a link of its own.
     expect(previewLinkOf(html('<a href="mailto:a@b.c">https://text.example</a>'), false)).toBeNull();
+  });
+});
+
+describe("the sender's list of previews", () => {
+  const entry = (url: unknown, more: object = {}) => ({ "matrix:matched_url": url, ...more });
+  const message = (list: unknown, body = "https://a.example and https://b.example/x") => ({ msgtype: "m.text", body, "m.url_previews": list });
+
+  it("says which links to ask about: the first of them in the message, or none", () => {
+    expect(previewLinkOf(message([entry("https://b.example/x")]), false)).toBe("https://b.example/x");
+    expect(previewLinkOf(message([]), false)).toBeNull();
+    expect(previewLinkOf(message([entry("https://elsewhere.example")]), false)).toBeNull();
+    expect(previewLinkOf(message([null, 3, entry({ toString: null }), entry("https://a.example")]), false)).toBe("https://a.example/");
+    // Not a list: as if it weren't there.
+    expect(previewLinkOf(message("no"), false)).toBe("https://a.example/");
+  });
+
+  it("gives the first link's preview that has something to show, only for links that are there to see", () => {
+    const list = [entry("https://elsewhere.example", { "og:title": "Not here" }), entry("https://a.example"), entry("https://b.example/x", { "og:title": "B", "og:image": "mxc://hs/i" })];
+    expect(bundledPreviewOf(message(list), false)).toEqual({ url: "https://b.example/x", title: "B", image: "mxc://hs/i" });
+    expect(bundledPreviewOf(message(list, "none"), false)).toBeNull();
+    expect(bundledPreviewOf({ ...html('<span data-mx-spoiler><a href="https://b.example/x">x</a></span>', "https://b.example/x"), "m.url_previews": list }, false)).toBeNull();
+    for (const hidden of ['<a href="https://b.example/x"><span data-mx-spoiler>https://b.example/x</span></a>', '<details><summary>more</summary><a href="https://b.example/x">x</a></details>'])
+      expect(bundledPreviewOf({ ...html(hidden, "https://b.example/x"), "m.url_previews": list }, false), hidden).toBeNull();
+    expect(bundledPreviewOf({ msgtype: "m.text", body: "https://a.example" }, false)).toBeNull();
+  });
+
+  it("reads the older names, and no encrypted image that isn't whole", () => {
+    const old = { msgtype: "m.text", body: "https://a.example", "com.beeper.linkpreviews": [{ matched_url: "https://a.example", "og:title": "A", "beeper:image:encryption": { url: "mxc://hs/i" } }] };
+    expect(bundledPreviewOf(old, false)).toEqual({ url: "https://a.example/", title: "A" });
   });
 });
 

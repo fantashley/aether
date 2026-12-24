@@ -5,7 +5,10 @@ import { ClientContext } from "../matrix/hooks";
 import { AppearanceProvider } from "../theme/appearance";
 import { LinkPreviewCard } from "./LinkPreviewCard";
 
-vi.mock("../matrix/media", () => ({ useMxcUrl: (_c: unknown, mxc: unknown) => (typeof mxc === "string" ? `blob:${mxc}` : null) }));
+vi.mock("../matrix/media", async (original) => ({
+  ...(await original<object>()),
+  useMxcMedia: (_c: unknown, mxc: unknown) => ({ url: typeof mxc === "string" ? `blob:${mxc}` : mxc ? `blob:decrypted ${(mxc as { file: { url: string } }).file.url}` : null }),
+}));
 
 afterEach(() => {
   cleanup();
@@ -22,6 +25,7 @@ function show({
   provider = false,
   msgtype = "m.text" as unknown,
   edit,
+  previews,
 }: {
   body?: string;
   encrypted?: boolean;
@@ -30,11 +34,12 @@ function show({
   provider?: boolean;
   msgtype?: unknown;
   edit?: (e: MatrixEvent) => void;
+  previews?: unknown;
 } = {}) {
   const getUrlPreview = vi.fn(answer);
   const client = { getUrlPreview, getUserId: () => "@me:hs", getAccountData: () => undefined, on: () => {}, off: () => {} } as unknown as MatrixClient;
   const room = { hasEncryptionStateEvent: () => encrypted, getAccountData: () => undefined } as unknown as Room;
-  const event = new MatrixEvent({ type: "m.room.message", event_id: id, sender: "@a:hs", origin_server_ts: 1_000_000, content: { msgtype: msgtype as string, body } });
+  const event = new MatrixEvent({ type: "m.room.message", event_id: id, sender: "@a:hs", origin_server_ts: 1_000_000, content: { msgtype: msgtype as string, body, ...(previews !== undefined && { "m.url_previews": previews }) } });
   edit?.(event);
   const card = <LinkPreviewCard room={room} event={event} />;
   render(<ClientContext.Provider value={client}>{provider ? <AppearanceProvider>{card}</AppearanceProvider> : card}</ClientContext.Provider>);
@@ -62,6 +67,73 @@ describe("a link preview", () => {
     await settle();
     expect(getUrlPreview).not.toHaveBeenCalled();
     expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  describe("that comes with the message", () => {
+    const file = { url: "mxc://hs/secret", v: "v2", iv: "i", hashes: { sha256: "h" }, key: { kty: "oct", alg: "A256CTR", k: "k", key_ops: ["encrypt", "decrypt"], ext: true } };
+    const sent = { "matrix:matched_url": "https://example.org/page", "og:title": "Sent along", "og:site_name": "Your Bank", "matrix:image:encrypted": file, "og:image:type": "image/png" };
+
+    it("is shown in an encrypted room, without asking anyone, under the link's real site", async () => {
+      const { getUrlPreview } = show({ encrypted: true, previews: [sent] });
+      await settle();
+      const link = screen.getByRole("link");
+      expect(link.textContent).toBe("example.orgSent along");
+      expect(link.getAttribute("href")).toBe("https://example.org/page");
+      expect(link.querySelector("img")!.getAttribute("src")).toBe("blob:decrypted mxc://hs/secret");
+      expect(getUrlPreview).not.toHaveBeenCalled();
+    });
+
+    it("isn't asked for in an encrypted room when only the link came", async () => {
+      const { getUrlPreview } = show({ encrypted: true, previews: [{ "matrix:matched_url": "https://example.org/page" }] });
+      await settle();
+      expect(getUrlPreview).not.toHaveBeenCalled();
+      expect(screen.queryByRole("link")).toBeNull();
+    });
+
+    it("isn't believed in an unencrypted room: the server is asked, about links the sender listed", async () => {
+      const { getUrlPreview } = show({ previews: [sent] });
+      await settle();
+      expect(getUrlPreview).toHaveBeenCalledWith("https://example.org/page", 1_000_000);
+      expect(screen.getByRole("link").textContent).not.toContain("Sent along");
+      cleanup();
+      const none = show({ previews: [] });
+      await settle();
+      expect(none.getUrlPreview).not.toHaveBeenCalled();
+    });
+
+    it("is only taken from what was encrypted, never from around it", async () => {
+      const content = { msgtype: "m.text", body: "https://example.org/page", "m.url_previews": [sent] };
+      const encrypted = (id: string, more: object = {}) => new MatrixEvent({ type: "m.room.encrypted", event_id: id, sender: "@a:hs", origin_server_ts: 1, content: { algorithm: "m.megolm.v1.aes-sha2", ciphertext: "x", ...content, ...more } });
+      const decrypt = (e: MatrixEvent, clear: object) => e.attemptDecryption({ decryptEvent: async () => ({ clearEvent: { type: "m.room.message", content: clear } }) } as never);
+      const card = (event: MatrixEvent) => {
+        const client = { getUserId: () => "@me:hs", getAccountData: () => undefined, on: () => {}, off: () => {} } as unknown as MatrixClient;
+        const room = { hasEncryptionStateEvent: () => true, getAccountData: () => undefined } as unknown as Room;
+        render(<ClientContext.Provider value={client}>{<LinkPreviewCard room={room} event={event} />}</ClientContext.Provider>);
+        const shown = !!screen.queryByRole("link");
+        cleanup();
+        return shown;
+      };
+      const event = encrypted("$enc");
+      expect(card(event)).toBe(false);
+      await decrypt(event, { msgtype: "m.text", body: "https://example.org/page" });
+      expect(card(event)).toBe(false);
+      const real = encrypted("$real");
+      await decrypt(real, content);
+      expect(card(real)).toBe(true);
+      const failed = encrypted("$failed");
+      await failed.attemptDecryption({ decryptEvent: async () => Promise.reject(new Error("no key")) } as never);
+      expect(card(failed)).toBe(false);
+      // An edit not decrypted yet.
+      real.makeReplaced(encrypted("$edit", { "m.new_content": content, "m.relates_to": { rel_type: "m.replace", event_id: "$real" } }));
+      expect(card(real)).toBe(false);
+    });
+
+    it("goes when you turn previews off", async () => {
+      localStorage.setItem("aether.appearance", JSON.stringify({ linkPreviews: false }));
+      show({ encrypted: true, previews: [sent], provider: true });
+      await settle();
+      expect(screen.queryByRole("link")).toBeNull();
+    });
   });
 
   it("isn't asked for a message not yet sent, or one with no link", async () => {

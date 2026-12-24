@@ -1,36 +1,42 @@
 import { useState } from "react";
-import type { MatrixEvent, Room } from "matrix-js-sdk";
+import { EventType, type MatrixEvent, type Room } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
 import { chooseMedia, useMediaShows } from "../matrix/mediaPreviews";
 import { ActionIcon } from "./actionIcons";
-import { useMxcUrl } from "../matrix/media";
-import { hidePreview, isPreviewHidden, previewLinkOf, useLinkPreview } from "../matrix/previews";
+import { useMxcMedia } from "../matrix/media";
+import { bundledPreviewOf, hidePreview, isPreviewHidden, previewLinkOf, useLinkPreview } from "../matrix/previews";
 import { replyTargetId } from "../matrix/events";
 import { useLinkPreviewsOn } from "../theme/appearance";
 
 const TEXT_TYPES = new Set(["m.text", "m.notice", "m.emote"]);
 const MAX_EDITS = 32;
+/** Of an encrypted image, which can only be loaded whole. */
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
 const sent = (e: MatrixEvent) => (e.getId() ?? "").startsWith("$") && !e.status && !e.isRedacted() && !e.isEncrypted();
 
+/** Readable: until an event is decrypted, its content is whatever anyone wrote around the encrypted part. */
+const read = (e: MatrixEvent) => e.getType() === EventType.RoomMessage && !e.isDecryptionFailure() && !e.isRedacted();
+
 /**
- * Whether a message, and every edit its content may come from, is sent and
- * unencrypted. getContent() follows edits of edits, so each one counts; a
- * chain too long (or looping) isn't asked about.
+ * Whether a message, and every edit its content may come from, is all `ok`.
+ * getContent() follows edits of edits, so each one counts; a chain too long
+ * (or looping) isn't.
  */
-function safeChain(event: MatrixEvent): boolean {
+function wholeChain(event: MatrixEvent, ok: (e: MatrixEvent) => boolean): boolean {
   const seen = new Set<MatrixEvent>();
   for (let e: MatrixEvent | undefined = event; e; e = e.replacingEvent() ?? undefined) {
-    if (seen.has(e) || seen.size >= MAX_EDITS || !sent(e)) return false;
+    if (seen.has(e) || seen.size >= MAX_EDITS || !ok(e)) return false;
     seen.add(e);
   }
   return true;
 }
 
 /**
- * A card under a message's first link: title, description and image, from
- * the homeserver. Never in encrypted rooms, for messages not yet sent, or
- * when turned off; you can hide any one.
+ * A card under a message's link: title, description and image, from the
+ * homeserver. In an encrypted room, or for an encrypted message, only from
+ * the message itself, and nobody is asked. Not when turned off; you can hide
+ * any one.
  */
 export function LinkPreviewCard({ room, event }: { room: Room; event: MatrixEvent }) {
   const client = useClient();
@@ -38,17 +44,14 @@ export function LinkPreviewCard({ room, event }: { room: Room; event: MatrixEven
   const eventId = event.getId() ?? "";
   const [hidden, setHidden] = useState(() => !!eventId && isPreviewHidden(eventId));
   const content = event.getContent();
-  const eligible =
-    linkPreviews &&
-    !hidden &&
-    safeChain(event) &&
-    !room.hasEncryptionStateEvent() &&
-    typeof content.msgtype === "string" &&
-    TEXT_TYPES.has(content.msgtype);
-  const url = eligible ? previewLinkOf(content, !!replyTargetId(event)) : null;
-  const preview = useLinkPreview(client, url, event.getTs());
+  const eligible = linkPreviews && !hidden && typeof content.msgtype === "string" && TEXT_TYPES.has(content.msgtype);
+  const secret = room.hasEncryptionStateEvent() || event.isEncrypted();
+  const isReply = !!replyTargetId(event);
+  const url = eligible && !secret && wholeChain(event, sent) ? previewLinkOf(content, isReply) : null;
+  const asked = useLinkPreview(client, url, event.getTs());
+  const preview = !secret ? asked : eligible && wholeChain(event, read) ? bundledPreviewOf(content, isReply) : null;
   const pictures = useMediaShows(client, room, eventId);
-  const image = useMxcUrl(client, pictures ? preview?.image : null, "image", { width: 96, height: 96, method: "scale" });
+  const { url: image } = useMxcMedia(client, pictures ? preview?.image : null, "image", { width: 96, height: 96, method: "scale" }, MAX_IMAGE_BYTES);
   if (!preview) return null;
 
   let host = "";
