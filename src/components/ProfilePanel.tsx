@@ -4,12 +4,13 @@ import { MAX_DISPLAY_NAME, refreshProfile, removeProfilePicture, saveDisplayName
 import { SettingsError } from "../matrix/roomSettings";
 import { Avatar } from "./Avatar";
 import { Devices } from "./Devices";
+import { KeyFiles } from "./KeyFiles";
 
 function describe(err: unknown, what: string): string {
   return err instanceof SettingsError ? err.message : `Couldn't ${what}: ${(err as Error).message || "unknown error"}`;
 }
 
-/** Your profile: the name and picture everyone sees for you, and the devices signed in as you. */
+/** Your profile: the name and picture everyone sees for you, the devices signed in as you, and the keys this one holds. */
 export function ProfilePanel({ onClose, oauth }: { onClose(): void; oauth?: { accountUrl?: string } }) {
   const client = useClient();
   const me = client.getUserId()!;
@@ -167,6 +168,7 @@ export function ProfilePanel({ onClose, oauth }: { onClose(): void; oauth?: { ac
         </form>
 
         <Devices oauth={oauth} />
+        <KeyFiles />
       </aside>
     </>
   );

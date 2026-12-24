@@ -513,6 +513,7 @@ body.resizing { cursor: col-resize; user-select: none; }
 .device-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 /* A link to the account's site, among the buttons. */
 .device-actions a.btn { color: var(--text); text-decoration: none; }
+.key-file-name { overflow-wrap: anywhere; }
 .device-names { margin: 0; padding-left: 20px; overflow-wrap: anywhere; }
 
 /* ---- search ------------------------------------------------------------- */
