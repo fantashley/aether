@@ -241,7 +241,7 @@ describe("a room's menu on a touch screen", () => {
         getAccountData: () => null,
         currentState: { getStateEvents: () => null },
       };
-      const client = { getRoomPushRule: () => undefined, pushRules: {}, getAccountData: () => undefined, mxcUrlToHttp: () => null } as unknown as MatrixClient;
+      const client = { getRoomPushRule: () => undefined, pushRules: {}, getAccountData: () => undefined, mxcUrlToHttp: () => null, on: () => {}, off: () => {} } as unknown as MatrixClient;
       const onSelect = vi.fn();
       render(
         <ClientContext.Provider value={client}>
@@ -301,7 +301,7 @@ describe("a room's preview", () => {
       currentState: { getStateEvents: () => null },
     };
     render(
-      <ClientContext.Provider value={{ mxcUrlToHttp: () => null } as unknown as MatrixClient}>
+      <ClientContext.Provider value={{ mxcUrlToHttp: () => null, getAccountData: () => undefined, on: () => {}, off: () => {} } as unknown as MatrixClient}>
         <RoomSection group="rooms" items={[{ room, unread: 0, highlight: false } as never]} pref={{}} filtering={false} onChange={() => {}} selectedId={null} onSelect={() => {}} />
       </ClientContext.Provider>,
     );

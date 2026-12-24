@@ -14,6 +14,7 @@ function setup(opts: { crypto?: boolean; encrypted?: boolean; leave?: () => Prom
     name: "Old",
     hasEncryptionStateEvent: () => opts.encrypted ?? false,
     getJoinRule: () => "invite",
+    getMyMembership: () => "join",
     getMxcAvatarUrl: () => null,
     getAvatarFallbackMember: () => null,
     currentState: {
@@ -25,6 +26,7 @@ function setup(opts: { crypto?: boolean; encrypted?: boolean; leave?: () => Prom
     getCrypto: () => (opts.crypto === false ? undefined : {}),
     sendStateEvent: vi.fn(async () => ({ event_id: "$s" })),
     mxcUrlToHttp: () => null,
+    getAccountData: () => undefined,
     leave: vi.fn(opts.leave ?? (async () => ({}))),
     getCanonicalAlias: () => null,
   }) as unknown as MatrixClient;
@@ -37,7 +39,7 @@ function setup(opts: { crypto?: boolean; encrypted?: boolean; leave?: () => Prom
   const changeState = (type: string, content: Record<string, unknown>) => {
     state[type] = content;
     act(() => {
-      client.emit(RoomStateEvent.Events, {} as never, { roomId: "!r" } as never, null);
+      client.emit(RoomStateEvent.Events, { getType: () => type } as never, { roomId: "!r" } as never, null);
     });
   };
   return { client, changeState, onClose };

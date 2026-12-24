@@ -32,8 +32,8 @@ function show({
   edit?: (e: MatrixEvent) => void;
 } = {}) {
   const getUrlPreview = vi.fn(answer);
-  const client = { getUrlPreview } as unknown as MatrixClient;
-  const room = { hasEncryptionStateEvent: () => encrypted } as unknown as Room;
+  const client = { getUrlPreview, getUserId: () => "@me:hs", getAccountData: () => undefined, on: () => {}, off: () => {} } as unknown as MatrixClient;
+  const room = { hasEncryptionStateEvent: () => encrypted, getAccountData: () => undefined } as unknown as Room;
   const event = new MatrixEvent({ type: "m.room.message", event_id: id, sender: "@a:hs", origin_server_ts: 1_000_000, content: { msgtype: msgtype as string, body } });
   edit?.(event);
   const card = <LinkPreviewCard room={room} event={event} />;
@@ -78,6 +78,15 @@ describe("a link preview", () => {
     show({ answer: async () => Promise.reject(new Error("no")) });
     await settle();
     expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  it("can go without its picture, which can be shown again", async () => {
+    show();
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Hide picture" }));
+    expect(screen.getByRole("link").querySelector("img")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show picture" }));
+    expect(screen.getByRole("link").querySelector("img")).toBeTruthy();
   });
 
   it("hides for good when you hide it", async () => {

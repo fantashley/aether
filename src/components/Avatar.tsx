@@ -1,6 +1,7 @@
-import type { Room } from "matrix-js-sdk";
+import { KnownMembership, type Room } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
 import { useMxcUrl } from "../matrix/media";
+import { useInviteAvatars } from "../matrix/mediaPreviews";
 import { colorSlot } from "../matrix/events";
 import { roomDisplayName, useRoomNames } from "../matrix/roomName";
 
@@ -33,6 +34,8 @@ export function Avatar({ id, name, mxc, size = 36, shape = "circle", slot }: Pro
 export function RoomAvatar({ room, size = 36 }: { room: Room; size?: number }) {
   const client = useClient();
   useRoomNames();
-  const mxc = room.getMxcAvatarUrl() ?? room.getAvatarFallbackMember()?.getMxcAvatarUrl();
+  // An invite's picture, the room's or the inviter's, is one a stranger can put before you: only if you let them.
+  const hidden = !useInviteAvatars(client) && room.getMyMembership() === KnownMembership.Invite;
+  const mxc = hidden ? null : (room.getMxcAvatarUrl() ?? room.getAvatarFallbackMember()?.getMxcAvatarUrl());
   return <Avatar id={room.roomId} name={roomDisplayName(client, room)} mxc={mxc} size={size} shape="squircle" />;
 }

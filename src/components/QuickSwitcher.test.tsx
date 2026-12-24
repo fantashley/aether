@@ -29,7 +29,7 @@ const room = (id: string, name: string, ts: number, alias: string | null = null)
 
 function show(strict = false) {
   const rooms = [room("!a:hs", "Design", 3, "#design:hs"), room("!b:hs", "Deploys", 2), room("!c:hs", "Gardening", 1)];
-  const client = { getVisibleRooms: () => rooms, getUserId: () => "@me:hs", mxcUrlToHttp: () => null, getRoom: () => null } as unknown as MatrixClient;
+  const client = { getVisibleRooms: () => rooms, getUserId: () => "@me:hs", mxcUrlToHttp: () => null, getRoom: () => null, getAccountData: () => undefined, on: () => {}, off: () => {} } as unknown as MatrixClient;
   const onOpen = vi.fn();
   const onClose = vi.fn();
   const ui = (

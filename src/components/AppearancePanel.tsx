@@ -1,9 +1,12 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useContext, useEffect, useId, useRef, useState } from "react";
+import { ClientContext } from "../matrix/hooks";
+import { MediaPreviewSetting } from "./MediaPreviewSetting";
 import { BODY_FONTS, CODE_FONTS, CUSTOM_FONT, DISPLAY_FONTS, LAYOUTS, THEMES, cleanFontName, fontAvailable, fontChoice, type FontChoice, type Layout } from "../theme/themes";
 import { useAppearance } from "../theme/appearance";
 
 export function AppearancePanel({ onClose }: { onClose(): void }) {
   const { theme, layout, textScale, linkPreviews, displayFont, bodyFont, codeFont, customDisplayFont, customBodyFont, customCodeFont, update } = useAppearance();
+  const client = useContext(ClientContext);
   const panel = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -141,6 +144,7 @@ export function AppearancePanel({ onClose }: { onClose(): void }) {
             </span>
           </label>
         </fieldset>
+        {client && <MediaPreviewSetting />}
       </aside>
     </>
   );

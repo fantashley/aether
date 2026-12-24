@@ -22,6 +22,7 @@ function classesAt(status: EventStatus | null, after = SLOW_SEND_MS): DOMTokenLi
   }) as unknown as MatrixClient;
   const room = Object.assign(new EventEmitter(), {
     roomId: "!r",
+    getAccountData: () => undefined,
     getMember: () => null,
     findEventById: () => undefined,
     getThread: () => null,
