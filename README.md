@@ -73,7 +73,7 @@ CI runs the typecheck, tests and build on every pull request and on main.
   - Typing notices and read receipts
 - **Images:** a viewer that fits them to the screen, with zoom to actual size and dragging to move around
 - **Rooms:** starting a chat or a room, members, room settings, searching messages
-- **Notifications:** desktop notifications for new messages
+- **Notifications:** desktop notifications for new messages and invites
 - **Looks:** sanitized rich text, big emoji, authenticated media, five themes, three layouts
 
 ## Not yet

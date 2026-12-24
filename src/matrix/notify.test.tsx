@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { EventEmitter } from "events";
-import { ClientEvent, MatrixEvent, MatrixEventEvent, RoomEvent, SyncState, type MatrixClient, type Room } from "matrix-js-sdk";
+import { ClientEvent, createClient, MatrixEvent, MatrixEventEvent, RoomEvent, SyncState, type MatrixClient, type Room } from "matrix-js-sdk";
 import { setNotifications, shouldNotify, watchNotifications } from "./notify";
 import { showingThread } from "./threads";
 import { NotificationSetting } from "../components/NotificationsPanel";
@@ -411,5 +411,126 @@ describe("thread replies", () => {
     e.emit(MatrixEventEvent.Decrypted, e);
     expect(FakeNotification.shown).toHaveLength(1);
     stop();
+  });
+});
+
+describe("invites", () => {
+  function invited(opts: { notify?: boolean; sender?: string } = {}) {
+    const w = world({ notify: opts.notify });
+    let membership = "invite";
+    // As it comes from the server: without an ID or a time.
+    const event = new MatrixEvent({ type: "m.room.member", state_key: ME, sender: opts.sender ?? "@bob:hs", room_id: "!r", content: { membership: "invite" } });
+    Object.assign(w.room, {
+      myUserId: ME,
+      getMyMembership: () => membership,
+      currentState: { getStateEvents: (type: string, key: string) => (type === "m.room.member" && key === ME ? event : null) },
+    });
+    Object.assign(w.client, { getRoom: (id: string) => (id === "!r" ? w.room : null) });
+    const become = (m: string) => {
+      membership = m;
+      w.client.emit(RoomEvent.MyMembership, w.room, m);
+    };
+    const synced = async () => {
+      w.client.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Syncing);
+      await new Promise((r) => setTimeout(r, 0));
+    };
+    return { ...w, become, synced };
+  }
+
+  it("notify once the sync that brought them is taken in, and open the invite when clicked", async () => {
+    const w = invited();
+    const onOpen = vi.fn();
+    const stop = watchNotifications(w.client, { isViewing: () => false, onOpen });
+    w.become("invite");
+    expect(FakeNotification.shown).toHaveLength(0);
+    await w.synced();
+    await w.synced();
+    expect(FakeNotification.shown).toHaveLength(1);
+    expect(FakeNotification.shown[0]).toMatchObject({ title: "Lounge", opts: { body: "Bob invited you" } });
+    FakeNotification.shown[0].onclick!();
+    expect(onOpen).toHaveBeenCalledWith({ roomId: "!r" });
+    stop();
+  });
+
+  it("don't notify when push rules say not to, when notifications are off, or when answered in the same sync", async () => {
+    const quiet = invited({ notify: false });
+    const stopQuiet = watchNotifications(quiet.client, { isViewing: () => false, onOpen: () => {} });
+    quiet.become("invite");
+    await quiet.synced();
+    stopQuiet();
+
+    const answered = invited();
+    const stopAnswered = watchNotifications(answered.client, { isViewing: () => false, onOpen: () => {} });
+    answered.become("invite");
+    answered.become("join");
+    await answered.synced();
+    stopAnswered();
+
+    localStorage.setItem("aether.notifications", "off");
+    const off = invited();
+    const stopOff = watchNotifications(off.client, { isViewing: () => false, onOpen: () => {} });
+    off.become("invite");
+    await off.synced();
+    stopOff();
+    expect(FakeNotification.shown).toHaveLength(0);
+  });
+
+  it("don't notify for those already there when the app starts", async () => {
+    const w = invited();
+    const stop = watchNotifications(w.client, { isViewing: () => false, onOpen: () => {} });
+    vi.mocked(w.client.getSyncState).mockReturnValue(SyncState.Prepared);
+    w.become("invite");
+    await w.synced();
+    expect(FakeNotification.shown).toHaveLength(0);
+    stop();
+  });
+
+  it("notify with the SDK's own sync and push rules, only for the one that arrives while running", async () => {
+    const inviteTo = (id: string, name: string) => ({
+      [id]: {
+        invite_state: {
+          events: [
+            { type: "m.room.name", state_key: "", sender: "@bob:hs", content: { name } },
+            { type: "m.room.member", state_key: "@bob:hs", sender: "@bob:hs", content: { membership: "join", displayname: "Bob" } },
+            { type: "m.room.member", state_key: ME, sender: "@bob:hs", content: { membership: "invite" } },
+          ],
+        },
+      },
+    });
+    // The spec's default rule, as servers send it.
+    const inviteRule = {
+      rule_id: ".m.rule.invite_for_me",
+      default: true,
+      enabled: true,
+      conditions: [
+        { kind: "event_match", key: "type", pattern: "m.room.member" },
+        { kind: "event_match", key: "content.membership", pattern: "invite" },
+        { kind: "event_match", key: "state_key", pattern: ME },
+      ],
+      actions: ["notify", { set_tweak: "sound", value: "default" }],
+    };
+    let syncs = 0;
+    const json = (body: object) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+    const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith("/versions")) return json({ versions: ["v1.11"] });
+      if (path.endsWith("/pushrules/")) return json({ global: { override: [inviteRule] } });
+      if (path.endsWith("/filter")) return json({ filter_id: "f" });
+      if (path.endsWith("/sync")) {
+        syncs++;
+        if (syncs === 1) return json({ next_batch: "1", rooms: { invite: inviteTo("!old:hs", "Old") } });
+        if (syncs === 2) return json({ next_batch: "2" });
+        if (syncs === 3) return json({ next_batch: "3", rooms: { invite: inviteTo("!new:hs", "Lounge") } });
+        return new Promise<Response>(() => {});
+      }
+      return json({});
+    });
+    const client = createClient({ baseUrl: "https://hs", userId: ME, accessToken: "t", deviceId: "D", fetchFn: fetchFn as typeof fetch });
+    const stop = watchNotifications(client, { isViewing: () => false, onOpen: () => {} });
+    await client.startClient();
+    await waitFor(() => expect(FakeNotification.shown).toHaveLength(1));
+    expect(FakeNotification.shown[0]).toMatchObject({ title: "Lounge", opts: { body: "Bob invited you" } });
+    stop();
+    client.stopClient();
   });
 });

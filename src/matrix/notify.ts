@@ -1,5 +1,6 @@
 import {
   ClientEvent,
+  EventType,
   KnownMembership,
   MatrixEventEvent,
   RoomEvent,
@@ -15,7 +16,7 @@ import { threadsOn, viewingThread } from "./threads";
 
 // Desktop notifications, as Element shows them: for new messages your push
 // rules say to notify about (DMs, mentions, keywords, rooms set to all
-// messages), not while you're looking at that room.
+// messages) and for invites, not while you're looking at that room.
 
 const SETTING = "aether.notifications";
 
@@ -60,6 +61,15 @@ export function shouldNotify(client: MatrixClient, event: MatrixEvent, room: Roo
   if (timelineKind(event) !== "message" || event.isRedacted()) return false;
   if (now - event.getTs() > MAX_AGE_MS) return false;
   return !!client.getPushActionsForEvent(event, true)?.notify;
+}
+
+/** Your invite to `room`, if you have one now and your push rules say to notify about it. */
+export function inviteToNotify(client: MatrixClient, room: Room): MatrixEvent | null {
+  const me = client.getUserId();
+  if (!me || room.getMyMembership() !== KnownMembership.Invite) return null;
+  const invite = room.currentState.getStateEvents(EventType.RoomMember, me);
+  if (!invite || invite.getSender() === me) return null;
+  return client.getPushActionsForEvent(invite, true)?.notify ? invite : null;
 }
 
 /**
@@ -133,10 +143,11 @@ export function watchNotifications(
   const present = (event: MatrixEvent, room: Room, title: string, threadId?: string) => {
     const sender = senderName(room, event.getSender() ?? "");
     const direct = room.getJoinedMemberCount() <= 2;
+    const invite = event.getType() === EventType.RoomMember;
     let n: Notification;
     try {
       n = new Notification(title, {
-        body: direct ? previewText(event) : `${sender}: ${previewText(event)}`,
+        body: invite ? `${sender} invited you` : direct ? previewText(event) : `${sender}: ${previewText(event)}`,
         tag: room.roomId, // One per room: a newer message replaces the older one.
       });
     } catch (err) {
@@ -208,11 +219,41 @@ export function watchNotifications(
     event.on(MatrixEventEvent.Decrypted, onDecrypted);
   };
 
+  // Invites aren't in any timeline: they're told from your membership
+  // changing, once the sync that changed it has been taken in (until then the
+  // room may not be in the store, and the same sync may answer the invite).
+  // Ones already there when the app starts don't notify.
+  const invited = new Set<string>();
+  const onMembership = (room: Room, membership: string) => {
+    if (membership === KnownMembership.Invite && client.getSyncState() === SyncState.Syncing) invited.add(room.roomId);
+  };
+  const onSynced = (state: SyncState) => {
+    if (state !== SyncState.Syncing) return;
+    const ids = [...invited];
+    invited.clear();
+    for (const id of ids) {
+      const room = client.getRoom(id);
+      if (room) void showInvite(room).catch(report);
+    }
+  };
+  const showInvite = async (room: Room) => {
+    const wanted = () => (stopped || !notificationsOn() || viewing(room) ? null : inviteToNotify(client, room));
+    if (!wanted()) return;
+    const title = await settledRoomName(client, room);
+    // Asked again: it may have been answered while the name was looked up.
+    const invite = wanted();
+    if (invite) present(invite, room, title);
+  };
+
   client.on(RoomEvent.Timeline, onTimeline);
+  client.on(RoomEvent.MyMembership, onMembership);
+  client.on(ClientEvent.Sync, onSynced);
   client.on(ClientEvent.Event, onSync);
   return () => {
     stopped = true;
     client.off(RoomEvent.Timeline, onTimeline);
+    client.off(RoomEvent.MyMembership, onMembership);
+    client.off(ClientEvent.Sync, onSynced);
     client.off(ClientEvent.Event, onSync);
     for (const done of [...waiting.values()]) done();
     for (const n of open) n.close();
