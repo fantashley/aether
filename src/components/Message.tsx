@@ -16,6 +16,7 @@ import { recentEmoji, rememberEmoji } from "../matrix/emoji";
 import { roomLink } from "../matrix/roomActions";
 import { EventStatus, KnownMembership, EventType, MatrixEventEvent, MsgType, RelationType, type MatrixEvent, type Room } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
+import { chooseMedia, useMediaShows } from "../matrix/mediaPreviews";
 import { canCopyImages, copyImageMxc, downloadMxc, encryptedFileOf, useMxcMedia, type MediaSource } from "../matrix/media";
 import {
   canEdit,
@@ -257,6 +258,11 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
   const body = event.getContent().body;
   // An image's original, for Copy image.
   const imageSource = isImageEvent(event) ? originalOf(event.getContent()) : undefined;
+  // A picture that shows by itself, an image or a video's still, can be hidden, and shown again.
+  const pictured = imageSource ? "image" : hasStill(event.getContent()) ? "preview" : null;
+  const pictureShows = useMediaShows(client, room, eventId);
+  const pictureLabel = `${pictureShows ? "Hide" : "Show"} ${pictured}`;
+  const togglePicture = () => chooseMedia(client, eventId!, !pictureShows);
   function copyImage(source: MediaSource) {
     copyImageMxc(client, source).catch(() => setActionError({ text: "Couldn't copy the image.", retry: () => copyImage(source) }));
   }
@@ -273,6 +279,7 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
       : typeof body === "string" && body
         ? [{ label: "Copy text", icon: "copy" as const, onSelect: () => void navigator.clipboard?.writeText(editableBody(event)) }]
         : []),
+    ...(pictured && eventId ? [{ label: pictureLabel, icon: "hide" as const, onSelect: togglePicture }] : []),
     { label: "Copy link", icon: "link", onSelect: copyLink },
     ...(forwardable ? [{ label: "Forward", icon: "forward" as const, onSelect: () => setForwarding(true) }] : []),
     ...(pinnable ? [{ label: pinned ? "Unpin" : "Pin", icon: "pin" as const, onSelect: togglePin }] : []),
@@ -320,6 +327,11 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
       <button className="icon-btn" onClick={copyLink} aria-label={copied ? "Link copied" : "Copy link"} data-tip={copied ? "Link copied" : "Copy link"}>
         <ActionIcon name="link" />
       </button>
+      {pictured && (
+        <button className="icon-btn" onClick={togglePicture} aria-label={pictureLabel} data-tip={pictureLabel}>
+          <ActionIcon name="hide" />
+        </button>
+      )}
       {editable && (
         <button className="icon-btn" onClick={() => onEdit(event)} aria-label="Edit" data-tip="Edit">
           <ActionIcon name="edit" />
@@ -583,16 +595,16 @@ function MessageBody({ room, event }: { room: Room; event: MatrixEvent }) {
 
   const content = event.getContent();
   const isReply = !!replyTargetId(event);
-  if (event.getType() === EventType.Sticker) return <ImageBody content={content} />;
+  if (event.getType() === EventType.Sticker) return <ImageBody room={room} event={event} content={content} />;
   if (isPollStart(event)) return <PollBody room={room} event={event} />;
 
   switch (content.msgtype) {
     case MsgType.Image:
-      return <ImageBody content={content} />;
+      return <ImageBody room={room} event={event} content={content} />;
     case MsgType.File:
     case MsgType.Video:
     case MsgType.Audio:
-      return <PlayableBody content={content} />;
+      return <PlayableBody room={room} event={event} content={content} />;
     case MsgType.Emote:
       return (
         <p className="msg-text msg-emote">
@@ -710,8 +722,9 @@ function previewOf(content: Record<string, unknown>, original: MediaSource): Med
   return size !== undefined && size <= MAX_ENCRYPTED_PREVIEW ? original : null;
 }
 
-function ImageBody({ content }: { content: Record<string, unknown> }) {
+function ImageBody({ room, event, content }: { room: Room; event: MatrixEvent; content: Record<string, unknown> }) {
   const client = useClient();
+  const shows = useMediaShows(client, room, event.getId());
   const [viewing, setViewing] = useState(false);
   const info = infoOf(content);
   const url = originalOf(content);
@@ -727,7 +740,7 @@ function ImageBody({ content }: { content: Record<string, unknown> }) {
   // An encrypted preview is fetched only up to the limit, whatever the event claims its size is.
   const thumb = useMxcMedia(
     client,
-    preview,
+    shows ? preview : null,
     "image",
     { width: 720, height: 640, method: "scale" },
     typeof preview === "string" ? undefined : MAX_ENCRYPTED_PREVIEW,
@@ -735,6 +748,13 @@ function ImageBody({ content }: { content: Record<string, unknown> }) {
 
   if (!url && content.file) return <p className="msg-muted">This encrypted image's details are damaged, so it can't be shown.</p>;
   if (!url) return <p className="msg-muted">This image is missing its address, so it can't be shown.</p>;
+  const box = { width: w, aspectRatio: w && h ? `${w} / ${h}` : undefined };
+  if (!shows)
+    return (
+      <button type="button" className="msg-image msg-image-hidden" style={box} onClick={() => chooseMedia(client, event.getId()!, true)} aria-label={`Show ${alt}`}>
+        <span className="msg-image-failed">Show image</span>
+      </button>
+    );
   return (
     <>
       <button
@@ -742,7 +762,7 @@ function ImageBody({ content }: { content: Record<string, unknown> }) {
         className="msg-image"
         onClick={() => setViewing(true)}
         aria-label={`View ${alt} full size`}
-        style={{ width: w, aspectRatio: w && h ? `${w} / ${h}` : undefined }}
+        style={box}
       >
         {!preview ? (
           <span className="msg-image-failed">{alt}: large encrypted image. Open to view.</span>
@@ -1169,7 +1189,15 @@ export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string;
 }
 
 /** A video or audio message to play here, or any other file to download. */
-function PlayableBody({ content }: { content: Record<string, unknown> }) {
+/** Whether it's a video that comes with a still. (Aether used to send videos as plain files.) */
+function hasStill(content: Record<string, unknown>): boolean {
+  const info = infoOf(content);
+  const video = content.msgtype === MsgType.Video || (content.msgtype === MsgType.File && mediaKindOf(info.mimetype) === "video");
+  return video && (typeof info.thumbnail_url === "string" || !!info.thumbnail_file);
+}
+
+function PlayableBody({ room, event, content }: { room: Room; event: MatrixEvent; content: Record<string, unknown> }) {
+  const shows = useMediaShows(useClient(), room, event.getId());
   const info = infoOf(content);
   const source = originalOf(content);
   // Aether used to send these as plain files.
@@ -1177,8 +1205,8 @@ function PlayableBody({ content }: { content: Record<string, unknown> }) {
   const file = <FileBody content={content} />;
   if (!kind || !source) return file;
   if (isVoice(content)) return <VoiceBody source={source} {...voiceDetails(content)} download={(compact) => <FileBody content={content} compact={compact} />} />;
-  const hasStill = kind === "video" && (typeof info.thumbnail_url === "string" || !!info.thumbnail_file);
-  const still = hasStill ? previewOf(content, source) : null;
+  // Hidden, a video is without its still: Play is the way to see it.
+  const still = shows && hasStill(content) ? previewOf(content, source) : null;
   return (
     <MediaBody
       kind={kind}

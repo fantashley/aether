@@ -1,6 +1,8 @@
 import { useState } from "react";
 import type { MatrixEvent, Room } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
+import { chooseMedia, useMediaShows } from "../matrix/mediaPreviews";
+import { ActionIcon } from "./actionIcons";
 import { useMxcUrl } from "../matrix/media";
 import { hidePreview, isPreviewHidden, previewLinkOf, useLinkPreview } from "../matrix/previews";
 import { replyTargetId } from "../matrix/events";
@@ -45,7 +47,8 @@ export function LinkPreviewCard({ room, event }: { room: Room; event: MatrixEven
     TEXT_TYPES.has(content.msgtype);
   const url = eligible ? previewLinkOf(content, !!replyTargetId(event)) : null;
   const preview = useLinkPreview(client, url, event.getTs());
-  const image = useMxcUrl(client, preview?.image, "image", { width: 96, height: 96, method: "scale" });
+  const pictures = useMediaShows(client, room, eventId);
+  const image = useMxcUrl(client, pictures ? preview?.image : null, "image", { width: 96, height: 96, method: "scale" });
   if (!preview) return null;
 
   let host = "";
@@ -64,6 +67,17 @@ export function LinkPreviewCard({ room, event }: { room: Room; event: MatrixEven
           {preview.description && <span className="link-preview-description">{preview.description}</span>}
         </span>
       </a>
+      {preview.image && (
+        <button
+          type="button"
+          className="icon-btn link-preview-hide link-preview-picture"
+          aria-label={pictures ? "Hide picture" : "Show picture"}
+          title={pictures ? "Hide picture" : "Show picture"}
+          onClick={() => chooseMedia(client, eventId, !pictures)}
+        >
+          <ActionIcon name="hide" />
+        </button>
+      )}
       <button
         type="button"
         className="icon-btn link-preview-hide"
