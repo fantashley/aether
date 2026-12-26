@@ -216,7 +216,7 @@ export async function importKeys(client: MatrixClient, file: Blob, passphrase: s
   const put = (keys: Key[]) => api.importRoomKeysAsJson(JSON.stringify(keys.map((k) => k.entry)));
   // The library keeps the better of what it has and what comes, but of two
   // that come together, the last: so never one session twice in a batch.
-  for (let nth = 0, left = [...sessions.values()]; left.length; left = left.filter((keys) => keys.length > ++nth)) {
+  for (let nth = 0, left = [...sessions.values()]; left.length; nth++, left = left.filter((keys) => keys.length > nth)) {
     for (let i = 0; i < left.length; i += BATCH) {
       const batch = left.slice(i, i + BATCH).map((keys) => keys[nth]);
       try {
