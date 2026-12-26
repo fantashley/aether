@@ -74,7 +74,9 @@ export function SendFilesDialog({
             <span>
               Remove photo details
               <small className="muted">
-                Such as where and when it was taken. {found?.some((c) => c.lostHdr) ? "HDR photos lose their extra brightness." : "The picture itself doesn't change."}
+                Such as where and when it was taken.
+                {found?.some((c) => c.lostHdr) && " HDR photos lose their extra brightness."}
+                {found?.some((c) => c.lostExtra) && " This also removes extra data after the picture, which may include video or another image."}
               </small>
             </span>
           </label>

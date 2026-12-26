@@ -13,6 +13,8 @@ export interface Cleaned {
   mayTell: boolean;
   /** What makes it HDR went with them: a second picture, which can have details of its own. */
   lostHdr: boolean;
+  /** Data after a JPEG's end may contain a video or another picture. */
+  lostExtra?: boolean;
 }
 
 /** The file without them; the very same one if there were none. Never fails. */
@@ -22,9 +24,9 @@ export async function cleanPhoto(file: File): Promise<Cleaned> {
     const clean = is(head, 0, "\xff\xd8\xff") ? cleanJpeg : is(head, 0, "\x89PNG\r\n\x1a\n") ? cleanPng : is(head, 0, "RIFF") && is(head, 8, "WEBP") ? cleanWebp : is(head, 0, "GIF8") ? cleanGif : null;
     if (!clean) return { file, mayTell: tells(head, file), lostHdr: false };
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const { parts, lostHdr = false } = await clean(bytes);
+    const { parts, lostHdr = false, lostExtra } = await clean(bytes);
     if (parts.reduce((n, p) => n + p.length, 0) === bytes.length && same(parts, bytes)) return { file, mayTell: false, lostHdr: false };
-    return { file: new File(parts, file.name, { type: file.type, lastModified: file.lastModified }), mayTell: false, lostHdr };
+    return { file: new File(parts, file.name, { type: file.type, lastModified: file.lastModified }), mayTell: false, lostHdr, lostExtra };
   } catch {
     return { file, mayTell: true, lostHdr: false };
   }
@@ -38,7 +40,7 @@ function tells(head: Bytes, { type, name }: File): boolean {
   return /^(image|video)\//.test(type) || PICTURE_NAME.test(name) || is(head, 4, "ftyp") || is(head, 0, "BM") || is(head, 0, "II") || is(head, 0, "MM\0*") || is(head, 0, "FUJIFILM");
 }
 
-type Result = { parts: Bytes[]; lostHdr?: boolean };
+type Result = { parts: Bytes[]; lostHdr?: boolean; lostExtra?: boolean };
 /** Not put together as it should be. */
 const damaged = (why: string) => new RangeError(why);
 
@@ -182,7 +184,7 @@ function cleanJpeg(b: Bytes): Result {
     if (kind === 0xd9) {
       if (!drawn) break;
       cleanPieces(profile);
-      return { parts: [...out, cut(b, at, at + 2)], lostHdr: lostHdr || hasGainMap(b.subarray(at + 2)) };
+      return { parts: [...out, cut(b, at, at + 2)], lostHdr: lostHdr || hasGainMap(b.subarray(at + 2)), lostExtra: at + 2 < b.length };
     }
     let end = at + 2 + view.getUint16(at + 2);
     const data = cut(b, at + 4, end);

@@ -277,6 +277,20 @@ describe("pasting an image", () => {
       expect(await sent(request)).toEqual(located);
     });
 
+    it("asks before removing a clip from a picked JPEG and can send either version", async () => {
+      const t = setup();
+      const motion = [...located, 0, 0, 0, 12, ...text("ftypisom")];
+      for (const original of [false, true]) {
+        const request = upload(t.client);
+        await pick(new File([new Uint8Array(motion)], "motion.jpg", { type: "image/jpeg" }));
+        const strip = await screen.findByRole("checkbox", { name: /video/i });
+        expect(request).not.toHaveBeenCalled();
+        if (original) fireEvent.click(strip);
+        await send();
+        expect(await sent(request)).toEqual(original ? motion : plain);
+      }
+    });
+
     it("asks first about a kind it can't be taken out of, even picked", async () => {
       const t = setup();
       const request = upload(t.client);
