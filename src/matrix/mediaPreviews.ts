@@ -269,11 +269,12 @@ async function askWhich(client: MatrixClient, p: Pending): Promise<void> {
 async function write(client: MatrixClient, p: Pending, patch: Patch): Promise<void> {
   const [now, earlier] = await Promise.all([accountDataOnServer(client, TYPE), accountDataOnServer(client, EARLIER_TYPE)]);
   p.older.add(print(now));
-  const next: Record<string, unknown> = { ...merged(now, earlier), ...patch };
-  delete next[SAVED_AS_BOTH];
-  const both = Object.fromEntries(KEYS.filter((key) => next[key] !== undefined).map((key) => [key, next[key]]));
-  // This one last: with it, the two are known to be alike.
-  await client.setAccountDataRaw(EARLIER_TYPE as never, next as never);
+  // Change only the selected fields. The two versions can have different
+  // preferences and extensions, even when this app displays a single value.
+  const next = { ...now, ...patch };
+  const previous = now[SAVED_AS_BOTH];
+  const both = { ...(previous && typeof previous === "object" ? previous : {}), ...patch };
+  await client.setAccountDataRaw(EARLIER_TYPE as never, { ...earlier, ...patch } as never);
   await client.setAccountDataRaw(TYPE as never, { ...next, [SAVED_AS_BOTH]: both } as never);
   p.last = print(next);
 }

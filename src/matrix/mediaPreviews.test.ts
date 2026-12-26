@@ -86,6 +86,24 @@ describe("the media preview setting", () => {
     expect(merged({ media_previews: "on" }, { media_previews: "off" })).toMatchObject({ media_previews: "on" });
   });
 
+  it("leaves each app's other preferences alone when changing invite avatars", async () => {
+    const server: Data = {
+      [TYPE]: { media_previews: "on", custom: "new" },
+      [EARLIER]: { media_previews: "off", custom: "old" },
+    };
+    const client = Object.assign(account({}), {
+      http: { authedRequest: async (_: string, path: string) => server[path.split("/").pop()!] },
+      setAccountDataRaw: async (type: string, content: object) => {
+        server[type] = content;
+      },
+    });
+    await saveMediaPreviewConfig(client, { invite_avatars: "off" });
+    expect(server[EARLIER]).toEqual({ media_previews: "off", invite_avatars: "off", custom: "old" });
+    expect(server[TYPE]).toMatchObject({ media_previews: "on", invite_avatars: "off", custom: "new" });
+    await saveMediaPreviewConfig(client, { media_previews: "private" });
+    for (const type of [EARLIER, TYPE]) expect(server[type]).toMatchObject({ media_previews: "private", invite_avatars: "off" });
+  });
+
   it("follows changes made here at once, until sync brings the last, or it can't be saved", async () => {
     const data: Data = {};
     const server: Data = {};
