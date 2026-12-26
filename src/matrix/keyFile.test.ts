@@ -145,6 +145,26 @@ describe("a device's keys", () => {
   const fileOf = async (...keys: unknown[]) => new Blob([await lock(JSON.stringify(keys), "p", FEW)]);
   const keyOf = async (d: Awaited<ReturnType<typeof device>>) => (await d.api.exportRoomKeys())[0] as Entry;
 
+  it("import duplicate copies alongside another session", async () => {
+    const [a, c, b] = await Promise.all([device("A"), device("C"), device("B")]);
+    const msg = await a.say("first");
+    await c.say("other");
+    const [k, other] = await Promise.all([keyOf(a), keyOf(c)]);
+    expect(await importKeys(b.client, await fileOf(k, k, other), "p")).toEqual({ count: 2, added: 2, skipped: 0 });
+    expect(await b.read(msg)).toBe("first");
+  });
+
+  it("retry a usable copy in the second session", async () => {
+    const [a, c, b] = await Promise.all([device("A"), device("C"), device("B")]);
+    const msg = await a.say("first");
+    await c.say("other");
+    const [k, other] = await Promise.all([keyOf(a), keyOf(c)]);
+    const bad = { ...k, forwarding_curve25519_key_chain: ["?"] };
+    const result = await importKeys(b.client, await fileOf(other, bad, k), "p");
+    expect(result).toEqual({ count: 2, added: 2, skipped: 0 });
+    expect(await b.read(msg)).toBe("first");
+  });
+
   it("are told apart when some can't be used", async () => {
     const [a, b, c] = await Promise.all([device("A"), device("B"), device("C")]);
     const event = await a.say("first");
