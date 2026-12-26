@@ -269,12 +269,20 @@ async function askWhich(client: MatrixClient, p: Pending): Promise<void> {
 async function write(client: MatrixClient, p: Pending, patch: Patch): Promise<void> {
   const [now, earlier] = await Promise.all([accountDataOnServer(client, TYPE), accountDataOnServer(client, EARLIER_TYPE)]);
   p.older.add(print(now));
-  // Change only the selected fields. The two versions can have different
-  // preferences and extensions, even when this app displays a single value.
-  const next = { ...now, ...patch };
+  // Some clients pick one whole event. Carry over missing settings so
+  // creating it can't hide a stricter choice under the other name. Keep
+  // conflicting choices and app-specific fields in their own records.
+  const next: Record<string, unknown> = { ...now, ...patch };
+  const legacy: Record<string, unknown> = { ...earlier, ...patch };
   const previous = now[SAVED_AS_BOTH];
-  const both = { ...(previous && typeof previous === "object" ? previous : {}), ...patch };
-  await client.setAccountDataRaw(EARLIER_TYPE as never, { ...earlier, ...patch } as never);
+  const both: Record<string, unknown> = previous && typeof previous === "object" ? { ...previous } : {};
+  for (const key of KEYS) {
+    if (next[key] === undefined && legacy[key] === undefined) continue;
+    if (next[key] === undefined) next[key] = legacy[key];
+    if (legacy[key] === undefined) legacy[key] = next[key];
+    if (next[key] === legacy[key]) both[key] = next[key];
+  }
+  await client.setAccountDataRaw(EARLIER_TYPE as never, legacy as never);
   await client.setAccountDataRaw(TYPE as never, { ...next, [SAVED_AS_BOTH]: both } as never);
   p.last = print(next);
 }
