@@ -798,8 +798,8 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
     const pick = ++picks.current;
     setError(null);
     setUploading(f.name);
-    const { file: cleaned, mayTell, lostHdr } = await cleanPhoto(f);
-    if (mayTell || lostHdr) {
+    const { file: cleaned, mayTell, lostHdr, lostExtra } = await cleanPhoto(f);
+    if (mayTell || lostHdr || lostExtra) {
       // It may say where it was taken, or lose something with that: for them to decide.
       setUploading(null);
       if (pick === picks.current) offerFiles([f]);
