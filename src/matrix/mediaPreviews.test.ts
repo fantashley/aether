@@ -86,6 +86,46 @@ describe("the media preview setting", () => {
     expect(merged({ media_previews: "on" }, { media_previews: "off" })).toMatchObject({ media_previews: "on" });
   });
 
+  const writableAccount = (server: Data) =>
+    Object.assign(account({}), {
+      http: { authedRequest: async (_: string, path: string) => server[path.split("/").pop()!] },
+      setAccountDataRaw: async (type: string, content: object) => {
+        server[type] = content;
+      },
+    });
+
+  it("keeps previews off when an avatar change creates the newer setting", async () => {
+    const server: Data = { [EARLIER]: { media_previews: "off", custom: "old" } };
+    await saveMediaPreviewConfig(writableAccount(server), { invite_avatars: "off" });
+    expect(server[TYPE]).toMatchObject({ media_previews: "off", invite_avatars: "off" });
+    expect(server[TYPE]).not.toHaveProperty("custom");
+    expect(server[EARLIER]).toEqual({ media_previews: "off", invite_avatars: "off", custom: "old" });
+  });
+
+  it("honors a later stricter choice under the earlier name after saving matching settings", async () => {
+    for (const now of [undefined, { media_previews: "private" }]) {
+      const server: Data = { [EARLIER]: { media_previews: "private" } };
+      if (now) server[TYPE] = now;
+      await saveMediaPreviewConfig(writableAccount(server), { invite_avatars: "off" });
+      expect(server[TYPE]).toMatchObject({ media_previews: "private" });
+      server[EARLIER] = { media_previews: "off" };
+      expect(accountConfig(account(server)).media_previews).toBe("off");
+    }
+  });
+
+  it("leaves each app's other preferences alone when changing invite avatars", async () => {
+    const server: Data = {
+      [TYPE]: { media_previews: "on", custom: "new" },
+      [EARLIER]: { media_previews: "off", custom: "old" },
+    };
+    const client = writableAccount(server);
+    await saveMediaPreviewConfig(client, { invite_avatars: "off" });
+    expect(server[EARLIER]).toEqual({ media_previews: "off", invite_avatars: "off", custom: "old" });
+    expect(server[TYPE]).toMatchObject({ media_previews: "on", invite_avatars: "off", custom: "new" });
+    await saveMediaPreviewConfig(client, { media_previews: "private" });
+    for (const type of [EARLIER, TYPE]) expect(server[type]).toMatchObject({ media_previews: "private", invite_avatars: "off" });
+  });
+
   it("follows changes made here at once, until sync brings the last, or it can't be saved", async () => {
     const data: Data = {};
     const server: Data = {};
