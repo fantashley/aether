@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-note-notified"
+description = "Enables the note_notified command without any pre-configured scope."
+commands.allow = ["note_notified"]
+
+[[permission]]
+identifier = "deny-note-notified"
+description = "Denies the note_notified command without any pre-configured scope."
+commands.deny = ["note_notified"]

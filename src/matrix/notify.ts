@@ -14,6 +14,7 @@ import { settledRoomName } from "./roomName";
 import { isCallingYou, isCallNotice, stillRings } from "./calls";
 import { previewText, senderName, timelineKind } from "./events";
 import { threadsOn, viewingThread } from "./threads";
+import { onNotificationTap, type NotifiedAbout } from "../native";
 
 // Desktop notifications, as Element shows them: for new messages your push
 // rules say to notify about (DMs, mentions, keywords, rooms set to all
@@ -154,9 +155,12 @@ export function watchNotifications(
     const direct = room.getJoinedMemberCount() <= 2;
     const invite = event.getType() === EventType.RoomMember;
     const call = event.getType() === EventType.RTCNotification;
+    // A thread reply opens its thread, at the reply.
+    const target = threadId ? { roomId: room.roomId, eventId: event.getId()! } : { roomId: room.roomId };
     let n: Notification;
     try {
       n = new Notification(title, {
+        data: { userId: client.getUserId(), target } satisfies NotifiedAbout,
         body: invite ? `${sender} invited you` : call ? (direct ? "Calling you" : `${sender} started a call`) : direct ? previewText(event) : `${sender}: ${previewText(event)}`,
         tag: room.roomId, // One per room: a newer message replaces the older one.
       });
@@ -168,8 +172,7 @@ export function watchNotifications(
     n.onclose = () => open.delete(n);
     n.onclick = () => {
       window.focus();
-      // A thread reply opens its thread, at the reply.
-      onOpen(threadId ? { roomId: room.roomId, eventId: event.getId()! } : { roomId: room.roomId });
+      onOpen(target);
       n.close();
     };
     return n;
@@ -337,8 +340,10 @@ export function watchNotifications(
   client.on(RoomEvent.MyMembership, onMembership);
   client.on(ClientEvent.Sync, onSynced);
   client.on(ClientEvent.Event, onSync);
+  const stopTaps = onNotificationTap(client.getUserId(), onOpen);
   return () => {
     stopped = true;
+    stopTaps();
     client.off(RoomEvent.Timeline, onTimeline);
     client.off(RoomEvent.MyMembership, onMembership);
     client.off(ClientEvent.Sync, onSynced);

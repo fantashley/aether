@@ -10,8 +10,9 @@ use tauri::{
 #[cfg(target_os = "ios")]
 tauri::ios_plugin_binding!(init_plugin_aether);
 
-#[cfg(target_os = "ios")]
-struct Ios<R: Runtime>(tauri::plugin::PluginHandle<R>);
+/// The plugin's half in Swift or Kotlin.
+#[cfg(mobile)]
+struct Phone<R: Runtime>(tauri::plugin::PluginHandle<R>);
 
 /// One file is saved at a time: a phone shows one dialog at a time, and
 /// answers for one mustn't be taken for another's.
@@ -21,20 +22,31 @@ struct Saving(Mutex<()>);
 /// On iOS, add this after the notification plugin: it guards it (see AetherPlugin.swift).
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("aether")
-        .invoke_handler(tauri::generate_handler![save_file])
+        .invoke_handler(tauri::generate_handler![
+            save_file,
+            note_notified,
+            take_tapped,
+            match_theme
+        ])
         .setup(|app, _api| {
             app.manage(Saving::default());
             #[cfg(target_os = "ios")]
-            app.manage(Ios(_api.register_ios_plugin(init_plugin_aether)?));
+            app.manage(Phone(_api.register_ios_plugin(init_plugin_aether)?));
+            #[cfg(target_os = "android")]
+            app.manage(Phone(_api.register_android_plugin(
+                "com.fantashley.aether.plugin",
+                "AetherPlugin",
+            )?));
             Ok(())
         })
         .build()
 }
 
 /// Ask where to save a file, and save it there whole or not at all: a file
-/// already there is only replaced by the finished new one. The contents are
-/// the request's body, and the suggested name its `name` header, as a URI
-/// component. Says whether it was saved, or saving was canceled.
+/// already there is only replaced by the finished new one (on Android, never:
+/// see AetherPlugin.kt). The contents are the request's body, and the suggested name its
+/// `name` header, as a URI component. Says whether it was saved, or saving was
+/// canceled.
 #[tauri::command]
 async fn save_file<R: Runtime>(
     webview: Webview<R>,
@@ -141,8 +153,82 @@ fn write_whole(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
-/// iOS copies a finished file to where the person chooses.
-#[cfg(target_os = "ios")]
+/// A notification, and what it's about, as src/native.ts puts it.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Notified {
+    id: Option<i32>,
+    about: Option<String>,
+}
+
+/// Ask the plugin's other half on Android, where these are kept: its
+/// notification plugin doesn't say which was tapped, and Android can close the
+/// app while its notifications stay up.
+async fn ask_notified<R: Runtime, T: serde::de::DeserializeOwned>(
+    _webview: Webview<R>,
+    _command: &str,
+    _about: Notified,
+) -> Result<T, String> {
+    #[cfg(target_os = "android")]
+    return _webview
+        .state::<Phone<R>>()
+        .0
+        .run_mobile_plugin_async(_command, _about)
+        .await
+        .map_err(|err| err.to_string());
+    #[cfg(not(target_os = "android"))]
+    Err("only on Android".to_owned())
+}
+
+/// Keep what a notification is about. Once this is done, it can be shown.
+#[tauri::command]
+async fn note_notified<R: Runtime>(
+    webview: Webview<R>,
+    id: i32,
+    about: String,
+) -> Result<(), String> {
+    let about = Notified {
+        id: Some(id),
+        about: Some(about),
+    };
+    ask_notified(webview, "noteNotified", about).await
+}
+
+/// Which notification was tapped last, if it hasn't been asked before.
+#[tauri::command]
+async fn take_tapped<R: Runtime>(webview: Webview<R>) -> Result<Notified, String> {
+    let none = Notified {
+        id: None,
+        about: None,
+    };
+    ask_notified(webview, "takeTapped", none).await
+}
+
+/// Tell a phone how the page looks, for what the system draws over it.
+#[tauri::command]
+async fn match_theme<R: Runtime>(
+    _webview: Webview<R>,
+    dark: bool,
+    background: String,
+) -> Result<(), String> {
+    #[cfg(mobile)]
+    return _webview
+        .state::<Phone<R>>()
+        .0
+        .run_mobile_plugin_async(
+            "matchTheme",
+            serde_json::json!({ "dark": dark, "background": background }),
+        )
+        .await
+        .map_err(|err| err.to_string());
+    #[cfg(desktop)]
+    {
+        let _ = (dark, background);
+        Ok(())
+    }
+}
+
+/// Phones copy a finished file to where the person chooses.
+#[cfg(mobile)]
 async fn save<R: Runtime>(
     webview: Webview<R>,
     name: String,
@@ -152,21 +238,28 @@ async fn save<R: Runtime>(
     struct Exported {
         saved: bool,
     }
-    // Deleted again when this returns.
+    #[cfg(target_os = "ios")]
     let folder = tempfile::tempdir()?;
+    #[cfg(target_os = "android")]
+    let folder = {
+        // Kept if Android closes the app: AetherPlugin.kt then finishes the
+        // save. So not among the caches, which Android may delete.
+        let saving = webview.path().app_local_data_dir()?.join("saving");
+        std::fs::create_dir_all(&saving)?;
+        tempfile::tempdir_in(saving)?
+    };
     let path = folder.path().join(name);
     std::fs::write(&path, bytes)?;
+    // On iOS it's deleted when this returns. AetherPlugin.kt does it itself,
+    // once it no longer needs the file, which may not be before the next start.
+    #[cfg(target_os = "android")]
+    let _ = folder.keep();
     let exported: Exported = webview
-        .state::<Ios<R>>()
+        .state::<Phone<R>>()
         .0
         .run_mobile_plugin_async("exportFile", serde_json::json!({ "path": path }))
         .await?;
     Ok(exported.saved)
-}
-
-#[cfg(target_os = "android")]
-async fn save<R: Runtime>(_: Webview<R>, _: String, _: Vec<u8>) -> Result<bool, Failure> {
-    Err("Aether can't save files on Android yet.".into())
 }
 
 #[cfg(test)]

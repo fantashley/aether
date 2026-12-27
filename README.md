@@ -57,16 +57,19 @@ npm run tauri ios build -- --export-method app-store-connect
 
 ### Android
 
-Needs Android Studio with an SDK Platform, Platform-Tools, Build-Tools, Command-line Tools and NDK, and `JAVA_HOME`, `ANDROID_HOME` and `NDK_HOME` set. Android hasn't been tried yet, and saving files (downloads, exported keys and the recovery key) isn't written for it: it only says that it can't.
+Needs JDK 21 (`brew install openjdk@21`), and from [Android Studio](https://developer.android.com/studio) or its command-line tools: an SDK Platform, Platform-Tools, Build-Tools, NDK, and the Emulator with a system image. The Android project is in `src-tauri/gen/android`.
 
 ```bash
-npm run tauri android init    # once: creates src-tauri/gen/android, to commit
-npm run tauri android dev
+export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
+export ANDROID_HOME=~/Library/Android/sdk
+export NDK_HOME=$ANDROID_HOME/ndk/<version>
+npm run tauri android dev                        # in an emulator, or on a phone over USB
+npm run tauri android build -- --debug --apk     # an APK to install by hand
 ```
 
 ### Icons
 
-After `android init`, or to change the icon, make every platform's icons again. The App Store refuses an iOS icon with an alpha channel, which the first command writes, so take it out again (needs ImageMagick):
+To change the icon, make every platform's icons again. The App Store refuses an iOS icon with an alpha channel, which the first command writes, so take it out again (needs ImageMagick):
 
 ```bash
 npm run tauri icon public/aether.svg -- --ios-color '#151B36'

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Aether's icon in one color, as Android draws it by a notification: a disc with a ring cut out. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M12,2a10,10 0,1 0,0 20a10,10 0,1 0,0 -20z M12,6.7a5.3,5.3 0,1 1,0 10.6a5.3,5.3 0,1 1,0 -10.6z M12,8.7a3.3,3.3 0,1 0,0 6.6a3.3,3.3 0,1 0,0 -6.6z" />
+</vector>
