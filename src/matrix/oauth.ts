@@ -32,6 +32,8 @@ import {
   type Session,
 } from "./storage";
 import { isLoopbackHost, secureUrl } from "./urls";
+import { APP_SCHEME, isNative } from "../native";
+import { openUrl } from "@tauri-apps/plugin-opener";
 
 const PENDING_KEY = "aether.oauth.pending";
 const CLIENTS_KEY = "aether.oauth.clients";
@@ -41,13 +43,12 @@ const PENDING_MAX_AGE_MS = 15 * 60_000;
 
 // ---------------------------------------------------------------------------
 // The platform adapter: where the issuer sends the browser back to, how this
-// app registers, and how the issuer's page is opened. A Tauri build will
-// swap in its own (custom scheme or loopback listener).
+// app registers, and how the issuer's page is opened.
 
 export interface SignInAdapter {
   redirectUri(issuerKey: string): string;
   registration(redirectUri: string): OAuthRegistrationRequest;
-  launch(url: string): void;
+  launch(url: string): unknown;
 }
 
 export const browserAdapter: SignInAdapter = {
@@ -73,6 +74,25 @@ export const browserAdapter: SignInAdapter = {
     };
   },
   launch: (url) => location.assign(url),
+};
+
+/**
+ * The desktop and mobile apps: the issuer opens in the system's browser, and
+ * comes back to the app through its own address (see native.ts).
+ */
+export const nativeAdapter: SignInAdapter = {
+  redirectUri: (issuerKey) => `${APP_SCHEME}:/?oauth_callback=${issuerKey}`,
+  registration: (redirectUri) => ({
+    client_name: "Aether",
+    application_type: "native",
+    // The scheme must be this site's name, reversed, with or without more after it.
+    client_uri: "https://fantashley.com/",
+    redirect_uris: [redirectUri],
+    grant_types: [OAuthGrantType.AuthorizationCode, OAuthGrantType.RefreshToken],
+    response_types: ["code"],
+    token_endpoint_auth_method: "none",
+  }),
+  launch: (url) => openUrl(url),
 };
 
 // ---------------------------------------------------------------------------
@@ -217,7 +237,7 @@ export function oauthSupported(): boolean {
 export async function beginOAuthSignIn(
   baseUrl: string,
   metadata: ValidatedAuthMetadata,
-  adapter: SignInAdapter = browserAdapter,
+  adapter: SignInAdapter = isNative ? nativeAdapter : browserAdapter,
 ): Promise<void> {
   if (!oauthSupported()) throw new OAuthSetupError("This browser is too old for browser sign-in.");
   const issuerKey = await issuerKeyFor(metadata.issuer);
@@ -244,9 +264,50 @@ export async function beginOAuthSignIn(
         .authorization_response_iss_parameter_supported === true,
     createdAt: Date.now(),
   };
-  // One attempt at a time, in this tab only: the issuer redirects back to the same tab.
-  sessionStorage.setItem(PENDING_KEY, JSON.stringify(pending));
-  adapter.launch(url);
+  // One attempt at a time.
+  pendingStore().setItem(PENDING_KEY, JSON.stringify(pending));
+  try {
+    await adapter.launch(url);
+  } catch (err) {
+    if (readPending()?.state === state) pendingStore().removeItem(PENDING_KEY);
+    throw err;
+  }
+}
+
+/**
+ * Where a sign-in under way is kept. On the web, in its tab only: the issuer
+ * redirects back to the same tab. The app may be closed by the system while
+ * the browser is in front, and is then opened again by the answer.
+ */
+const pendingStore = () => (isNative ? localStorage : sessionStorage);
+
+function readPending(): Pending | null {
+  try {
+    const pending = JSON.parse(pendingStore().getItem(PENDING_KEY) ?? "null") as Pending | null;
+    return pending?.v === 1 ? pending : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * In the app: whether `url`, which anything may have opened, answers the
+ * sign-in under way. The rest of the answer is checked in completeOAuthSignIn,
+ * which ends the sign-in whatever it finds.
+ */
+export function answersSignIn(url: string): boolean {
+  const pending = readPending();
+  if (!pending || Date.now() - pending.createdAt > PENDING_MAX_AGE_MS || readSession()) return false;
+  const hash = url.indexOf("#");
+  // Apple's systems may hand over x:/ as x:///, which is the same: no host, and the path "/".
+  if (hash < 0 || url.slice(0, hash).replace(/^([\w.+-]+:)\/\/\//, "$1/") !== pending.redirectUri) return false;
+  const states = new URLSearchParams(url.slice(hash + 1)).getAll("state");
+  return states.length === 1 && states[0] === pending.state;
+}
+
+/** In the app, which stays open during browser sign-in: signing in another way ends it. */
+export function dropPendingSignIn() {
+  if (isNative) pendingStore().removeItem(PENDING_KEY);
 }
 
 export interface OAuthCallback {
@@ -260,10 +321,11 @@ export interface OAuthCallback {
  * the URL (so the code never stays in the address bar or history) and return it.
  * Call once, before rendering.
  */
-export function captureOAuthCallback(): OAuthCallback | null {
+export function captureOAuthCallback(native = isNative): OAuthCallback | null {
   if (!new URLSearchParams(location.search).has("oauth_callback")) return null;
   const callback = {
-    url: `${location.origin}${location.pathname}${location.search}`,
+    // The app is reloaded with what its own address was opened with.
+    url: `${native ? `${APP_SCHEME}:` : location.origin}${location.pathname}${location.search}`,
     params: new URLSearchParams(location.hash.slice(1)),
   };
   history.replaceState(null, "", location.pathname);
@@ -299,17 +361,11 @@ function metadataFor(g: Pick<OAuthGrant, "issuer" | "tokenEndpoint" | "revocatio
   };
 }
 
-export async function completeOAuthSignIn(callback: OAuthCallback): Promise<Session> {
-  const raw = sessionStorage.getItem(PENDING_KEY);
+export async function completeOAuthSignIn(callback: OAuthCallback, native = isNative): Promise<Session> {
+  const pending = readPending();
   // One use only, whatever happens next.
-  sessionStorage.removeItem(PENDING_KEY);
-  let pending: Pending | null = null;
-  try {
-    pending = raw ? (JSON.parse(raw) as Pending) : null;
-  } catch {
-    pending = null;
-  }
-  if (!pending || pending.v !== 1) throw new Error("This sign-in wasn't started in this tab, or has already been used. Sign in again.");
+  pendingStore().removeItem(PENDING_KEY);
+  if (!pending) throw new Error("This sign-in wasn't started in this tab, or has already been used. Sign in again.");
   if (Date.now() - pending.createdAt > PENDING_MAX_AGE_MS) throw new Error("This sign-in took too long and expired. Sign in again.");
   if (callback.url !== pending.redirectUri) throw new Error("This sign-in came back to the wrong address. Sign in again.");
 
@@ -362,7 +418,15 @@ export async function completeOAuthSignIn(callback: OAuthCallback): Promise<Sess
     oauth: grantFrom(pending, tokens),
   };
   // Under the session lock, like every change to the saved session.
-  await withSessionLock(() => saveSession(session));
+  const saved = await withSessionLock(() => {
+    if (native && readSession()) return false;
+    saveSession(session);
+    return true;
+  });
+  if (!saved) {
+    await oauth.revokeToken(tokens.access_token, "access_token").catch(() => {});
+    throw new Error("You're already signed in to Aether.");
+  }
   return session;
 }
 

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSCameraUsageDescription</key>
+  <string>Aether uses the camera for video calls, and for photos you take to send.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Aether uses the microphone for calls and voice messages.</string>
+</dict>
+</plist>

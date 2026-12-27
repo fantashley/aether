@@ -104,6 +104,13 @@ describe("beginOAuthSignIn", () => {
     await begin();
     expect(OAuth2.registerClient).toHaveBeenCalledOnce();
   });
+
+  it("isn't left waiting when the browser doesn't open", async () => {
+    vi.spyOn(OAuth2, "registerClient").mockResolvedValue("client-1");
+    const adapter: SignInAdapter = { ...browserAdapter, launch: async () => Promise.reject(new Error("no browser")) };
+    await expect(beginOAuthSignIn("https://hs.example.org", metadata, adapter)).rejects.toThrow("no browser");
+    expect(sessionStorage.getItem("aether.oauth.pending")).toBeNull();
+  });
 });
 
 describe("captureOAuthCallback", () => {
@@ -136,6 +143,17 @@ describe("completeOAuthSignIn", () => {
     return exchange;
   }
   const pendingDeviceId = () => JSON.parse(sessionStorage.getItem("aether.oauth.pending")!).deviceId;
+
+  it("in the app, doesn't take the place of a sign-in made meanwhile", async () => {
+    const auth = await begin();
+    stubExchange();
+    const revoke = vi.spyOn(OAuth2.prototype, "revokeToken").mockResolvedValue(undefined as never);
+    const other = { id: "other", baseUrl: "https://hs.example.org", userId: "@bob:example.org", accessToken: "t", deviceId: "D" } as Parameters<typeof saveSession>[0];
+    saveSession(other);
+    await expect(completeOAuthSignIn(callbackFor(auth, { code: "c1", state: auth.searchParams.get("state")! }), true)).rejects.toThrow("already signed in");
+    expect(readSession()?.id).toBe("other");
+    expect(revoke).toHaveBeenCalledWith("at-1", "access_token");
+  });
 
   it("exchanges the code and saves an OAuth session", async () => {
     const auth = await begin();

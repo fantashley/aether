@@ -42,8 +42,8 @@
 
           # Regenerate after any change to package-lock.json:
           #   nix run nixpkgs#prefetch-npm-deps -- package-lock.json
-          npmDepsHash = "sha256-omLtzZtnsSQm0xmiTzHKSBUNWh6JUNL7xVI1Lw+o8Yg=";
-          nodejs = pkgs.nodejs_24;
+          npmDepsHash = "sha256-NXXOAcIeoGYQL8fuc/dSRjvO3Al02pFIbeoef8HIiMM=";
+          nodejs = pkgs.nodejs_26;
 
           # `npm run build` typechecks and bundles; the tests run as the check phase.
           doCheck = true;
@@ -80,7 +80,7 @@
       });
 
       devShells = forAllSystems (pkgs: {
-        default = pkgs.mkShell { packages = [ pkgs.nodejs_24 ]; };
+        default = pkgs.mkShell { packages = [ pkgs.nodejs_26 ]; };
       });
 
       formatter = forAllSystems (pkgs: pkgs.nixfmt-rfc-style);

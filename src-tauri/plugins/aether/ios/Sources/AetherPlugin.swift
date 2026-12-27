@@ -1,0 +1,112 @@
+import Tauri
+import UIKit
+import UserNotifications
+
+struct ExportArgs: Decodable {
+  let path: String
+}
+
+class AetherPlugin: Plugin, UIDocumentPickerDelegate {
+  private var exporting: Invoke?
+  private var picker: UIDocumentPickerViewController?
+  private let notificationGuard = NotificationGuard()
+
+  /// Ask where to put a copy of the finished file at `path`.
+  @objc public func exportFile(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(ExportArgs.self)
+    DispatchQueue.main.async {
+      guard self.exporting == nil else {
+        invoke.reject("A file is already being saved.")
+        return
+      }
+      self.exporting = invoke
+      let picker = UIDocumentPickerViewController(forExporting: [URL(fileURLWithPath: args.path)], asCopy: true)
+      picker.delegate = self
+      self.picker = picker
+      self.show(picker, until: ProcessInfo.processInfo.systemUptime + 10)
+    }
+  }
+
+  /// UIKit ignores a request to show something while something else is on its
+  /// way in or out, such as the last file's picker, and then never answers. So
+  /// wait for that to finish, and give up rather than wait for ever. It must be
+  /// asked only once: it may show the picker later, and asking again meanwhile
+  /// can crash the app.
+  private func show(_ picker: UIViewController, asked: Bool = false, until deadline: TimeInterval) {
+    guard picker === self.picker, picker.presentingViewController == nil else { return }
+    guard ProcessInfo.processInfo.systemUptime < deadline else {
+      exporting?.reject("Aether couldn't ask where to save it. Try again.")
+      exporting = nil
+      self.picker = nil
+      return
+    }
+    var asked = asked
+    if !asked {
+      var top = manager.viewController
+      while let next = top?.presentedViewController { top = next }
+      if let top = top, top.viewIfLoaded?.window != nil,
+        !top.isBeingPresented, !top.isBeingDismissed, top.transitionCoordinator == nil
+      {
+        top.present(picker, animated: true)
+        asked = true
+      }
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.show(picker, asked: asked, until: deadline) }
+  }
+
+  func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+    answer(controller, !urls.isEmpty)
+  }
+
+  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+    answer(controller, false)
+  }
+
+  private func answer(_ controller: UIDocumentPickerViewController, _ saved: Bool) {
+    guard controller === picker else { return }
+    exporting?.resolve(["saved": saved])
+    exporting = nil
+    picker = nil
+  }
+}
+
+/// Tauri's notification plugin crashes when someone taps a notification that
+/// an earlier run of the app showed: it only knows this run's. Those are kept
+/// from it here (the tap still opens the app). Made after that plugin, whose
+/// place it takes as the one told about notifications.
+class NotificationGuard: NSObject, UNUserNotificationCenterDelegate {
+  private let started = Date()
+  private weak var plugin: UNUserNotificationCenterDelegate?
+
+  override init() {
+    super.init()
+    let center = UNUserNotificationCenter.current()
+    plugin = center.delegate
+    center.delegate = self
+  }
+
+  func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    willPresent notification: UNNotification,
+    withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void
+  ) {
+    guard let show = plugin?.userNotificationCenter(_:willPresent:withCompletionHandler:) else { return done([]) }
+    show(center, notification, done)
+  }
+
+  func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    didReceive response: UNNotificationResponse,
+    withCompletionHandler done: @escaping () -> Void
+  ) {
+    guard response.notification.date >= started,
+      let receive = plugin?.userNotificationCenter(_:didReceive:withCompletionHandler:)
+    else { return done() }
+    receive(center, response, done)
+  }
+}
+
+@_cdecl("init_plugin_aether")
+func initPlugin() -> Plugin {
+  return AetherPlugin()
+}

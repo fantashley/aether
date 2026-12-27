@@ -104,6 +104,9 @@ export function Login({ onSignedIn, notice }: { onSignedIn(s: Session): void; no
               onChange={(e) => setHomeserver(e.target.value)}
               placeholder="matrix.org or @you:example.org"
               autoComplete="url"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               required
               autoFocus
             />
@@ -156,6 +159,9 @@ export function Login({ onSignedIn, notice }: { onSignedIn(s: Session): void; no
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 placeholder="alice or @alice:matrix.org"
                 required
                 autoFocus={!options.oauth}
