@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { matchTheme } from "../native";
 import { BODY_FONTS, CODE_FONTS, DISPLAY_FONTS, THEMES, fontStack, type Layout, type Theme } from "./themes";
 
 const STORAGE_KEY = "aether.appearance";
@@ -66,6 +67,7 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     const bg = theme.vars["--bg"];
     if (bg) document.querySelector('meta[name="theme-color"]')?.setAttribute("content", bg);
     root.style.colorScheme = theme.scheme;
+    matchTheme(theme.scheme === "dark", bg);
     root.dataset.layout = appearance.layout;
     root.dataset.theme = theme.id;
   }, [

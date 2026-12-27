@@ -172,7 +172,7 @@ export function NewChat({ onDone, onSpace, onClose, space, initialMode = "dm" }:
           </p>
         )}
         <div className="dialog-actions">
-          <button type="button" className="btn btn-sm" onClick={onClose} disabled={busy}>
+          <button type="button" className="btn btn-sm" onClick={onClose} disabled={busy} data-back>
             Cancel
           </button>
           <button className="btn btn-primary btn-sm" disabled={!ready || busy}>

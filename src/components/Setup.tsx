@@ -72,6 +72,8 @@ export function SetupDialog({
   const [confirmed, setConfirmed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  // The app is still writing the key to a file: setup waits, as a failure needs the key again.
+  const [saving, setSaving] = useState(false);
 
   async function makeKey() {
     setError(null);
@@ -113,7 +115,12 @@ export function SetupDialog({
   function download(text: string) {
     const file = new Blob([text + "\n"], { type: "text/plain" });
     setError(null);
-    if (isNative) return void saveFile(file, "recovery-key.txt").catch((e) => setError(e instanceof Error ? e.message : String(e)));
+    if (isNative) {
+      setSaving(true);
+      return void saveFile(file, "recovery-key.txt")
+        .catch((e) => setError(e instanceof Error ? e.message : String(e)))
+        .finally(() => setSaving(false));
+    }
     const url = URL.createObjectURL(file);
     const a = document.createElement("a");
     a.href = url;
@@ -176,15 +183,15 @@ export function SetupDialog({
               >
                 {copied ? "Copied" : "Copy"}
               </button>
-              <button className="btn btn-sm" onClick={() => download(state.key.encodedPrivateKey!)}>
-                Download
+              <button className="btn btn-sm" disabled={saving} onClick={() => download(state.key.encodedPrivateKey!)}>
+                {saving ? "Saving…" : "Download"}
               </button>
             </div>
             <label className="dialog-check">
               <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} /> I've
               saved my recovery key
             </label>
-            <button className="btn btn-primary" disabled={!confirmed} onClick={() => void run(state.key)}>
+            <button className="btn btn-primary" disabled={!confirmed || saving} onClick={() => void run(state.key)}>
               Set up encryption
             </button>
           </>
@@ -210,7 +217,7 @@ export function SetupDialog({
           </p>
         )}
         <div className="dialog-actions">
-          <button className="btn btn-sm" disabled={working} onClick={() => onClose(state.step === "done")}>
+          <button className="btn btn-sm" disabled={working} onClick={() => onClose(state.step === "done")} data-back>
             {state.step === "done" ? "Done" : "Cancel"}
           </button>
         </div>

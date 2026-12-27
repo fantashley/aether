@@ -5,6 +5,9 @@
   "windows": ["main"],
   "permissions": [
     "aether:allow-save-file",
+    "aether:allow-note-notified",
+    "aether:allow-take-tapped",
+    "aether:allow-match-theme",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "deep-link:allow-get-current",

@@ -6,10 +6,24 @@ struct ExportArgs: Decodable {
   let path: String
 }
 
+struct ThemeArgs: Decodable {
+  let dark: Bool
+}
+
 class AetherPlugin: Plugin, UIDocumentPickerDelegate {
   private var exporting: Invoke?
   private var picker: UIDocumentPickerViewController?
   private let notificationGuard = NotificationGuard()
+
+  /// Make the clock and icons over the page readable, and the system's dialogs
+  /// match it, whichever way the phone is set.
+  @objc public func matchTheme(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(ThemeArgs.self)
+    DispatchQueue.main.async {
+      self.manager.viewController?.view.window?.overrideUserInterfaceStyle = args.dark ? .dark : .light
+      invoke.resolve()
+    }
+  }
 
   /// Ask where to put a copy of the finished file at `path`.
   @objc public func exportFile(_ invoke: Invoke) throws {
@@ -106,7 +120,8 @@ class NotificationGuard: NSObject, UNUserNotificationCenterDelegate {
   }
 }
 
+// Public, or an optimized build leaves it out.
 @_cdecl("init_plugin_aether")
-func initPlugin() -> Plugin {
+public func initPlugin() -> Plugin {
   return AetherPlugin()
 }

@@ -200,6 +200,8 @@ export function ThreadPanel({
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLElement>) {
+    // Escape in something open over the thread (an image, say) is that one's.
+    if ((e.target as Element).closest('[role="dialog"], [role="menu"]')) return;
     if (e.key === "Escape" && !e.defaultPrevented) {
       e.preventDefault();
       onClose();

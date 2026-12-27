@@ -295,6 +295,30 @@
       "type": "string",
       "oneOf": [
         {
+          "description": "Enables the match_theme command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-match-theme",
+          "markdownDescription": "Enables the match_theme command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the match_theme command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-match-theme",
+          "markdownDescription": "Denies the match_theme command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the note_notified command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-note-notified",
+          "markdownDescription": "Enables the note_notified command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the note_notified command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-note-notified",
+          "markdownDescription": "Denies the note_notified command without any pre-configured scope."
+        },
+        {
           "description": "Enables the save_file command without any pre-configured scope.",
           "type": "string",
           "const": "allow-save-file",
@@ -305,6 +329,18 @@
           "type": "string",
           "const": "deny-save-file",
           "markdownDescription": "Denies the save_file command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the take_tapped command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-take-tapped",
+          "markdownDescription": "Enables the take_tapped command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the take_tapped command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-take-tapped",
+          "markdownDescription": "Denies the take_tapped command without any pre-configured scope."
         }
       ]
     }
