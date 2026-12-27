@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { notificationsOn, notificationsSupported, setNotifications } from "../matrix/notify";
+import { isMobileApp } from "../native";
 
 /** Notification settings, in their own drawer beside Appearance. */
 export function NotificationsPanel({ onClose }: { onClose(): void }) {
@@ -53,7 +54,7 @@ export function NotificationSetting() {
               setBlocked(wanted && !now && refused());
             }}
           />{" "}
-          Desktop notifications for messages your notification settings cover (direct messages and mentions, by default), and for invites
+          {isMobileApp ? "Notifications, while Aether is open," : "Desktop notifications"} for messages your notification settings cover (direct messages and mentions, by default), and for invites
         </label>
       ) : (
         <p className="muted">This browser can't show notifications from Aether.</p>

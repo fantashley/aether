@@ -30,6 +30,7 @@ import { CreatePollDialog } from "./CreatePollDialog";
 import { FileDrop } from "./FileDrop";
 import { SendFilesDialog } from "./SendFilesDialog";
 import { cleanPhoto } from "../matrix/cleanPhoto";
+import { confirmAction } from "../native";
 import { canReadClipboard, clipboardImages, pastedFiles } from "../matrix/pasted";
 
 interface Props {
@@ -313,7 +314,7 @@ export function Composer({ room, replyTo, onCancelReply, editing, onEdit, onEdit
     const parsed = parseCommand(body);
     const command = parsed && !typed.some((m) => m.start < parsed.at) ? parsed : null;
     const known = command && commandInfo(command.name);
-    if (command && !known && !window.confirm(`There's no /${command.name} command. Send it as a message?`)) return;
+    if (command && !known && !(await confirmAction(`There's no /${command.name} command. Send it as a message?`, "Send"))) return;
     if (known && ACTIONS.has(known.name)) {
       // Everyone picked whose name is in the arguments, even partly (trimming may have cut one short).
       const touching = typed.filter((m) => m.end > command.at && m.start < command.at + command.args.length);

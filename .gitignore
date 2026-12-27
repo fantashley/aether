@@ -5,3 +5,5 @@ dist
 *.tsbuildinfo
 .claude/
 result
+src-tauri/target
+src-tauri/gen/schemas

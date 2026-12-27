@@ -1,0 +1,12 @@
+# Always use Apple's compiler for Apple targets: a GCC earlier on PATH (from
+# Nix or Homebrew) can't build Objective-C or find libraries such as libiconv.
+[target.'cfg(target_vendor = "apple")']
+linker = "/usr/bin/cc"
+
+[env]
+CC_aarch64_apple_darwin = "/usr/bin/cc"
+CXX_aarch64_apple_darwin = "/usr/bin/c++"
+AR_aarch64_apple_darwin = "/usr/bin/ar"
+CC_x86_64_apple_darwin = "/usr/bin/cc"
+CXX_x86_64_apple_darwin = "/usr/bin/c++"
+AR_x86_64_apple_darwin = "/usr/bin/ar"

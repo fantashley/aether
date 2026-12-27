@@ -26,9 +26,56 @@ It opens full screen, edge to edge, from its Home Screen icon. You'll need to si
 
 If an update changes how the app looks on the Home Screen (its icon, or how it draws under the status bar) and you don't see the change, press and hold the icon, choose **Remove App → Delete from Home Screen**, then add it again.
 
+## Desktop and mobile apps
+
+`src-tauri` wraps the same code as an app with [Tauri 2](https://v2.tauri.app). What an app does differently from a browser tab is in `src/native.ts`: browser sign-in comes back through the app's own address (`com.fantashley.aether:/`), links open in the browser, downloads ask where to go, and notifications are the system's. `src-tauri/plugins/aether` is what it needs of the system that Tauri's own plugins don't do safely: saving files whole or not at all, and keeping iOS from crashing on a tap on an old notification. The app's ID, `com.fantashley.aether`, can't change once it's in a store.
+
+All of them need the latest stable [Rust](https://rustup.rs) (`rustup update stable`).
+
+### Desktop
+
+```bash
+npm run tauri dev      # run with live reload
+npm run tauri build    # installers, in src-tauri/target/release/bundle
+```
+
+Each build is for the system it runs on: Windows and Linux installers have to be built there. On a Mac, only a built app that has been opened once gets browser sign-in back, not `tauri dev`.
+
+### iOS
+
+Needs Xcode with an iOS platform, and `brew install xcodegen cocoapods libimobiledevice`. The Xcode project is in `src-tauri/gen/apple`.
+
+```bash
+npm run tauri ios dev "iPhone 18 Pro"    # in a simulator
+```
+
+For a real iPhone or TestFlight, sign in to Xcode under Settings → Accounts and set `APPLE_DEVELOPMENT_TEAM` to your team's ID. Then, for TestFlight:
+
+```bash
+npm run tauri ios build -- --export-method app-store-connect
+```
+
+### Android
+
+Needs Android Studio with an SDK Platform, Platform-Tools, Build-Tools, Command-line Tools and NDK, and `JAVA_HOME`, `ANDROID_HOME` and `NDK_HOME` set. Android hasn't been tried yet, and saving files (downloads, exported keys and the recovery key) isn't written for it: it only says that it can't.
+
+```bash
+npm run tauri android init    # once: creates src-tauri/gen/android, to commit
+npm run tauri android dev
+```
+
+### Icons
+
+After `android init`, or to change the icon, make every platform's icons again. The App Store refuses an iOS icon with an alpha channel, which the first command writes, so take it out again (needs ImageMagick):
+
+```bash
+npm run tauri icon public/aether.svg -- --ios-color '#151B36'
+magick mogrify -alpha off -define png:color-type=2 src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset/*.png
+```
+
 ## Run it
 
-Needs Node 22.22.2+ or 24.15+ (the test tools require it; `.nvmrc` pins 24, so `nvm use` gets a recent enough one).
+Needs Node 22.22.2+ or 24.15+ (the test tools require it; `.nvmrc` pins 26, so `nvm use` gets a recent enough one).
 
 ```bash
 nvm use

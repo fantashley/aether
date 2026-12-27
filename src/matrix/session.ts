@@ -1,8 +1,9 @@
 import { endTurns, takeTurns } from "./keyWrites";
+import { deviceName } from "../native";
 import { AutoDiscovery, ClientEvent, HttpApiEvent, SyncState, createClient, type MatrixClient } from "matrix-js-sdk";
 import type { ValidatedAuthMetadata } from "matrix-js-sdk";
 import { disposeMedia } from "./media";
-import { OAuthSetupError, OAuthTokens, keepPasswordsHome, discoverOAuth, haltClient, revokeOAuthSession } from "./oauth";
+import { OAuthSetupError, OAuthTokens, dropPendingSignIn, keepPasswordsHome, discoverOAuth, haltClient, revokeOAuthSession } from "./oauth";
 import { cryptoCallbacksFor } from "./verification";
 import { cryptoKeyFor, cryptoPrefix, deviceCryptoBlocked, markStoreOpened, setEncryptionUnavailable } from "./crypto";
 import {
@@ -22,8 +23,6 @@ import { isLive, refuseSendsWhenStale, refuseWhenStale, trackFreshness } from ".
 
 export { loadSession, type Session } from "./storage";
 export { secureBaseUrl } from "./urls";
-
-const DEVICE_NAME = "Aether (web)";
 
 /**
  * Turn whatever the person typed ("matrix.org", "https://hs.example.com",
@@ -93,7 +92,7 @@ export async function loginWithPassword(baseUrl: string, username: string, passw
       type: "m.login.password",
       identifier: { type: "m.id.user", user: username },
       password,
-      initial_device_display_name: DEVICE_NAME,
+      initial_device_display_name: deviceName(),
     })
     .catch((err) => {
       if (redirected) throw new Error("This homeserver sends sign-ins on to another address. Aether won't send your password there: enter that server's own address instead.");
@@ -108,7 +107,10 @@ export async function loginWithPassword(baseUrl: string, username: string, passw
     accessToken: res.access_token,
     deviceId: res.device_id,
   };
-  await withSessionLock(() => saveSession(session));
+  await withSessionLock(() => {
+    saveSession(session);
+    dropPendingSignIn();
+  });
   return session;
 }
 
@@ -123,7 +125,10 @@ export async function loginWithAccessToken(baseUrl: string, accessToken: string)
     deviceId: who.device_id,
     cryptoKey: newCryptoKey(),
   };
-  await withSessionLock(() => saveSession(session));
+  await withSessionLock(() => {
+    saveSession(session);
+    dropPendingSignIn();
+  });
   return session;
 }
 

@@ -4,6 +4,7 @@ import type { MatrixClient } from "matrix-js-sdk";
 import type { GeneratedSecretStorageKey } from "matrix-js-sdk/lib/crypto-api";
 import { decodeRecoveryKey } from "matrix-js-sdk/lib/crypto-api/recovery-key";
 import { setUpEncryption, setupStatus, type BackupOutcome, type SetupStatus } from "../matrix/setup";
+import { isNative, saveFile } from "../native";
 
 // First-time encryption setup (setup.ts): the banner offering it, and the
 // dialog that has the user save a new recovery key before anything is sent.
@@ -39,12 +40,14 @@ export function SetupBanner({ status, onOpen, onDismiss }: { status: SetupStatus
         : status === "finish-new"
           ? "Encryption setup didn't finish: save a recovery key to keep your encryption keys safe."
           : "Encryption setup didn't finish: enter the recovery key you saved to complete it."}{" "}
-      <button className="btn btn-primary btn-sm" onClick={onOpen}>
-        {status === "fresh" ? "Set up encryption" : "Finish setup"}
-      </button>{" "}
-      <button className="btn btn-sm" onClick={onDismiss}>
-        Not now
-      </button>
+      <span className="banner-actions">
+        <button className="btn btn-primary btn-sm" onClick={onOpen}>
+          {status === "fresh" ? "Set up encryption" : "Finish setup"}
+        </button>
+        <button className="btn btn-sm" onClick={onDismiss}>
+          Not now
+        </button>
+      </span>
     </div>
   );
 }
@@ -108,7 +111,10 @@ export function SetupDialog({
   }
 
   function download(text: string) {
-    const url = URL.createObjectURL(new Blob([text + "\n"], { type: "text/plain" }));
+    const file = new Blob([text + "\n"], { type: "text/plain" });
+    setError(null);
+    if (isNative) return void saveFile(file, "recovery-key.txt").catch((e) => setError(e instanceof Error ? e.message : String(e)));
+    const url = URL.createObjectURL(file);
     const a = document.createElement("a");
     a.href = url;
     a.download = "recovery-key.txt";

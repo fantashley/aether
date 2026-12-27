@@ -2,11 +2,12 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { createPortal } from "react-dom";
 import { useClient } from "../matrix/hooks";
 import { exportKeys, importKeys, KeyFileError, type Imported } from "../matrix/keyFile";
+import { isNative, saveFile } from "../native";
 import { useModal } from "./useModal";
 
 const MIN_PASSPHRASE = 12;
 const plural = (n: number) => `${n.toLocaleString()} ${n === 1 ? "key" : "keys"}`;
-const why = (err: unknown, what: string) => (err instanceof KeyFileError ? err.message : `Couldn't ${what}: ${(err as Error)?.message || "unknown error"}`);
+const why = (err: unknown, what: string) => (err instanceof KeyFileError ? err.message : typeof err === "string" ? err : `Couldn't ${what}: ${(err as Error)?.message || "unknown error"}`);
 
 /** Exporting this device's keys to encrypted messages, and importing others, in your profile. */
 export function KeyFiles() {
@@ -68,6 +69,11 @@ function ExportDialog({ returnFocus, onClose }: { returnFocus: HTMLElement; onCl
       const { file, count } = await exportKeys(client, passphrase);
       if (!current()) return null; // Closed meanwhile: no file, then.
       const name = `aether-keys-${new Date().toISOString().slice(0, 10)}.txt`;
+      if (isNative) {
+        // Canceled: back to the form.
+        if (!(await saveFile(new Blob([file], { type: "text/plain" }), name))) return null;
+        return `Saved ${plural(count)}. Keep the file's passphrase somewhere safe.`;
+      }
       saved.current = { file, name };
       save(file, name);
       return `Your browser is saving ${plural(count)} as ${name}. Make sure the file is there, and keep its passphrase somewhere safe.`;
@@ -82,9 +88,11 @@ function ExportDialog({ returnFocus, onClose }: { returnFocus: HTMLElement; onCl
       done={work.done}
       // Browsers may block a download that comes long after the tap that asked for it, and don't say so.
       again={
-        <button type="button" className="btn" onClick={() => saved.current && save(saved.current.file, saved.current.name)}>
-          Save again
-        </button>
+        !isNative && (
+          <button type="button" className="btn" onClick={() => saved.current && save(saved.current.file, saved.current.name)}>
+            Save again
+          </button>
+        )
       }
     >
       <form className="dialog-form" onSubmit={submit}>

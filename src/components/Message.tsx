@@ -1,3 +1,4 @@
+import { confirmAction } from "../native";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { ReadReceipts } from "./ReadReceipts";
 import type { Reader } from "../matrix/receipts";
@@ -242,8 +243,8 @@ export function Message({ room, event, continuation, onReply, onQuote, onEdit, o
   const bundled = event.getServerAggregatedRelation<{ event_id?: string; content?: object }>(RelationType.Replace);
   const report = () =>
     openReport?.({ room, event, shown: edit ?? event, shownId: edit?.getId() ?? (bundled?.content ? undefined : bundled?.event_id) ?? eventId!, name, returnFocus: article.current });
-  function deleteMessage() {
-    if (confirm("Delete this message for everyone?"))
+  async function deleteMessage() {
+    if (await confirmAction("Delete this message for everyone?", "Delete"))
       void act("Couldn't delete this message.", (txnId) => client.redactEvent(room.roomId, inThread, eventId!, txnId));
   }
   // A matrix.to link to this message, copied; the button says so for a moment.

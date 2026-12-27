@@ -8,7 +8,7 @@
   extends: ['config:recommended'],
   timezone: 'America/Chicago',
   schedule: ['before 9am on monday'],
-  enabledManagers: ['npm', 'github-actions', 'nix'],
+  enabledManagers: ['npm', 'cargo', 'github-actions', 'nix'],
 
   // Renovate's nix manager is opt-in (beta). flake.lock is refreshed as a
   // whole with `nix flake update`; per-input PRs are disabled below.
@@ -37,6 +37,11 @@
       matchManagers: ['npm'],
       matchDepTypes: ['engines'],
       enabled: false,
+    },
+    {
+      description: "Tauri's npm packages and crates must be on the same minor version.",
+      matchPackageNames: ['tauri', 'tauri-**', '@tauri-apps/**'],
+      groupName: 'Tauri',
     },
   ],
 }

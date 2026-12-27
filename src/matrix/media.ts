@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { MediaPrefix, Method, type MatrixClient, type UploadResponse } from "matrix-js-sdk";
 import { decryptAttachment, encryptAttachment, type IEncryptedFile } from "matrix-encrypt-attachment";
+import { isNative, saveFile } from "../native";
 
 // ---------------------------------------------------------------------------
 // Media. Servers on Matrix 1.11+ require authenticated media, so <img src>
@@ -379,6 +380,7 @@ export async function downloadMxc(client: MatrixClient, source: unknown, filenam
   const { promise, release } = store.acquire(httpUrl, "download", asSource(source) ?? undefined);
   try {
     const url = await promise;
+    if (isNative) return void (await saveFile(await (await fetch(url)).blob(), filename));
     const a = document.createElement("a");
     a.href = url;
     a.download = filename;
