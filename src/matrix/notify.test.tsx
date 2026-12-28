@@ -1,7 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { EventEmitter } from "events";
-import { ClientEvent, createClient, MatrixEvent, MatrixEventEvent, Room, RoomEvent, SyncState, type MatrixClient } from "matrix-js-sdk";
+import { ClientEvent, createClient, FeatureSupport, MatrixEvent, MatrixEventEvent, Room, RoomEvent, SyncState, Thread, type MatrixClient } from "matrix-js-sdk";
 import { setNotifications, shouldNotify, watchNotifications } from "./notify";
 import { showingThread } from "./threads";
 import { NotificationSetting } from "../components/NotificationsPanel";
@@ -62,8 +62,13 @@ function world(opts: { notify?: boolean; membership?: string; members?: number }
     getMyMembership: () => opts.membership ?? "join",
     getMember: () => ({ name: "Bob" }),
     getJoinedMemberCount: () => opts.members ?? 5,
+    hasUserReadEvent: () => false,
   } as unknown as Room;
-  const live = (e: MatrixEvent, data = { liveEvent: true }) => client.emit(RoomEvent.Timeline, e, room, false, false, data as never);
+  /** As a sync brings a message: in the timeline, then the sync is done. */
+  const live = (e: MatrixEvent, data = { liveEvent: true }) => {
+    client.emit(RoomEvent.Timeline, e, room, false, false, data as never);
+    client.emit(ClientEvent.Sync, client.getSyncState()!, SyncState.Syncing);
+  };
   return { client, room, live };
 }
 
@@ -105,6 +110,7 @@ describe("a call", () => {
       await room.addLiveEvents(all.filter((e) => !e.isState() && !("outside" in e.event)), { addToState: false });
       room._unstable_addStickyEvents(all.filter((e) => e.unstableStickyInfo));
       for (const e of all) client.emit(ClientEvent.Event, e);
+      client.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Syncing);
       await new Promise((ok) => setTimeout(ok, 5));
       return FakeNotification.shown.map((x) => x.opts.body);
     };
@@ -127,6 +133,20 @@ describe("a call", () => {
     w.stop();
     return bodies.length === 1;
   };
+
+  it("isn't closed by reading it, whether before it shows or after: only answering does", async () => {
+    const w = await calling();
+    const call = ring();
+    const read = () => w.room.addReceipt(new MatrixEvent({ type: "m.receipt", room_id: "!r:hs", content: { [call.event_id]: { "m.read": { [ME]: { ts: NOW } } } } }));
+    w.room.on(RoomEvent.Receipt, (...args) => void w.client.emit(RoomEvent.Receipt, ...args));
+    expect(await w.sync(call)).toHaveLength(1);
+    read();
+    expect(w.room.hasUserReadEvent(ME, call.event_id)).toBe(true);
+    expect(FakeNotification.shown[0].close).not.toHaveBeenCalled();
+    await w.sync(joinCall(ME));
+    expect(FakeNotification.shown[0].close).toHaveBeenCalled();
+    w.stop();
+  });
 
   it("notifies when it's for you, by name or as everyone", async () => {
     expect(await shows(ring())).toBe(true);
@@ -305,11 +325,39 @@ describe("a call", () => {
     await w.sync(call.event);
     const message = new MatrixEvent(raw("m.room.message", BOB, { msgtype: "m.text", body: "hi" }) as never);
     w.client.emit(RoomEvent.Timeline, message, w.room, false, false, { liveEvent: true } as never);
+    w.client.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Syncing);
     await tick();
     expect(bodies()).toEqual(["Bob: hi"]);
     call.read();
     await tick(120);
     expect(bodies()).toEqual(["Bob: hi"]);
+    w.stop();
+  });
+
+  it("nor when it comes again before it's decrypted, as sticky events do", async () => {
+    const w = await calling();
+    vi.spyOn(w.client, "getPushActionsForEvent").mockReturnValue({ notify: true, tweaks: {} } as never);
+    const call = sealed(w, ring({ [STICKY]: SLOT }, sticky), { outside: true });
+    await w.sync(call.event);
+    const message = new MatrixEvent(raw("m.room.message", BOB, { msgtype: "m.text", body: "hi" }) as never);
+    w.client.emit(RoomEvent.Timeline, message, w.room, false, false, { liveEvent: true } as never);
+    await w.sync();
+    expect(bodies()).toEqual(["Bob: hi"]);
+    await w.sync(call.event);
+    call.read();
+    await tick(120);
+    expect(bodies()).toEqual(["Bob: hi"]);
+    w.stop();
+  });
+
+  it("closes once answered, though the sync that says so isn't done", async () => {
+    const w = await calling();
+    expect(await w.sync(ring())).toHaveLength(1);
+    const answer = new MatrixEvent(joinCall(ME) as never);
+    w.room.currentState.setStateEvents([answer]);
+    w.client.emit(ClientEvent.Event, answer); // Other rooms' events are still to come.
+    await tick();
+    expect(FakeNotification.shown[0].close).toHaveBeenCalled();
     w.stop();
   });
 
@@ -520,6 +568,138 @@ describe("watching", () => {
   });
 });
 
+describe("once read", () => {
+  const BOB = "@bob:hs";
+  /** A real client and room, which knows what you've read from receipts as they come from the server. */
+  async function reading() {
+    const client = createClient({ baseUrl: "https://hs", userId: ME, deviceId: "D" });
+    const room = new Room("!r", client, ME);
+    client.store.storeRoom(room);
+    vi.spyOn(client, "getSyncState").mockReturnValue(SyncState.Syncing);
+    vi.spyOn(client, "getPushActionsForEvent").mockReturnValue({ notify: true, tweaks: {} } as never);
+    // As the SDK's sync passes on what a room says.
+    room.on(RoomEvent.Timeline, (...args) => void client.emit(RoomEvent.Timeline, ...args));
+    room.on(RoomEvent.Receipt, (...args) => void client.emit(RoomEvent.Receipt, ...args));
+    room.updateMyMembership("join");
+    const add = (...ids: string[]) => room.addLiveEvents(ids.map((id) => msg({ id })), { addToState: false });
+    const synced = () => void client.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Syncing);
+    const arrive = async (...ids: string[]) => {
+      await add(...ids);
+      synced();
+    };
+    const read = (id: string, by = ME, type = "m.read", more: object = {}) =>
+      room.addReceipt(new MatrixEvent({ type: "m.receipt", room_id: "!r", content: { [id]: { [type]: { [by]: { ts: NOW, ...more } } } } }));
+    const stop = watchNotifications(client, { isViewing: () => false, onOpen: () => {} });
+    return { client, room, add, synced, arrive, read, stop };
+  }
+
+  it.each(["m.read", "m.read.private"])("on another device (%s), a message's notification closes", async (type) => {
+    const w = await reading();
+    await w.arrive("$1");
+    expect(FakeNotification.shown).toHaveLength(1);
+    expect(FakeNotification.shown[0].close).not.toHaveBeenCalled();
+    w.read("$1", ME, type, { thread_id: "main" });
+    expect(FakeNotification.shown[0].close).toHaveBeenCalledOnce();
+    w.stop();
+  });
+
+  it("stays while it's only others who read it, or you've read only what came before", async () => {
+    const w = await reading();
+    await w.arrive("$1");
+    FakeNotification.shown[0].onclose!(); // The next one replaces it.
+    await w.arrive("$2");
+    expect(FakeNotification.shown).toHaveLength(2);
+    w.read("$2", BOB);
+    w.read("$1");
+    expect(FakeNotification.shown[1].close).not.toHaveBeenCalled();
+    w.read("$2");
+    expect(FakeNotification.shown[1].close).toHaveBeenCalledOnce();
+    w.stop();
+  });
+
+  it("is never shown for a message that comes with your receipt, in one sync", async () => {
+    const w = await reading();
+    await w.add("$1", "$2");
+    w.read("$1");
+    w.synced();
+    expect(FakeNotification.shown.map((n) => n.opts.body)).toHaveLength(1); // $2's.
+    await w.add("$3");
+    w.read("$3");
+    w.synced();
+    expect(FakeNotification.shown).toHaveLength(1);
+    w.stop();
+  });
+
+  it("closes a thread reply's when the receipt came while the thread was loading", async () => {
+    const w = await reading();
+    vi.spyOn(w.client, "supportsThreads").mockReturnValue(true);
+    vi.spyOn(w.client, "fetchRoomEvent").mockResolvedValue(msg({ id: "$root" }).event);
+    // Only a server that knows threads has them loaded from it.
+    const support = Thread.hasServerSideSupport;
+    Thread.hasServerSideSupport = FeatureSupport.Stable;
+    onTestFinished(() => void (Thread.hasServerSideSupport = support));
+    let loaded!: () => void;
+    const loading = new Promise<void>((ok) => (loaded = ok));
+    const paginate = vi.spyOn(w.client, "paginateEventTimeline").mockImplementation(async (timeline) => {
+      await loading;
+      timeline.getTimelineSet().addEventsToTimeline([reply], true, false, timeline, null);
+      return false;
+    });
+    const raw = {
+      type: "m.room.message",
+      content: { msgtype: "m.text", body: "in a thread", "m.relates_to": { rel_type: "m.thread", event_id: "$root" } },
+      sender: BOB,
+      event_id: "$reply",
+      room_id: "!r",
+      origin_server_ts: NOW - 1000,
+    };
+    const reply = new MatrixEvent(raw);
+    const thread = w.room.createThread("$root", undefined, [reply], false); // Its root isn't loaded.
+    w.client.emit(ClientEvent.Event, reply);
+    w.synced();
+    expect(FakeNotification.shown).toHaveLength(1);
+    await vi.waitFor(() => expect(paginate).toHaveBeenCalled());
+    expect(thread.timeline).toHaveLength(0); // Being loaded: the reply isn't there now.
+    w.read("$reply", ME, "m.read", { thread_id: "$root" });
+    expect(FakeNotification.shown[0].close).not.toHaveBeenCalled();
+    loaded();
+    await vi.waitFor(() => expect(FakeNotification.shown[0].close).toHaveBeenCalledOnce());
+    w.stop();
+  });
+
+  it("isn't shown if you read it while the person's name was being looked up", async () => {
+    const w = await reading();
+    let answer!: (p: { displayname: string }) => void;
+    vi.spyOn(w.client, "getProfileInfo").mockReturnValue(new Promise((ok) => (answer = ok)) as never);
+    Object.assign(w.room, { name: BOB, guessDMUserId: () => BOB, getInvitedAndJoinedMemberCount: () => 2, getJoinedMemberCount: () => 2, getMember: () => null });
+    await w.arrive("$1");
+    expect(w.client.getProfileInfo).toHaveBeenCalled(); // Waiting for the name.
+    w.read("$1");
+    answer({ displayname: "Bob" });
+    await new Promise((ok) => setTimeout(ok, 0));
+    expect(FakeNotification.shown).toHaveLength(0);
+    w.stop();
+  });
+
+  it("isn't troubled by a receipt that makes no sense", async () => {
+    const w = await reading();
+    await w.arrive("$1");
+    for (const content of [{ $1: null }, { $1: { "m.read": null } }, { $1: { "m.read": "junk" } }])
+      expect(() => w.client.emit(RoomEvent.Receipt, new MatrixEvent({ type: "m.receipt", room_id: "!r", content } as never), w.room)).not.toThrow();
+    expect(FakeNotification.shown[0].close).not.toHaveBeenCalled();
+    w.stop();
+  });
+
+  it("stops listening when it stops", async () => {
+    const w = await reading();
+    await w.arrive("$1");
+    w.stop();
+    FakeNotification.shown[0].close.mockClear();
+    w.read("$1");
+    expect(FakeNotification.shown[0].close).not.toHaveBeenCalled();
+  });
+});
+
 describe("the setting", () => {
   it("asks the browser once, and stays off if refused", async () => {
     FakeNotification.permission = "default";
@@ -592,7 +772,10 @@ describe("thread replies", () => {
         e.threadRootId === "$root" ? { shouldLiveInRoom: false, shouldLiveInThread: true, threadId: "$root" } : { shouldLiveInRoom: true, shouldLiveInThread: false },
     });
     // As sync delivers them.
-    const synced = (e: MatrixEvent) => w.client.emit(ClientEvent.Event, e);
+    const synced = (e: MatrixEvent) => {
+      w.client.emit(ClientEvent.Event, e);
+      w.client.emit(ClientEvent.Sync, w.client.getSyncState()!, SyncState.Syncing);
+    };
     // As the thread's timeline takes them in: including old ones, when the thread is loaded.
     const threadTimeline = { getTimelineSet: () => ({ thread: { id: "$root" } }) };
     const inThread = (e: MatrixEvent) => w.client.emit(RoomEvent.Timeline, e, w.room, false, false, { liveEvent: true, timeline: threadTimeline } as never);
@@ -639,6 +822,22 @@ describe("thread replies", () => {
     w.synced(reply("$c"));
     expect(FakeNotification.shown).toHaveLength(2);
     hide();
+    stop();
+  });
+
+  it.each([
+    ["before", ["Bob: hello", "Bob: in a thread"]],
+    ["after", ["Bob: in a thread", "Bob: hello"]],
+  ])("notify along with a message that came %s them in the same sync, in that order", (when, bodies) => {
+    const w = threaded();
+    const stop = watchNotifications(w.client, { isViewing: () => false, onOpen: () => {} });
+    const message = msg({ id: "$main" });
+    const r = reply("$r");
+    // As the SDK does: the room's timeline takes in its message first, wherever the reply came.
+    w.client.emit(RoomEvent.Timeline, message, w.room, false, false, { liveEvent: true } as never);
+    for (const e of when === "before" ? [message, r] : [r, message]) w.client.emit(ClientEvent.Event, e);
+    w.client.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Syncing);
+    expect(FakeNotification.shown.map((n) => n.opts.body)).toEqual(bodies);
     stop();
   });
 

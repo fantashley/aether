@@ -69,6 +69,13 @@ export function shouldNotify(client: MatrixClient, event: MatrixEvent, room: Roo
   return !!client.getPushActionsForEvent(event, true)?.notify;
 }
 
+/** Whether a receipts event, which can hold several people's, holds one by `userId`. */
+function isReceiptBy(receipt: MatrixEvent, userId: string | null): boolean {
+  if (!userId) return false;
+  const inside = (v: unknown): unknown[] => (v && typeof v === "object" ? Object.values(v) : []);
+  return inside(receipt.getContent()).some((byType) => inside(byType).some((byUser) => !!byUser && typeof byUser === "object" && userId in byUser));
+}
+
 /** Your invite to `room`, if you have one now and your push rules say to notify about it. */
 export function inviteToNotify(client: MatrixClient, room: Room): MatrixEvent | null {
   const me = client.getUserId();
@@ -101,7 +108,16 @@ export function watchNotifications(
   let arrivals = 0;
   const arrival = new WeakMap<MatrixEvent, number>();
   const latest = new Map<string, { n: number }>();
-  const open = new Set<Notification>();
+  // What the sync under way brought. Its receipts, which come after its
+  // messages, may say you've read them: all of it is looked at once it's
+  // taken in, in the order it came.
+  let unsynced: { event: MatrixEvent; look: () => void }[] = [];
+  let syncing = false;
+  const onceSynced = (event: MatrixEvent, look: () => void) => (syncing ? void unsynced.push({ event, look }) : look());
+  // Those whose place is only their timeline's so far: onSync says the server's.
+  const unplaced = new Set<MatrixEvent>();
+  // What's shown, and which message (or invite, or call) each is about.
+  const open = new Map<Notification, { event: MatrixEvent; room: Room }>();
   // Encrypted events waiting for a successful decryption, with how to stop waiting.
   const waiting = new Map<MatrixEvent, () => void>();
   // The same, for those that may turn out to be calls.
@@ -125,10 +141,17 @@ export function watchNotifications(
   const viewing = (room: Room, threadId?: string) =>
     (threadId ? viewingThread(room.roomId, threadId) : isViewing(room.roomId)) && document.visibilityState === "visible" && document.hasFocus();
 
+  /** Whether you've read `event`, here or on another device. An invite has no ID, and isn't read but answered. */
+  const isRead = (event: MatrixEvent, room: Room) => {
+    const me = client.getUserId();
+    const id = event.getId();
+    return !!me && !!id && room.hasUserReadEvent(me, id);
+  };
+
   const display = (event: MatrixEvent, room: Room, threadId?: string) => {
     const id = event.getId();
     if (stopped || !id || seen.has(id) || !notificationsOn()) return;
-    if (!shouldNotify(client, event, room)) return;
+    if (!shouldNotify(client, event, room) || isRead(event, room)) return;
     if (viewing(room, threadId)) return;
     seen.add(id);
     const prev = latest.get(room.roomId);
@@ -142,7 +165,7 @@ export function watchNotifications(
     if (typeof title === "string") return present(event, room, title, threadId);
     title
       .then((t) => {
-        if (stopped || !notificationsOn() || viewing(room, threadId)) return;
+        if (stopped || !notificationsOn() || viewing(room, threadId) || isRead(event, room)) return;
         // A newer message in the room was notified meanwhile.
         if (latest.get(room.roomId) !== mine) return;
         present(event, room, t, threadId);
@@ -168,7 +191,7 @@ export function watchNotifications(
       pageNotificationsBroken = true;
       throw err;
     }
-    open.add(n);
+    open.set(n, { event, room });
     n.onclose = () => open.delete(n);
     n.onclick = () => {
       window.focus();
@@ -185,11 +208,17 @@ export function watchNotifications(
     removed: boolean,
     data: IRoomTimelineData,
   ) => {
+    // A receipt that came before its message is taken in with it, which no receipt event tells.
+    if (room) closeRead(room);
     // Only what arrives live while syncing: not history, nor the first sync's backlog.
     if (!room || toStart || removed || !data.liveEvent || client.getSyncState() !== SyncState.Syncing) return;
     // A thread's timeline: its replies are seen from sync (onSync).
     if (data.timeline?.getTimelineSet().thread) return;
-    arrived(event, room);
+    if (!arrival.has(event)) {
+      arrival.set(event, ++arrivals);
+      unplaced.add(event);
+    }
+    unsynced.push({ event, look: () => arrived(event, room) });
   };
 
   // Each event a sync delivers, once all it brought to the room is in place:
@@ -198,20 +227,25 @@ export function watchNotifications(
     if (client.getSyncState() !== SyncState.Syncing) return;
     const room = client.getRoom(event.getRoomId());
     if (!room) return;
+    syncing = true;
+    // At once: a call that rings out before the sync is done would stay as missed.
     void stopRinging(event, room).catch(report);
     if (event.isState()) return;
-    // Its place is when it came, not when it's decrypted.
-    if (!arrival.has(event)) arrival.set(event, ++arrivals);
+    // Its place is when it first came, not when it's decrypted or comes again.
+    // This is the order the server gave: timelines take in a room's messages
+    // before its threads'.
+    if (!arrival.has(event) || unplaced.delete(event)) arrival.set(event, ++arrivals);
     const call = () => {
       void stopRinging(event, room).catch(report);
-      if (isCallNotice(event)) void showCall(event, room).catch(report);
+      if (isCallNotice(event)) onceSynced(event, () => void showCall(event, room).catch(report));
     };
     if (undecrypted(event)) awaitDecryption(event, call, waitingCalls);
     else call();
     if (!threadsOn(client)) return;
     const where = room.eventShouldLiveIn(event);
     if (where.shouldLiveInRoom || !where.threadId) return;
-    arrived(event, room, where.threadId);
+    const { threadId } = where;
+    onceSynced(event, () => arrived(event, room, threadId));
   };
 
   const arrived = (event: MatrixEvent, room: Room, threadId?: string) => {
@@ -315,6 +349,17 @@ export function watchNotifications(
   };
   const onSynced = (state: SyncState) => {
     if (state !== SyncState.Syncing) return;
+    const brought = unsynced.sort((a, b) => arrival.get(a.event)! - arrival.get(b.event)!);
+    unsynced = [];
+    unplaced.clear();
+    syncing = false;
+    for (const { look } of brought) {
+      try {
+        look();
+      } catch (err) {
+        report(err);
+      }
+    }
     const ids = [...invited];
     invited.clear();
     for (const id of ids) {
@@ -336,19 +381,37 @@ export function watchNotifications(
     if (invite && latest.get(room.roomId) === mine) present(invite, room, title);
   };
 
+  // Once you've read a message, on any device, its notification goes. A
+  // call's doesn't: reading isn't answering, and stopRinging closes those.
+  const closeRead = (room: Room) => {
+    for (const [n, about] of [...open]) {
+      if (about.room.roomId !== room.roomId || about.event.getType() === EventType.RTCNotification) continue;
+      if (!isRead(about.event, room)) continue;
+      open.delete(n);
+      n.close();
+    }
+  };
+  const onReceipt = (receipt: MatrixEvent, room: Room) => {
+    if (isReceiptBy(receipt, client.getUserId())) closeRead(room);
+  };
+
   client.on(RoomEvent.Timeline, onTimeline);
+  client.on(RoomEvent.Receipt, onReceipt);
   client.on(RoomEvent.MyMembership, onMembership);
   client.on(ClientEvent.Sync, onSynced);
   client.on(ClientEvent.Event, onSync);
   const stopTaps = onNotificationTap(client.getUserId(), onOpen);
   return () => {
     stopped = true;
+    unsynced = [];
+    unplaced.clear();
     stopTaps();
     client.off(RoomEvent.Timeline, onTimeline);
+    client.off(RoomEvent.Receipt, onReceipt);
     client.off(RoomEvent.MyMembership, onMembership);
     client.off(ClientEvent.Sync, onSynced);
     client.off(ClientEvent.Event, onSync);
     for (const done of [...waiting.values(), ...waitingCalls.values()]) done();
-    for (const n of open) n.close();
+    for (const n of open.keys()) n.close();
   };
 }
