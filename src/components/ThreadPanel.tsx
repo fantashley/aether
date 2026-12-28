@@ -8,6 +8,7 @@ import { roomDisplayName, useRoomNames } from "../matrix/roomName";
 import { newestReply, showingThread, summarize, threadUnread, useThread } from "../matrix/threads";
 import { Composer } from "./Composer";
 import { ErrorBoundary } from "./ErrorBoundary";
+import { ShownMessages } from "./shownMessages";
 import { Message } from "./Message";
 import { personClicked } from "./personLinks";
 
@@ -209,12 +210,14 @@ export function ThreadPanel({
   }
 
   const rows: React.ReactNode[] = [];
+  const shown: MatrixEvent[] = root && !ignored.has(root.getSender() ?? "") ? [root] : [];
   let prev: MatrixEvent | null = null;
   for (const event of events) {
     const kind = timelineKind(event);
     if (kind === "hidden" || kind === "state") continue;
     if (ignored.has(event.getSender() ?? "")) continue;
     const continuation = !!prev && prev.getSender() === event.getSender() && event.getTs() - prev.getTs() < GROUP_WINDOW_MS && !event.isRedacted();
+    shown.push(event);
     rows.push(
       <ErrorBoundary key={event.getTxnId() ?? event.getId()} fallback={<div className="state-line">This message couldn't be shown.</div>}>
         <Message anchorPrefix={THREAD_ANCHOR} room={room} event={event} continuation={continuation} onReply={reply} onQuote={quoteMessage} onEdit={startEdit} onOpenPerson={onOpenPerson} />
@@ -236,6 +239,7 @@ export function ThreadPanel({
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
         </button>
       </header>
+      <ShownMessages.Provider value={shown}>
       <div className="thread-scroller" ref={scroller} onScroll={onScroll}>
         <div
           className="timeline thread-timeline"
@@ -277,6 +281,7 @@ export function ThreadPanel({
           {rows}
         </div>
       </div>
+      </ShownMessages.Provider>
       <Composer
         room={room}
         threadId={threadId}
