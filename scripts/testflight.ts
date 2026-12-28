@@ -25,12 +25,12 @@ const UPLOAD_OPTIONS = `<?xml version="1.0" encoding="UTF-8"?>
 </plist>
 `;
 
-/** Signal every process in a group. Says whether there were any. */
+/** Signal every process in a group. Says whether there were any, which one that can't be signaled is too. */
 function signalGroup(group: number, signal: NodeJS.Signals | 0): boolean {
   try {
     return process.kill(-group, signal);
-  } catch {
-    return false;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code !== "ESRCH";
   }
 }
 
@@ -38,6 +38,8 @@ function signalGroup(group: number, signal: NodeJS.Signals | 0): boolean {
 const GRACE = 10_000;
 let group: number | undefined;
 let canceled = false;
+/** Something wouldn't stop, and may still be using the copy. */
+let stuck = false;
 for (const signal of ["SIGINT", "SIGTERM"] as const)
   process.on(signal, () => {
     canceled = true;
@@ -59,7 +61,7 @@ async function groupGone(group: number, ms: number): Promise<boolean> {
 
 /**
  * Run a command in the copy, to its end. However it ends, all it started has
- * stopped by then, so the copy can be deleted. Fails if this script is canceled.
+ * stopped by then, or `stuck` is set. Fails if this script is canceled.
  */
 async function run(command: string, args: string[], env: NodeJS.ProcessEnv = {}): Promise<void> {
   if (canceled) throw new Error("Canceled");
@@ -71,7 +73,8 @@ async function run(command: string, args: string[], env: NodeJS.ProcessEnv = {})
     code = await new Promise<number | null>((done, fail) => child.on("error", fail).on("close", done));
     if (group && signalGroup(group, "SIGTERM") && !(await groupGone(group, GRACE))) {
       signalGroup(group, "SIGKILL");
-      await groupGone(group, GRACE);
+      stuck = !(await groupGone(group, GRACE));
+      if (stuck) throw new Error(`Some of what ${command} started won't stop (process group ${group}). Once it has, delete ${COPY}.`);
     }
   } finally {
     group = undefined;
@@ -139,7 +142,7 @@ async function main() {
     }
     console.log(`Uploaded build ${build}. Once Apple has processed it, answer its encryption questions under TestFlight in App Store Connect.`);
   } finally {
-    rmSync(COPY, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    if (!stuck) rmSync(COPY, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 }
 
