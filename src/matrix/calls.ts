@@ -63,7 +63,7 @@ function silenced(client: MatrixClient, event: MatrixEvent): boolean {
  */
 export async function isCallingYou(client: MatrixClient, event: MatrixEvent, room: Room): Promise<boolean> {
   const userId = client.getUserId();
-  const mayBe = () => isCallNotice(event) && room.getMyMembership() === KnownMembership.Join && !silenced(client, event);
+  const mayBe = () => isCallNotice(event) && Date.now() < ringsUntil(event) && room.getMyMembership() === KnownMembership.Join && !silenced(client, event);
   if (!userId || !mayBe()) return false;
   try {
     await parseCallNotificationContent(event, { room: withSlots(room), userId });
@@ -73,10 +73,14 @@ export async function isCallingYou(client: MatrixClient, event: MatrixEvent, roo
   return mayBe();
 }
 
-/** Whether a call notice still rings, answered or not. */
-export function stillRings(event: MatrixEvent): boolean {
+/** The longest a call rings, whatever its notice says (as the spec has it). */
+const MAX_RING_MS = 2 * 60_000;
+
+/** When a call notice stops ringing, answered or not. Ask before it's taken back: nothing in it says so after. */
+export function ringsUntil(event: MatrixEvent): number {
   const { sender_ts, lifetime } = event.getContent();
-  return Date.now() < getCallNotificationExpiry({ sender_ts, lifetime }, event.getTs());
+  // The SDK's own limit counts from now, so it never comes: Infinity leaves it out.
+  return getCallNotificationExpiry({ sender_ts, lifetime: Math.min(lifetime, MAX_RING_MS) }, event.getTs(), Infinity);
 }
 
 /** The people in the room's call, in the order they joined; none if there's no call. */

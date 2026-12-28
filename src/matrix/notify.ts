@@ -11,7 +11,7 @@ import {
   type Room,
 } from "matrix-js-sdk";
 import { settledRoomName } from "./roomName";
-import { isCallingYou, isCallNotice, stillRings } from "./calls";
+import { isCallingYou, isCallNotice, ringsUntil } from "./calls";
 import { previewText, senderName, timelineKind } from "./events";
 import { threadsOn, viewingThread } from "./threads";
 import { onNotificationTap, type NotifiedAbout } from "../native";
@@ -123,7 +123,7 @@ export function watchNotifications(
   // The same, for those that may turn out to be calls.
   const waitingCalls = new Map<MatrixEvent, () => void>();
   // Per room, the call notified last, while it may still turn out to be over for you.
-  const ringing = new Map<string, { event: MatrixEvent; n: Notification }>();
+  const ringing = new Map<string, { event: MatrixEvent; until: number; n: Notification }>();
   let stopped = false;
 
   // Never let a notification problem reach the SDK's sync handling.
@@ -313,7 +313,7 @@ export function watchNotifications(
     latest.set(room.roomId, mine);
     const title = await settledRoomName(client, room);
     if (!(await wanted()) || latest.get(room.roomId) !== mine) return;
-    ringing.set(room.roomId, { event, n: present(event, room, title) });
+    ringing.set(room.roomId, { event, until: ringsUntil(event), n: present(event, room, title) });
   };
 
   /** Whether `event` may change what a call notice says: it's from you or the caller, in the same room. */
@@ -326,8 +326,9 @@ export function watchNotifications(
     const call = ringing.get(room.roomId);
     if (!call || !about(call.event, event)) return;
     await Promise.resolve(); // Just decrypted: let the SDK file it first.
-    if (!stillRings(call.event)) return;
-    if ((await isCallingYou(client, call.event, room)) || !stillRings(call.event)) return;
+    const rangOut = () => Date.now() >= call.until;
+    if (rangOut()) return;
+    if ((await isCallingYou(client, call.event, room)) || rangOut()) return;
     if (ringing.get(room.roomId) === call) ringing.delete(room.roomId);
     call.n.close();
   };
