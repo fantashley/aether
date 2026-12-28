@@ -22,6 +22,9 @@ afterEach(cleanup);
 
 const event = (id: string, content: object, type = "m.room.message") => new MatrixEvent({ type, content, sender: "@a:hs", event_id: id, room_id: "!r", origin_server_ts: 1 });
 const image = (n: string) => event(`$${n}`, { msgtype: "m.image", body: `${n}.jpg`, url: `mxc://hs/${n}` });
+/** An encrypted image, at an address that may not be one. */
+const sealed = (url: string) =>
+  event(`$${url}`, { msgtype: "m.image", body: "sealed.jpg", file: { url, v: "v2", iv: "iv", hashes: { sha256: "hash" }, key: { kty: "oct", alg: "A256CTR", k: "key", key_ops: ["encrypt", "decrypt"], ext: true } }, info: { mimetype: "image/jpeg" } });
 
 function setup(events: MatrixEvent[], open: string) {
   const client = Object.assign(new EventEmitter(), { getUserId: () => "@me:hs", getAccountData: () => undefined }) as unknown as MatrixClient;
@@ -86,7 +89,7 @@ describe("going through a conversation's images", () => {
   it("passes over deleted and damaged images, ones you've hidden, and stickers", () => {
     const deleted = image("deleted");
     vi.spyOn(deleted, "isRedacted").mockReturnValue(true);
-    const events = [image("a"), deleted, event("$bad", { msgtype: "m.image", body: "bad.jpg" }), event("$junk", { msgtype: "m.image", body: "junk.jpg", url: "https://elsewhere/x.jpg" }), image("hidden"), event("$s", { msgtype: "m.image", body: "s", url: "mxc://hs/s" }, "m.sticker"), image("z")];
+    const events = [image("a"), deleted, event("$bad", { msgtype: "m.image", body: "bad.jpg" }), event("$junk", { msgtype: "m.image", body: "junk.jpg", url: "https://elsewhere/x.jpg" }), sealed("mxc://hs/"), sealed("mxc://hs/a/b"), image("hidden"), event("$s", { msgtype: "m.image", body: "s", url: "mxc://hs/s" }, "m.sticker"), image("z")];
     const { client } = setup(events, "$a");
     act(() => chooseMedia(client, "$hidden", false));
     press("ArrowRight");
@@ -110,12 +113,16 @@ describe("going through a conversation's images", () => {
 
   it("stays when the image it was opened from goes, and closes when the one you look at does", () => {
     const [a, b, c] = ["a", "b", "c"].map(image);
-    const { client, update } = setup([a, b, c], "$a");
+    const { client, opener, update } = setup([a, b, c], "$c");
+    press("ArrowLeft");
+    fireEvent.click(button("Previous image")!);
+    expect(viewed()).toBe("a.jpg");
     press("ArrowRight");
     update([b, c]);
     expect(viewed()).toBe("b.jpg");
     act(() => chooseMedia(client, "$b", false)); // In another tab, say.
     expect(viewed()).toBeUndefined();
+    expect(document.activeElement).toBe(opener);
   });
 
   it("closes when the one you look at is from someone ignored since, or comes again deleted", () => {

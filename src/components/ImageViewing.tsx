@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { EventType, MsgType, type MatrixEvent, type Room } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
 import { useThoseShown } from "../matrix/mediaPreviews";
-import { text } from "../matrix/events";
+import { isMxc, text } from "../matrix/events";
+import { sourceUri } from "../matrix/media";
 import { Lightbox, originalOf, type Step } from "./Message";
 import { OpenImage } from "./openImage";
 
@@ -19,10 +20,11 @@ export function ImageViewing({ room, events, children }: { room: Room; events: M
     setViewed({ event });
   }, []);
   const close = useCallback(() => {
-    // The viewer's buttons may have had the focus: give it back.
-    const back = document.activeElement?.closest(".lightbox") && opener.current;
+    // The viewer's buttons may have had the focus, and lost it if it's gone already: give it back.
+    const had = document.activeElement;
+    const back = !had || had === document.body || had.closest(".lightbox") ? opener.current : null;
     setViewed(null);
-    if (back instanceof HTMLElement) back.focus({ preventScroll: true });
+    if (back instanceof HTMLElement && back.isConnected) back.focus({ preventScroll: true });
   }, []);
   return (
     <OpenImage.Provider value={open}>
@@ -38,13 +40,13 @@ interface Viewed {
 }
 
 /** The same message, though it may have come again: as another event, or from the server once sent. */
-const same = (a: MatrixEvent, b: MatrixEvent) => a === b || a.getId() === b.getId() || (!!a.getTxnId() && a.getTxnId() === b.getTxnId());
+const same = (a: MatrixEvent, b: MatrixEvent) => a === b || (!!a.getId() && a.getId() === b.getId()) || (!!a.getTxnId() && a.getTxnId() === b.getTxnId());
 
 /** Whether it's an image to go to. (One opened from its message may be a sticker, or damaged, which the viewer explains.) */
 function isImage(event: MatrixEvent): boolean {
   if (event.getType() !== EventType.RoomMessage || event.getContent().msgtype !== MsgType.Image) return false;
   const original = originalOf(event.getContent());
-  return typeof original === "string" ? /^mxc:\/\/[^/]+\/[^/]+$/.test(original) : !!original;
+  return !!original && isMxc(sourceUri(original));
 }
 
 function Viewer({ room, events, viewed, go, onClose }: { room: Room; events: MatrixEvent[]; viewed: Viewed; go(to: Viewed): void; onClose(): void }) {
