@@ -26,7 +26,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             save_file,
             note_notified,
             take_tapped,
-            match_theme
+            match_theme,
+            haptic
         ])
         .setup(|app, _api| {
             app.manage(Saving::default());
@@ -225,6 +226,20 @@ async fn match_theme<R: Runtime>(
         let _ = (dark, background);
         Ok(())
     }
+}
+
+/// Give a tap to feel, as the system does for a press and hold.
+#[tauri::command]
+async fn haptic<R: Runtime>(_webview: Webview<R>) -> Result<(), String> {
+    #[cfg(mobile)]
+    return _webview
+        .state::<Phone<R>>()
+        .0
+        .run_mobile_plugin_async("haptic", ())
+        .await
+        .map_err(|err| err.to_string());
+    #[cfg(desktop)]
+    Ok(())
 }
 
 /// Phones copy a finished file to where the person chooses.

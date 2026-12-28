@@ -1,6 +1,8 @@
+import { isMobileApp, nativeHaptic } from "../native";
+
 /**
- * A light haptic tap, where the device has one. Android browsers have the
- * Vibration API. iOS Safari doesn't, but since iOS 18 it gives a tick when
+ * A light haptic tap, where the device has one. The phone apps ask the system
+ * for its own. Android browsers have the Vibration API. iOS Safari doesn't, but since iOS 18 it gives a tick when
  * a switch control (`<input type="checkbox" switch>`) is toggled, so a
  * hidden one is toggled through its label. Elsewhere, nothing happens.
  */
@@ -14,6 +16,7 @@ export function hapticTap(): void {
 }
 
 function tap(): void {
+  if (isMobileApp) return nativeHaptic();
   if (typeof navigator.vibrate === "function") {
     navigator.vibrate(10);
     return;

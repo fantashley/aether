@@ -211,8 +211,10 @@ body.resizing { cursor: col-resize; user-select: none; }
   background: var(--backdrop);
   display: flex; flex-direction: column;
 }
+/* What it says, with its buttons beside it, or all on a line below where they don't fit: never in among the text. */
 .banner {
-  padding: 8px 16px; font-size: 14px; text-align: center;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 14px;
+  padding: 8px 16px; font-size: 14px; text-align: center; text-wrap: balance;
   background: color-mix(in srgb, var(--danger) 22%, var(--surface));
 }
 .empty-stage { flex: 1; display: grid; place-items: center; color: var(--text-muted); padding: 24px; text-align: center; }
@@ -604,6 +606,7 @@ body.resizing { cursor: col-resize; user-select: none; }
   .context-menu button { font-size: 16px; min-height: 44px; padding: 10px 14px; }
   .context-menu button.separated { margin-top: 9px; }
   .context-menu button.separated::before { top: -5px; }
+  .banner .btn { min-height: 44px; padding-inline: 18px; font-size: 15px; }
 }
 .btn-danger { background: var(--danger); border-color: transparent; color: var(--on-danger); }
 /* Hover adds a ring rather than shading the fill, so the text keeps the contrast the themes are tested for. */
