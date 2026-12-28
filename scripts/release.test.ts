@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { broughtNotes, COPIES, DRAFT, draftNotes, nextVersion, notesFor, problems, versionsIn, withNotes, withVersion } from "./release.ts";
+import { broughtNotes, COPIES, DRAFT, draftNotes, nextVersion, notesFor, problems, taggedCommit, versionsIn, withNotes, withVersion } from "./release.ts";
 
 const read = (file: string) => readFileSync(join(import.meta.dirname, "..", file), "utf8");
 const LOG = "# Changelog\n\nIntro.\n\n## 0.10.0 (2027-01-02)\n\n### New\n\n- Ten\n\n## 0.1.0 (2026-12-28)\n\n- One\n";
@@ -30,6 +30,12 @@ describe("the files with a copy of the version", () => {
     expect(withVersion(next, patterns, old)).toBe(text);
   });
 
+  it("refuses a file where any of its versions isn't found", () => {
+    const { patterns } = COPIES[0];
+    expect(() => withVersion('{\n  "name": "aether",\n  "version": "0.1.0"\n}', patterns, "0.2.0")).toThrow("No version found");
+    expect(() => withVersion("", patterns, "0.2.0")).toThrow("No version found");
+  });
+
   it("says which disagree, and when the notes are missing or a draft", () => {
     const version = versionsIn(read("package.json"), [/("version": ")([^"]+)(")/])[0]!;
     const files = (changed: Record<string, string>) => (file: string) => changed[file] ?? read(file);
@@ -39,6 +45,16 @@ describe("the files with a copy of the version", () => {
     expect(problems(files({ "CHANGELOG.md": notes, [file]: withVersion(read(file), patterns, "9.9.9") }))).toEqual([expect.stringContaining(`${file} has version 9.9.9`)]);
     expect(problems(files({ "CHANGELOG.md": "# Changelog\n" }))).toEqual([expect.stringContaining("no notes")]);
     expect(problems(files({ "CHANGELOG.md": withNotes("", version, "2026-12-28", DRAFT) }))).toEqual([expect.stringContaining("still a draft")]);
+  });
+});
+
+describe("a version's tag", () => {
+  it("is found on its commit, whether or not it's annotated", () => {
+    const refs = "aaa\trefs/tags/v0.1.0\nbbb\trefs/tags/v0.2.0\nccc\trefs/tags/v0.2.0^{}\n";
+    expect(taggedCommit(refs, "0.1.0")).toBe("aaa");
+    expect(taggedCommit(refs, "0.2.0")).toBe("ccc");
+    expect(taggedCommit(refs, "0.3.0")).toBeUndefined();
+    expect(taggedCommit("", "0.1.0")).toBeUndefined();
   });
 });
 
