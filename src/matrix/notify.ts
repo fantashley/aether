@@ -69,6 +69,13 @@ export function shouldNotify(client: MatrixClient, event: MatrixEvent, room: Roo
   return !!client.getPushActionsForEvent(event, true)?.notify;
 }
 
+/** Whether a receipts event, which can hold several people's, holds one by `userId`. */
+function isReceiptBy(receipt: MatrixEvent, userId: string | null): boolean {
+  if (!userId) return false;
+  const byEvent = Object.values(receipt.getContent<Record<string, Record<string, Record<string, unknown>>>>());
+  return byEvent.some((byType) => Object.values(byType).some((byUser) => userId in byUser));
+}
+
 /** Your invite to `room`, if you have one now and your push rules say to notify about it. */
 export function inviteToNotify(client: MatrixClient, room: Room): MatrixEvent | null {
   const me = client.getUserId();
@@ -101,7 +108,8 @@ export function watchNotifications(
   let arrivals = 0;
   const arrival = new WeakMap<MatrixEvent, number>();
   const latest = new Map<string, { n: number }>();
-  const open = new Set<Notification>();
+  // What's shown, and which message (or invite, or call) each is about.
+  const open = new Map<Notification, { event: MatrixEvent; room: Room }>();
   // Encrypted events waiting for a successful decryption, with how to stop waiting.
   const waiting = new Map<MatrixEvent, () => void>();
   // The same, for those that may turn out to be calls.
@@ -125,10 +133,17 @@ export function watchNotifications(
   const viewing = (room: Room, threadId?: string) =>
     (threadId ? viewingThread(room.roomId, threadId) : isViewing(room.roomId)) && document.visibilityState === "visible" && document.hasFocus();
 
+  /** Whether you've read `event`, here or on another device. An invite has no ID, and isn't read but answered. */
+  const isRead = (event: MatrixEvent, room: Room) => {
+    const me = client.getUserId();
+    const id = event.getId();
+    return !!me && !!id && room.hasUserReadEvent(me, id);
+  };
+
   const display = (event: MatrixEvent, room: Room, threadId?: string) => {
     const id = event.getId();
     if (stopped || !id || seen.has(id) || !notificationsOn()) return;
-    if (!shouldNotify(client, event, room)) return;
+    if (!shouldNotify(client, event, room) || isRead(event, room)) return;
     if (viewing(room, threadId)) return;
     seen.add(id);
     const prev = latest.get(room.roomId);
@@ -142,7 +157,7 @@ export function watchNotifications(
     if (typeof title === "string") return present(event, room, title, threadId);
     title
       .then((t) => {
-        if (stopped || !notificationsOn() || viewing(room, threadId)) return;
+        if (stopped || !notificationsOn() || viewing(room, threadId) || isRead(event, room)) return;
         // A newer message in the room was notified meanwhile.
         if (latest.get(room.roomId) !== mine) return;
         present(event, room, t, threadId);
@@ -168,7 +183,7 @@ export function watchNotifications(
       pageNotificationsBroken = true;
       throw err;
     }
-    open.add(n);
+    open.set(n, { event, room });
     n.onclose = () => open.delete(n);
     n.onclick = () => {
       window.focus();
@@ -336,7 +351,16 @@ export function watchNotifications(
     if (invite && latest.get(room.roomId) === mine) present(invite, room, title);
   };
 
+  // Once you've read a message, on any device, its notification goes.
+  const onReceipt = (receipt: MatrixEvent, room: Room) => {
+    if (!isReceiptBy(receipt, client.getUserId())) return;
+    for (const [n, about] of [...open]) {
+      if (about.room.roomId === room.roomId && isRead(about.event, room)) n.close();
+    }
+  };
+
   client.on(RoomEvent.Timeline, onTimeline);
+  client.on(RoomEvent.Receipt, onReceipt);
   client.on(RoomEvent.MyMembership, onMembership);
   client.on(ClientEvent.Sync, onSynced);
   client.on(ClientEvent.Event, onSync);
@@ -345,10 +369,11 @@ export function watchNotifications(
     stopped = true;
     stopTaps();
     client.off(RoomEvent.Timeline, onTimeline);
+    client.off(RoomEvent.Receipt, onReceipt);
     client.off(RoomEvent.MyMembership, onMembership);
     client.off(ClientEvent.Sync, onSynced);
     client.off(ClientEvent.Event, onSync);
     for (const done of [...waiting.values(), ...waitingCalls.values()]) done();
-    for (const n of open) n.close();
+    for (const n of open.keys()) n.close();
   };
 }

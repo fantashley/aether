@@ -62,6 +62,7 @@ function world(opts: { notify?: boolean; membership?: string; members?: number }
     getMyMembership: () => opts.membership ?? "join",
     getMember: () => ({ name: "Bob" }),
     getJoinedMemberCount: () => opts.members ?? 5,
+    hasUserReadEvent: () => false,
   } as unknown as Room;
   const live = (e: MatrixEvent, data = { liveEvent: true }) => client.emit(RoomEvent.Timeline, e, room, false, false, data as never);
   return { client, room, live };
@@ -517,6 +518,74 @@ describe("watching", () => {
     expect(FakeNotification.shown[0].close).toHaveBeenCalled();
     w.live(msg({ id: "$later" }));
     expect(FakeNotification.shown).toHaveLength(1);
+  });
+});
+
+describe("once read", () => {
+  const BOB = "@bob:hs";
+  /** A real client and room, which knows what you've read from receipts as they come from the server. */
+  async function reading() {
+    const client = createClient({ baseUrl: "https://hs", userId: ME, deviceId: "D" });
+    const room = new Room("!r", client, ME);
+    client.store.storeRoom(room);
+    vi.spyOn(client, "getSyncState").mockReturnValue(SyncState.Syncing);
+    vi.spyOn(client, "getPushActionsForEvent").mockReturnValue({ notify: true, tweaks: {} } as never);
+    // As the SDK's sync passes on what a room says.
+    room.on(RoomEvent.Timeline, (...args) => void client.emit(RoomEvent.Timeline, ...args));
+    room.on(RoomEvent.Receipt, (...args) => void client.emit(RoomEvent.Receipt, ...args));
+    room.updateMyMembership("join");
+    const arrive = (...ids: string[]) => room.addLiveEvents(ids.map((id) => msg({ id })), { addToState: false });
+    const read = (id: string, by = ME, type = "m.read", more: object = {}) =>
+      room.addReceipt(new MatrixEvent({ type: "m.receipt", room_id: "!r", content: { [id]: { [type]: { [by]: { ts: NOW, ...more } } } } }));
+    const stop = watchNotifications(client, { isViewing: () => false, onOpen: () => {} });
+    return { client, room, arrive, read, stop };
+  }
+
+  it.each(["m.read", "m.read.private"])("on another device (%s), a message's notification closes", async (type) => {
+    const w = await reading();
+    await w.arrive("$1");
+    expect(FakeNotification.shown).toHaveLength(1);
+    expect(FakeNotification.shown[0].close).not.toHaveBeenCalled();
+    w.read("$1", ME, type, { thread_id: "main" });
+    expect(FakeNotification.shown[0].close).toHaveBeenCalledOnce();
+    w.stop();
+  });
+
+  it("stays while it's only others who read it, or you've read only what came before", async () => {
+    const w = await reading();
+    await w.arrive("$1");
+    FakeNotification.shown[0].onclose!(); // The next one replaces it.
+    await w.arrive("$2");
+    expect(FakeNotification.shown).toHaveLength(2);
+    w.read("$2", BOB);
+    w.read("$1");
+    expect(FakeNotification.shown[1].close).not.toHaveBeenCalled();
+    w.read("$2");
+    expect(FakeNotification.shown[1].close).toHaveBeenCalledOnce();
+    w.stop();
+  });
+
+  it("isn't shown if you read it while the person's name was being looked up", async () => {
+    const w = await reading();
+    let answer!: (p: { displayname: string }) => void;
+    vi.spyOn(w.client, "getProfileInfo").mockReturnValue(new Promise((ok) => (answer = ok)) as never);
+    Object.assign(w.room, { name: BOB, guessDMUserId: () => BOB, getInvitedAndJoinedMemberCount: () => 2, getJoinedMemberCount: () => 2, getMember: () => null });
+    await w.arrive("$1");
+    expect(w.client.getProfileInfo).toHaveBeenCalled(); // Waiting for the name.
+    w.read("$1");
+    answer({ displayname: "Bob" });
+    await new Promise((ok) => setTimeout(ok, 0));
+    expect(FakeNotification.shown).toHaveLength(0);
+    w.stop();
+  });
+
+  it("stops listening when it stops", async () => {
+    const w = await reading();
+    await w.arrive("$1");
+    w.stop();
+    FakeNotification.shown[0].close.mockClear();
+    w.read("$1");
+    expect(FakeNotification.shown[0].close).not.toHaveBeenCalled();
   });
 });
 
