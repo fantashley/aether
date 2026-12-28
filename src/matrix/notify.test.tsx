@@ -1,7 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { EventEmitter } from "events";
-import { ClientEvent, createClient, MatrixEvent, MatrixEventEvent, Room, RoomEvent, SyncState, type MatrixClient } from "matrix-js-sdk";
+import { ClientEvent, createClient, FeatureSupport, MatrixEvent, MatrixEventEvent, Room, RoomEvent, SyncState, Thread, type MatrixClient } from "matrix-js-sdk";
 import { setNotifications, shouldNotify, watchNotifications } from "./notify";
 import { showingThread } from "./threads";
 import { NotificationSetting } from "../components/NotificationsPanel";
@@ -64,7 +64,11 @@ function world(opts: { notify?: boolean; membership?: string; members?: number }
     getJoinedMemberCount: () => opts.members ?? 5,
     hasUserReadEvent: () => false,
   } as unknown as Room;
-  const live = (e: MatrixEvent, data = { liveEvent: true }) => client.emit(RoomEvent.Timeline, e, room, false, false, data as never);
+  /** As a sync brings a message: in the timeline, then the sync is done. */
+  const live = (e: MatrixEvent, data = { liveEvent: true }) => {
+    client.emit(RoomEvent.Timeline, e, room, false, false, data as never);
+    client.emit(ClientEvent.Sync, client.getSyncState()!, SyncState.Syncing);
+  };
   return { client, room, live };
 }
 
@@ -128,6 +132,20 @@ describe("a call", () => {
     w.stop();
     return bodies.length === 1;
   };
+
+  it("isn't closed by reading it, whether before it shows or after: only answering does", async () => {
+    const w = await calling();
+    const call = ring();
+    const read = () => w.room.addReceipt(new MatrixEvent({ type: "m.receipt", room_id: "!r:hs", content: { [call.event_id]: { "m.read": { [ME]: { ts: NOW } } } } }));
+    w.room.on(RoomEvent.Receipt, (...args) => void w.client.emit(RoomEvent.Receipt, ...args));
+    expect(await w.sync(call)).toHaveLength(1);
+    read();
+    expect(w.room.hasUserReadEvent(ME, call.event_id)).toBe(true);
+    expect(FakeNotification.shown[0].close).not.toHaveBeenCalled();
+    await w.sync(joinCall(ME));
+    expect(FakeNotification.shown[0].close).toHaveBeenCalled();
+    w.stop();
+  });
 
   it("notifies when it's for you, by name or as everyone", async () => {
     expect(await shows(ring())).toBe(true);
@@ -306,6 +324,7 @@ describe("a call", () => {
     await w.sync(call.event);
     const message = new MatrixEvent(raw("m.room.message", BOB, { msgtype: "m.text", body: "hi" }) as never);
     w.client.emit(RoomEvent.Timeline, message, w.room, false, false, { liveEvent: true } as never);
+    w.client.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Syncing);
     await tick();
     expect(bodies()).toEqual(["Bob: hi"]);
     call.read();
@@ -534,11 +553,16 @@ describe("once read", () => {
     room.on(RoomEvent.Timeline, (...args) => void client.emit(RoomEvent.Timeline, ...args));
     room.on(RoomEvent.Receipt, (...args) => void client.emit(RoomEvent.Receipt, ...args));
     room.updateMyMembership("join");
-    const arrive = (...ids: string[]) => room.addLiveEvents(ids.map((id) => msg({ id })), { addToState: false });
+    const add = (...ids: string[]) => room.addLiveEvents(ids.map((id) => msg({ id })), { addToState: false });
+    const synced = () => void client.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Syncing);
+    const arrive = async (...ids: string[]) => {
+      await add(...ids);
+      synced();
+    };
     const read = (id: string, by = ME, type = "m.read", more: object = {}) =>
       room.addReceipt(new MatrixEvent({ type: "m.receipt", room_id: "!r", content: { [id]: { [type]: { [by]: { ts: NOW, ...more } } } } }));
     const stop = watchNotifications(client, { isViewing: () => false, onOpen: () => {} });
-    return { client, room, arrive, read, stop };
+    return { client, room, add, synced, arrive, read, stop };
   }
 
   it.each(["m.read", "m.read.private"])("on another device (%s), a message's notification closes", async (type) => {
@@ -562,6 +586,55 @@ describe("once read", () => {
     expect(FakeNotification.shown[1].close).not.toHaveBeenCalled();
     w.read("$2");
     expect(FakeNotification.shown[1].close).toHaveBeenCalledOnce();
+    w.stop();
+  });
+
+  it("is never shown for a message that comes with your receipt, in one sync", async () => {
+    const w = await reading();
+    await w.add("$1", "$2");
+    w.read("$1");
+    w.synced();
+    expect(FakeNotification.shown.map((n) => n.opts.body)).toHaveLength(1); // $2's.
+    await w.add("$3");
+    w.read("$3");
+    w.synced();
+    expect(FakeNotification.shown).toHaveLength(1);
+    w.stop();
+  });
+
+  it("closes a thread reply's when the receipt came while the thread was loading", async () => {
+    const w = await reading();
+    vi.spyOn(w.client, "supportsThreads").mockReturnValue(true);
+    vi.spyOn(w.client, "fetchRoomEvent").mockResolvedValue(msg({ id: "$root" }).event);
+    // Only a server that knows threads has them loaded from it.
+    const support = Thread.hasServerSideSupport;
+    Thread.hasServerSideSupport = FeatureSupport.Stable;
+    onTestFinished(() => void (Thread.hasServerSideSupport = support));
+    let loaded!: () => void;
+    const loading = new Promise<void>((ok) => (loaded = ok));
+    const paginate = vi.spyOn(w.client, "paginateEventTimeline").mockImplementation(async (timeline) => {
+      await loading;
+      timeline.getTimelineSet().addEventsToTimeline([reply], true, false, timeline, null);
+      return false;
+    });
+    const raw = {
+      type: "m.room.message",
+      content: { msgtype: "m.text", body: "in a thread", "m.relates_to": { rel_type: "m.thread", event_id: "$root" } },
+      sender: BOB,
+      event_id: "$reply",
+      room_id: "!r",
+      origin_server_ts: NOW - 1000,
+    };
+    const reply = new MatrixEvent(raw);
+    const thread = w.room.createThread("$root", undefined, [reply], false); // Its root isn't loaded.
+    w.client.emit(ClientEvent.Event, reply);
+    expect(FakeNotification.shown).toHaveLength(1);
+    await vi.waitFor(() => expect(paginate).toHaveBeenCalled());
+    expect(thread.timeline).toHaveLength(0); // Being loaded: the reply isn't there now.
+    w.read("$reply", ME, "m.read", { thread_id: "$root" });
+    expect(FakeNotification.shown[0].close).not.toHaveBeenCalled();
+    loaded();
+    await vi.waitFor(() => expect(FakeNotification.shown[0].close).toHaveBeenCalledOnce());
     w.stop();
   });
 

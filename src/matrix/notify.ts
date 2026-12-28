@@ -108,6 +108,9 @@ export function watchNotifications(
   let arrivals = 0;
   const arrival = new WeakMap<MatrixEvent, number>();
   const latest = new Map<string, { n: number }>();
+  // Messages the sync under way brought. Its receipts, which come after them,
+  // may say you've read them: they're looked at once it's all taken in.
+  let unsynced: (() => void)[] = [];
   // What's shown, and which message (or invite, or call) each is about.
   const open = new Map<Notification, { event: MatrixEvent; room: Room }>();
   // Encrypted events waiting for a successful decryption, with how to stop waiting.
@@ -200,11 +203,14 @@ export function watchNotifications(
     removed: boolean,
     data: IRoomTimelineData,
   ) => {
+    // A receipt that came before its message is taken in with it, which no receipt event tells.
+    if (room) closeRead(room);
     // Only what arrives live while syncing: not history, nor the first sync's backlog.
     if (!room || toStart || removed || !data.liveEvent || client.getSyncState() !== SyncState.Syncing) return;
     // A thread's timeline: its replies are seen from sync (onSync).
     if (data.timeline?.getTimelineSet().thread) return;
-    arrived(event, room);
+    if (!arrival.has(event)) arrival.set(event, ++arrivals);
+    unsynced.push(() => arrived(event, room));
   };
 
   // Each event a sync delivers, once all it brought to the room is in place:
@@ -330,6 +336,9 @@ export function watchNotifications(
   };
   const onSynced = (state: SyncState) => {
     if (state !== SyncState.Syncing) return;
+    const messages = unsynced;
+    unsynced = [];
+    for (const look of messages) look();
     const ids = [...invited];
     invited.clear();
     for (const id of ids) {
@@ -351,12 +360,16 @@ export function watchNotifications(
     if (invite && latest.get(room.roomId) === mine) present(invite, room, title);
   };
 
-  // Once you've read a message, on any device, its notification goes.
-  const onReceipt = (receipt: MatrixEvent, room: Room) => {
-    if (!isReceiptBy(receipt, client.getUserId())) return;
+  // Once you've read a message, on any device, its notification goes. A
+  // call's doesn't: reading isn't answering, and stopRinging closes those.
+  const closeRead = (room: Room) => {
     for (const [n, about] of [...open]) {
-      if (about.room.roomId === room.roomId && isRead(about.event, room)) n.close();
+      if (about.room.roomId !== room.roomId || about.event.getType() === EventType.RTCNotification) continue;
+      if (isRead(about.event, room)) n.close();
     }
+  };
+  const onReceipt = (receipt: MatrixEvent, room: Room) => {
+    if (isReceiptBy(receipt, client.getUserId())) closeRead(room);
   };
 
   client.on(RoomEvent.Timeline, onTimeline);
@@ -367,6 +380,7 @@ export function watchNotifications(
   const stopTaps = onNotificationTap(client.getUserId(), onOpen);
   return () => {
     stopped = true;
+    unsynced = [];
     stopTaps();
     client.off(RoomEvent.Timeline, onTimeline);
     client.off(RoomEvent.Receipt, onReceipt);
