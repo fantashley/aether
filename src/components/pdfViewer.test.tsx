@@ -47,6 +47,7 @@ describe("PdfViewer", () => {
     const page = frame().getAttribute("srcdoc")!;
     expect(page).toContain("default-src 'none'");
     expect(page).not.toContain("connect-src");
+    expect(page).toMatch(/script-src https?:\/\/[^ ]+\/pdf\/frame\.js 'wasm-unsafe-eval';/);
     expect(page).not.toContain("report");
   });
 
@@ -55,7 +56,7 @@ describe("PdfViewer", () => {
     await waitFor(() => expect(asked).toEqual(["https://hs/hs/doc"]));
     expect(sent).not.toHaveBeenCalled();
     say({ type: "ready" });
-    await waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(sent).toHaveBeenCalled());
     const [message] = sent.mock.calls[0] as unknown as [{ type: string; pdf: ArrayBuffer; worker: string }];
     expect(message).toMatchObject({ type: "open", worker: "worker code" });
     expect(message.pdf.byteLength).toBe(3);
@@ -99,12 +100,18 @@ describe("PdfViewer", () => {
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("too large"));
   });
 
-  it("fetches PDF.js's own files for the frame, and nothing else", async () => {
+  it("asks for the same files whatever the PDF, and does without the extras if it must", async () => {
+    vi.mocked(fetch).mockImplementation(async (to) => {
+      if (String(to).endsWith("extras.bin")) return { ok: true, arrayBuffer: () => Promise.reject(new Error("cut off")) } as unknown as Response;
+      return String(to).startsWith("blob:") ? new Response(new Uint8Array([1, 2, 3])) : new Response("worker code");
+    });
     const { sent, say } = open();
-    say({ type: "need", file: "cmaps/UniGB-UCS2-H.bcmap" });
-    await waitFor(() => expect(sent.mock.lastCall?.[0]).toMatchObject({ type: "file", file: "cmaps/UniGB-UCS2-H.bcmap" }));
+    say({ type: "ready" });
+    await waitFor(() => expect(sent).toHaveBeenCalledTimes(2));
+    expect(sent.mock.calls.map(([m]) => (m as { type: string }).type)).toEqual(["open", "extras"]);
+    expect(sent.mock.lastCall![0]).toEqual({ type: "extras", data: null });
     const before = vi.mocked(fetch).mock.calls.length;
-    for (const file of ["../index.html", "https://elsewhere/x", "cmaps/../../x.bcmap", "wasm/other.wasm", "cmaps/a.bcmap?x=1", 1]) say({ type: "need", file });
+    say({ type: "need", file: "cmaps/UniGB-UCS2-H.bcmap" });
     expect(vi.mocked(fetch).mock.calls).toHaveLength(before);
   });
 

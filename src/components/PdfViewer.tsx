@@ -14,14 +14,15 @@ const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 /**
  * The frame's page. A PDF is someone else's, and reading one is complicated,
  * so PDF.js runs where a flaw in it would reach nothing: sandboxed without an
- * origin, so without Aether's page and storage. Its policy closes the network,
- * but for two ways: going elsewhere, which index.html's policy stops, and
- * WebRTC, which browsers don't let a policy stop yet. That is taken away before
- * PDF.js loads, which makes it harder to reach, not impossible.
+ * origin, so without Aether's page and storage. Its policy runs no script but
+ * Aether's own, however one gets in, and closes the network. Two ways out are
+ * left to a script that ran anyway: index.html's policy lets the frame go to
+ * Aether's own server only, and WebRTC, which no policy stops yet, is taken
+ * away before PDF.js loads.
  */
 function framePage(): string {
   const script = new URL(frameUrl, location.href).href;
-  const policy = `default-src 'none'; script-src ${script} blob: 'wasm-unsafe-eval'; worker-src blob:; style-src 'unsafe-inline'; img-src blob: data:; font-src blob: data:; base-uri 'none'; webrtc 'block'`;
+  const policy = `default-src 'none'; script-src ${script} 'wasm-unsafe-eval'; worker-src blob:; style-src 'unsafe-inline'; img-src blob: data:; font-src blob: data:; base-uri 'none'; webrtc 'block'`;
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><style>
 html { background: #3a3a3e; }
 body { margin: 0; padding: 12px; box-sizing: border-box; width: max-content; min-width: 100%; }
@@ -70,26 +71,27 @@ export function PdfViewer({ source, name, onClose }: { source: MediaSource; name
         started.current = true;
         window.clearTimeout(starting.current);
         ready();
-      } else if (m?.type === "need") void give(m.file);
-      else if (m?.type === "opened") setPages(m.pages);
+      } else if (m?.type === "opened") setPages(m.pages);
       else if (m?.type === "page") setAt(m.page);
       else if (m?.type === "failed") setFailure(m.why);
       else if (m?.type === "close") close.current();
-    };
-    const give = async (file: string) => {
-      const data = await fetch(extrasUrl + file).then(
-        (res) => (res.ok ? res.arrayBuffer() : null),
-        () => null,
-      );
-      if (!gone) tell({ type: "file", file, data }, data ? [data] : []);
     };
     window.addEventListener("message", onMessage);
     const worker = fetch(workerUrl).then((res) => {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return res.text();
     });
+    // The same for every PDF, so that asking for it says nothing of what's in this one.
+    const extras = fetch(extrasUrl)
+      .then((res) => (res.ok ? res.arrayBuffer() : null))
+      .catch(() => null);
     Promise.all([mxcBytes(client, opened, MAX_BYTES), worker, isReady]).then(
-      ([pdf, code]) => !gone && tell({ type: "open", pdf, worker: code }, [pdf]),
+      async ([pdf, code]) => {
+        if (gone) return;
+        tell({ type: "open", pdf, worker: code }, [pdf]);
+        const data = await extras;
+        if (!gone) tell({ type: "extras", data }, data ? [data] : []);
+      },
       (e) => !gone && setFailure(e instanceof MediaTooLargeError ? "large" : "load"),
     );
     return () => {
