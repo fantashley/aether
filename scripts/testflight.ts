@@ -34,29 +34,48 @@ function signalGroup(group: number, signal: NodeJS.Signals | 0): boolean {
   }
 }
 
+/** How long what's canceled gets to stop by itself. */
+const GRACE = 10_000;
 let group: number | undefined;
 let canceled = false;
 for (const signal of ["SIGINT", "SIGTERM"] as const)
   process.on(signal, () => {
     canceled = true;
-    if (group) signalGroup(group, signal);
+    const stopping = group;
+    if (!stopping) return;
+    signalGroup(stopping, signal);
+    // npm waits for what it runs, and an upload can stall, so neither may ever stop by itself.
+    setTimeout(() => group === stopping && signalGroup(stopping, "SIGKILL"), GRACE).unref();
   });
 
+/** Wait for every process in a group to be gone. Says whether they are. */
+async function groupGone(group: number, ms: number): Promise<boolean> {
+  for (let waited = 0; signalGroup(group, 0); waited += 100) {
+    if (waited >= ms) return false;
+    await sleep(100);
+  }
+  return true;
+}
+
 /**
- * Run a command in the copy, to its end. Canceling this script stops it and
- * all it started, and fails here once they have, so the copy can be deleted.
+ * Run a command in the copy, to its end. However it ends, all it started has
+ * stopped by then, so the copy can be deleted. Fails if this script is canceled.
  */
 async function run(command: string, args: string[], env: NodeJS.ProcessEnv = {}): Promise<void> {
   if (canceled) throw new Error("Canceled");
   // In a group of its own: npm doesn't pass a signal on to all it started.
   const child = spawn(command, args, { cwd: COPY, stdio: ["ignore", "inherit", "inherit"], detached: true, env: { ...process.env, ...env } });
   group = child.pid;
-  const code = await new Promise<number | null>((done, fail) => child.on("error", fail).on("close", done));
-  if (group && canceled) {
-    for (let waited = 0; waited < 10_000 && signalGroup(group, 0); waited += 100) await sleep(100);
-    signalGroup(group, "SIGKILL");
+  let code: number | null;
+  try {
+    code = await new Promise<number | null>((done, fail) => child.on("error", fail).on("close", done));
+    if (group && signalGroup(group, "SIGTERM") && !(await groupGone(group, GRACE))) {
+      signalGroup(group, "SIGKILL");
+      await groupGone(group, GRACE);
+    }
+  } finally {
+    group = undefined;
   }
-  group = undefined;
   if (canceled) throw new Error("Canceled");
   if (code !== 0) throw new Error(`${command} failed`);
 }
@@ -104,14 +123,15 @@ async function main() {
       ["run", "tauri", "--", "ios", "build", "--export-method", "app-store-connect", "--config", JSON.stringify({ bundle: { iOS: { bundleVersion: build } } })],
       { AETHER_BUILD: build },
     );
+    const ipa = join(COPY, BUILT, "arm64/Aether.ipa");
     mkdirSync(dirname(IPA), { recursive: true });
-    copyFileSync(join(COPY, BUILT, "arm64/Aether.ipa"), IPA);
+    copyFileSync(ipa, IPA);
     if (buildOnly) {
       console.log(`Built ${IPA}, and didn't upload it.`);
       return;
     }
 
-    if (key && issuer) await run("xcrun", ["altool", "--upload-app", "--type", "ios", "--file", IPA, "--apiKey", key, "--apiIssuer", issuer]);
+    if (key && issuer) await run("xcrun", ["altool", "--upload-app", "--type", "ios", "--file", ipa, "--apiKey", key, "--apiIssuer", issuer]);
     else {
       const options = join(COPY, "UploadOptions.plist");
       writeFileSync(options, UPLOAD_OPTIONS);
