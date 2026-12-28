@@ -64,12 +64,15 @@ describe("joining from the directory", () => {
     expect(client.knockRoom).not.toHaveBeenCalled();
   });
 
-  it("asks there if the server refuses, but not if joining failed for another reason", async () => {
+  it("asks there if the server refuses, whatever it calls that, but not if it's rate limiting or didn't answer", async () => {
     const refusing = (errcode?: string) =>
       ({ joinRoom: vi.fn(async () => Promise.reject(Object.assign(new Error("no"), { errcode }))), knockRoom: vi.fn(async () => ({ room_id: "!a" })) }) as unknown as MatrixClient;
-    const client = refusing("M_FORBIDDEN");
-    expect(await joinPublicRoom(client, room(true, true))).toBe(false);
-    expect(client.knockRoom).toHaveBeenCalledWith("!a", { viaServers: ["hs"] });
+    // The last is what Synapse says (502) once no other server could let you in.
+    for (const errcode of ["M_FORBIDDEN", "M_UNABLE_TO_AUTHORISE_JOIN", "M_UNABLE_TO_GRANT_JOIN", "M_UNKNOWN"]) {
+      const client = refusing(errcode);
+      expect(await joinPublicRoom(client, room(true, true))).toBe(false);
+      expect(client.knockRoom).toHaveBeenCalledWith("!a", { viaServers: ["hs"] });
+    }
     for (const other of [refusing("M_LIMIT_EXCEEDED"), refusing()]) {
       await expect(joinPublicRoom(other, room(true, true))).rejects.toThrow("no");
       expect(other.knockRoom).not.toHaveBeenCalled();

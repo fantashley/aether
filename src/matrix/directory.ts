@@ -76,7 +76,11 @@ export async function joinPublicRoom(client: MatrixClient, room: PublicRoom): Pr
         await client.joinRoom(room.roomId, opts);
         return true;
       } catch (err) {
-        if ((err as { errcode?: string }).errcode !== "M_FORBIDDEN") throw err;
+        // Any refusal means asking instead: it isn't always M_FORBIDDEN, as when no
+        // server could check you're in the space. Not when it's asked to slow down,
+        // or never answered as a Matrix server does.
+        const { errcode } = err as { errcode?: string };
+        if (!errcode || errcode === "M_LIMIT_EXCEEDED") throw err;
       }
     }
     await client.knockRoom(room.roomId, opts);
