@@ -25,6 +25,8 @@ function main() {
 
   // Building writes the build number into this file, which is in the repository.
   const info = readFileSync(INFO);
+  // Ctrl+C stops the build, but not this before it has put the file back.
+  for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => {});
   try {
     run(
       "npm",

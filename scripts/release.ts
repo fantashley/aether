@@ -69,7 +69,7 @@ function parse(version: string): number[] | null {
 /** A version's section of the changelog, without its heading. */
 export function notesFor(changelog: string, version: string): string | null {
   const section = changelog.split(/^## /m).slice(1).find((s) => s.startsWith(`${version} `) || s.startsWith(`${version}\n`));
-  return section === undefined ? null : section.slice(section.indexOf("\n") + 1).trim();
+  return section === undefined ? null : section.replace(/^.*/, "").trim();
 }
 
 /** Add a version's section above the others. */

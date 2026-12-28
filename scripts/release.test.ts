@@ -47,6 +47,7 @@ describe("release notes", () => {
     expect(notesFor(LOG, "0.10.0")).toBe("### New\n\n- Ten");
     expect(notesFor(LOG, "0.1.0")).toBe("- One");
     expect(notesFor(LOG, "0.1")).toBeNull();
+    expect(notesFor("# Changelog\n\n## 0.1.0 (2026-12-28)", "0.1.0")).toBe("");
   });
 
   it("adds a section above the others", () => {
