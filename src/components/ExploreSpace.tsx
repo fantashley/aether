@@ -2,12 +2,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { KnownMembership, type Room } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
+import { joinListedRoom } from "../matrix/directory";
 import { spaceDirectory, type DirectoryRoom } from "../matrix/spaces";
 import { Avatar } from "./Avatar";
 
 /**
  * A space's rooms and subspaces, all levels down, including those you
- * aren't in: join them from here, or open those you're in.
+ * aren't in: join (or ask to join) them from here, or open those you're in.
  */
 export function ExploreSpace({ space, onOpen, onClose }: { space: Room; onOpen(roomId: string): void; onClose(): void }) {
   const client = useClient();
@@ -16,6 +17,7 @@ export function ExploreSpace({ space, onOpen, onClose }: { space: Room; onOpen(r
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [joining, setJoining] = useState<Set<string>>(new Set());
+  const [asked, setAsked] = useState<Set<string>>(new Set());
   const [failed, setFailed] = useState<Map<string, string>>(new Map());
   const [, bump] = useState(0);
   // Where each room can be joined through, gathered across pages.
@@ -64,7 +66,7 @@ export function ExploreSpace({ space, onOpen, onClose }: { space: Room; onOpen(r
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  const joined = (id: string) => client.getRoom(id)?.getMyMembership() === KnownMembership.Join;
+  const membership = (id: string) => client.getRoom(id)?.getMyMembership();
 
   async function join(room: DirectoryRoom) {
     setJoining((s) => new Set(s).add(room.roomId));
@@ -75,12 +77,16 @@ export function ExploreSpace({ space, onOpen, onClose }: { space: Room; onOpen(r
     });
     try {
       const via = routes.current.get(room.roomId) ?? room.via;
-      await client.joinRoom(room.roomId, via.length ? { viaServers: via } : {});
+      const inNow = await joinListedRoom(client, { ...room, via });
+      if (!inNow) setAsked((s) => new Set(s).add(room.roomId));
       bump((n) => n + 1);
     } catch (err) {
       const code = (err as { errcode?: string }).errcode;
       setFailed((m) =>
-        new Map(m).set(room.roomId, code === "M_FORBIDDEN" ? "This room didn't let you join." : "Couldn't join. Try again."),
+        new Map(m).set(
+          room.roomId,
+          code === "M_FORBIDDEN" ? (room.askToJoin ? "This room didn't let you ask to join." : "This room didn't let you join.") : "Couldn't join. Try again.",
+        ),
       );
     } finally {
       setJoining((s) => {
@@ -97,7 +103,8 @@ export function ExploreSpace({ space, onOpen, onClose }: { space: Room; onOpen(r
         <h2>Rooms in {space.name}</h2>
         <ul className="explore-list">
           {rooms.map((r) => {
-            const inIt = joined(r.roomId);
+            const m = membership(r.roomId);
+            const waiting = asked.has(r.roomId) || m === KnownMembership.Knock;
             const busy = joining.has(r.roomId);
             return (
               <li key={r.roomId} className="explore-room">
@@ -118,7 +125,7 @@ export function ExploreSpace({ space, onOpen, onClose }: { space: Room; onOpen(r
                     </span>
                   )}
                 </div>
-                {inIt ? (
+                {m === KnownMembership.Join ? (
                   r.isSpace ? (
                     <span className="muted">Joined</span>
                   ) : (
@@ -126,9 +133,13 @@ export function ExploreSpace({ space, onOpen, onClose }: { space: Room; onOpen(r
                       Open
                     </button>
                   )
+                ) : waiting ? (
+                  <span className="muted" role="status">
+                    Asked to join
+                  </span>
                 ) : (
-                  <button className="btn btn-sm btn-primary" onClick={() => void join(r)} disabled={busy} aria-label={`Join ${r.name}`}>
-                    {busy ? "Joining…" : "Join"}
+                  <button className="btn btn-sm btn-primary" onClick={() => void join(r)} disabled={busy} aria-label={`${r.askToJoin ? "Ask to join" : "Join"} ${r.name}`}>
+                    {busy ? (r.askToJoin ? "Asking…" : "Joining…") : r.askToJoin ? "Ask to join" : "Join"}
                   </button>
                 )}
               </li>

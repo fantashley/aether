@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { KnownMembership } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
-import { joinPublicRoom, searchPublicRooms, type PublicRoom } from "../matrix/directory";
+import { joinListedRoom, searchPublicRooms, type PublicRoom } from "../matrix/directory";
 import { Avatar } from "./Avatar";
 
 /** How long typing pauses before searching. */
@@ -92,7 +92,7 @@ export function ExploreDirectory({ onOpen, onClose }: { onOpen(roomId: string): 
       return n;
     });
     try {
-      const inNow = await joinPublicRoom(client, room);
+      const inNow = await joinListedRoom(client, room);
       if (!inNow) setAsked((s) => new Set(s).add(room.roomId));
       bump((n) => n + 1);
     } catch (err) {

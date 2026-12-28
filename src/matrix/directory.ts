@@ -2,20 +2,27 @@
 // and join, as in Element's "Explore rooms".
 import type { MatrixClient } from "matrix-js-sdk";
 
-export interface PublicRoom {
+/** What it takes to join a room that a directory lists. */
+export interface Joinable {
   roomId: string;
-  name: string;
-  topic?: string;
-  alias?: string;
-  avatarUrl?: string;
-  members: number;
-  isSpace: boolean;
   /** Joining takes asking first (knock): it isn't open to all. */
   askToJoin: boolean;
   /** Of those, one that some may join without asking (knock_restricted): members of a space it names, say. */
   mayJoin: boolean;
   /** Servers to join it through. */
   via: string[];
+}
+
+/** How a room with this join rule is joined. */
+export const joiningBy = (rule: unknown) => ({ askToJoin: rule === "knock" || rule === "knock_restricted", mayJoin: rule === "knock_restricted" });
+
+export interface PublicRoom extends Joinable {
+  name: string;
+  topic?: string;
+  alias?: string;
+  avatarUrl?: string;
+  members: number;
+  isSpace: boolean;
 }
 
 /** How many to ask for at a time. */
@@ -48,8 +55,7 @@ export function toPublicRoom(raw: unknown, homeserver: string | null): PublicRoo
     avatarUrl: avatar?.startsWith("mxc://") ? avatar : undefined,
     members,
     isSpace: r.room_type === "m.space",
-    askToJoin: r.join_rule === "knock" || r.join_rule === "knock_restricted",
-    mayJoin: r.join_rule === "knock_restricted",
+    ...joiningBy(r.join_rule),
     via,
   };
 }
@@ -64,11 +70,11 @@ export async function searchPublicRooms(client: MatrixClient, term: string, sinc
 }
 
 /**
- * Join a public room, or ask to (knock) when it takes asking. Returns whether
+ * Join a room from a directory, or ask to (knock) when it takes asking. Returns whether
  * you're in now (false: asked). The directory doesn't say who may join without
  * asking, so where some may, the server is asked to let you in first.
  */
-export async function joinPublicRoom(client: MatrixClient, room: PublicRoom): Promise<boolean> {
+export async function joinListedRoom(client: MatrixClient, room: Joinable): Promise<boolean> {
   const opts = room.via.length ? { viaServers: room.via } : {};
   if (room.askToJoin) {
     if (room.mayJoin) {
@@ -78,9 +84,10 @@ export async function joinPublicRoom(client: MatrixClient, room: PublicRoom): Pr
       } catch (err) {
         // Any refusal means asking instead: it isn't always M_FORBIDDEN, as when no
         // server could check you're in the space. Not when it's asked to slow down,
-        // or never answered as a Matrix server does.
-        const { errcode } = err as { errcode?: string };
-        if (!errcode || errcode === "M_LIMIT_EXCEEDED") throw err;
+        // or never answered as a Matrix server does, or wasn't sent the request
+        // (refuseWhenStale).
+        const { errcode, httpStatus } = err as { errcode?: string; httpStatus?: number };
+        if (!errcode || errcode === "M_LIMIT_EXCEEDED" || httpStatus === 429 || errcode === "AETHER_NOT_FRESH") throw err;
       }
     }
     await client.knockRoom(room.roomId, opts);

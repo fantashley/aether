@@ -1,5 +1,6 @@
 // Matrix Spaces: rooms that group other rooms through m.space.child state.
 import { EventType, KnownMembership, Preset, type MatrixClient, type Room } from "matrix-js-sdk";
+import { joiningBy, type Joinable } from "./directory";
 
 /** A child link counts while its content has a non-empty `via` list (an empty one is a removed link). */
 function childIds(space: Room): string[] {
@@ -262,16 +263,13 @@ export function saveSpace(id: string | null) {
 }
 
 /** A room listed in a space's directory: one you may or may not be in. */
-export interface DirectoryRoom {
-  roomId: string;
+export interface DirectoryRoom extends Joinable {
   name: string;
   topic?: string;
   members: number;
   avatarUrl?: string;
   alias?: string;
   isSpace: boolean;
-  /** Servers to join it through, from its parent's m.space.child. */
-  via: string[];
 }
 
 /**
@@ -308,6 +306,8 @@ export async function spaceDirectory(
       avatarUrl: r.avatar_url,
       alias: r.canonical_alias,
       isSpace: r.room_type === "m.space",
+      ...joiningBy(r.join_rule),
+      // From its parent's m.space.child.
       via: via.get(r.room_id) ?? [],
     }));
   return { rooms, next: page.next_batch };

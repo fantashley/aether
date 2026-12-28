@@ -33,18 +33,19 @@ const PAGE1 = {
 // !later's link came on page one; !twice comes twice in one page.
 const PAGE2 = { rooms: [entry("!later"), entry("!general"), entry("!twice"), entry("!twice"), entry("!gone")] };
 
-function setup(opts: { joined?: string[]; join?: (id: string) => Promise<unknown>; fail?: boolean } = {}) {
+function setup(opts: { page?: object; knocked?: string[]; joined?: string[]; join?: (id: string) => Promise<unknown>; fail?: boolean } = {}) {
   const joined = new Set(opts.joined ?? []);
   const client = {
     getRoomHierarchy: vi.fn(async (_id: string, _l: number, _d: unknown, _s: boolean, from?: string) => {
       if (opts.fail) throw new Error("no");
-      return from === "n1" ? PAGE2 : PAGE1;
+      return from === "n1" ? PAGE2 : (opts.page ?? PAGE1);
     }),
-    getRoom: (id: string) => (joined.has(id) ? { getMyMembership: () => "join" } : null),
+    getRoom: (id: string) => (joined.has(id) ? { getMyMembership: () => "join" } : opts.knocked?.includes(id) ? { getMyMembership: () => "knock" } : null),
     joinRoom: vi.fn(async (id: string) => {
       await (opts.join?.(id) ?? Promise.resolve());
       joined.add(id);
     }),
+    knockRoom: vi.fn(async (id: string) => ({ room_id: id })),
     mxcUrlToHttp: () => null,
   } as unknown as MatrixClient;
   const space = { roomId: "!space", name: "Friends" } as Room;
@@ -89,6 +90,28 @@ describe("exploring a space", () => {
     await act(async () => fireEvent.click(within(row("deep")).getByRole("button", { name: "Join deep" })));
     expect(within(row("deep")).getByRole("alert").textContent).toBe("This room didn't let you join.");
     expect(within(row("deep")).getByRole("button", { name: "Join deep" })).toBeTruthy();
+  });
+
+  it("asks to join a room that takes asking, but joins one that lets this space's members in", async () => {
+    const page = {
+      rooms: [
+        entry("!space", { room_type: "m.space", children_state: [child("!vip", ["hs"]), child("!club", ["hs"])] }),
+        entry("!vip", { join_rule: "knock" }),
+        entry("!club", { join_rule: "knock_restricted" }),
+        entry("!before", { join_rule: "knock" }),
+      ],
+    };
+    const { client } = setup({ page, knocked: ["!before"] });
+    await act(async () => {});
+    expect(within(row("before")).getByRole("status").textContent).toBe("Asked to join"); // Asked earlier.
+    await act(async () => fireEvent.click(within(row("vip")).getByRole("button", { name: "Ask to join vip" })));
+    expect(client.knockRoom).toHaveBeenCalledWith("!vip", { viaServers: ["hs"] });
+    expect(client.joinRoom).not.toHaveBeenCalled();
+    expect(within(row("vip")).getByRole("status").textContent).toBe("Asked to join");
+    await act(async () => fireEvent.click(within(row("club")).getByRole("button", { name: "Ask to join club" })));
+    expect(client.joinRoom).toHaveBeenCalledWith("!club", { viaServers: ["hs"] });
+    expect(client.knockRoom).toHaveBeenCalledOnce();
+    expect(within(row("club")).getByRole("button", { name: "Open" })).toBeTruthy();
   });
 
   it("shows more on request, without repeating any", async () => {

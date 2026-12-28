@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { MatrixClient } from "matrix-js-sdk";
-import { PAGE_SIZE, joinPublicRoom, searchPublicRooms, toPublicRoom, type PublicRoom } from "./directory";
+import { PAGE_SIZE, joinListedRoom, searchPublicRooms, toPublicRoom, type PublicRoom } from "./directory";
 
 describe("reading the directory", () => {
   it("reads a room, naming it by name, else alias, else ID", () => {
@@ -50,31 +50,31 @@ describe("joining from the directory", () => {
 
   it("joins an open room through its servers, and asks to join one that takes asking", async () => {
     const client = { joinRoom: vi.fn(async () => ({})), knockRoom: vi.fn(async () => ({ room_id: "!a" })) } as unknown as MatrixClient;
-    expect(await joinPublicRoom(client, room(false))).toBe(true);
+    expect(await joinListedRoom(client, room(false))).toBe(true);
     expect(client.joinRoom).toHaveBeenCalledWith("!a", { viaServers: ["hs"] });
-    expect(await joinPublicRoom(client, room(true))).toBe(false);
+    expect(await joinListedRoom(client, room(true))).toBe(false);
     expect(client.knockRoom).toHaveBeenCalledWith("!a", { viaServers: ["hs"] });
     expect(client.joinRoom).toHaveBeenCalledOnce(); // Not tried where everyone has to ask.
   });
 
   it("joins without asking where the server lets you, as a member of a space the room names", async () => {
     const client = { joinRoom: vi.fn(async () => ({})), knockRoom: vi.fn() } as unknown as MatrixClient;
-    expect(await joinPublicRoom(client, room(true, true))).toBe(true);
+    expect(await joinListedRoom(client, room(true, true))).toBe(true);
     expect(client.joinRoom).toHaveBeenCalledWith("!a", { viaServers: ["hs"] });
     expect(client.knockRoom).not.toHaveBeenCalled();
   });
 
-  it("asks there if the server refuses, whatever it calls that, but not if it's rate limiting or didn't answer", async () => {
-    const refusing = (errcode?: string) =>
-      ({ joinRoom: vi.fn(async () => Promise.reject(Object.assign(new Error("no"), { errcode }))), knockRoom: vi.fn(async () => ({ room_id: "!a" })) }) as unknown as MatrixClient;
+  it("asks there if the server refuses, whatever it calls that, but not if it's rate limiting, didn't answer or wasn't asked", async () => {
+    const refusing = (errcode?: string, httpStatus?: number) =>
+      ({ joinRoom: vi.fn(async () => Promise.reject(Object.assign(new Error("no"), { errcode, httpStatus }))), knockRoom: vi.fn(async () => ({ room_id: "!a" })) }) as unknown as MatrixClient;
     // The last is what Synapse says (502) once no other server could let you in.
     for (const errcode of ["M_FORBIDDEN", "M_UNABLE_TO_AUTHORISE_JOIN", "M_UNABLE_TO_GRANT_JOIN", "M_UNKNOWN"]) {
       const client = refusing(errcode);
-      expect(await joinPublicRoom(client, room(true, true))).toBe(false);
+      expect(await joinListedRoom(client, room(true, true))).toBe(false);
       expect(client.knockRoom).toHaveBeenCalledWith("!a", { viaServers: ["hs"] });
     }
-    for (const other of [refusing("M_LIMIT_EXCEEDED"), refusing()]) {
-      await expect(joinPublicRoom(other, room(true, true))).rejects.toThrow("no");
+    for (const other of [refusing("M_LIMIT_EXCEEDED"), refusing("M_UNKNOWN", 429), refusing(), refusing("AETHER_NOT_FRESH", 409)]) {
+      await expect(joinListedRoom(other, room(true, true))).rejects.toThrow("no");
       expect(other.knockRoom).not.toHaveBeenCalled();
     }
   });
