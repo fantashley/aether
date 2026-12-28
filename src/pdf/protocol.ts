@@ -17,7 +17,7 @@ export type FromFrame =
   | { type: "close" };
 
 /** The files the frame may ask for: PDF.js's own, never an address of its choosing. */
-const EXTRA = /^(cmaps\/[\w-]+\.bcmap|standard_fonts\/[\w-]+\.(pfb|ttf)|wasm\/(openjpeg|jbig2)\.wasm)$/;
+export const EXTRA = /^(cmaps\/[\w-]+\.bcmap|standard_fonts\/[\w-]+\.(pfb|ttf)|wasm\/(openjpeg|jbig2)\.wasm)$/;
 
 const whole = (v: unknown): v is number => Number.isInteger(v) && (v as number) > 0;
 

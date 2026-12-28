@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { extrasUrl, frameUrl, workerUrl } from "virtual:pdf-frame";
 import { useClient } from "../matrix/hooks";
@@ -14,12 +14,14 @@ const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 /**
  * The frame's page. A PDF is someone else's, and reading one is complicated,
  * so PDF.js runs where a flaw in it would reach nothing: sandboxed without an
- * origin, so without Aether's page and storage, and without a network. (Its
- * own policy can't keep it from going elsewhere: index.html's does.)
+ * origin, so without Aether's page and storage. Its policy closes the network,
+ * but for two ways: going elsewhere, which index.html's policy stops, and
+ * WebRTC, which browsers don't let a policy stop yet. That is taken away before
+ * PDF.js loads, which makes it harder to reach, not impossible.
  */
 function framePage(): string {
   const script = new URL(frameUrl, location.href).href;
-  const policy = `default-src 'none'; script-src ${script} blob: 'wasm-unsafe-eval'; worker-src blob:; style-src 'unsafe-inline'; img-src blob: data:; font-src blob: data:; webrtc 'block'`;
+  const policy = `default-src 'none'; script-src ${script} blob: 'wasm-unsafe-eval'; worker-src blob:; style-src 'unsafe-inline'; img-src blob: data:; font-src blob: data:; base-uri 'none'; webrtc 'block'`;
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><style>
 html { background: #3a3a3e; }
 body { margin: 0; padding: 12px; box-sizing: border-box; width: max-content; min-width: 100%; }
@@ -55,7 +57,8 @@ export function PdfViewer({ source, name, onClose }: { source: MediaSource; name
   // The PDF as it was opened: an edit that puts another in the message doesn't swap it.
   const [opened] = useState(source);
 
-  useEffect(() => {
+  // (Before the frame can say it's ready: it says so once.)
+  useLayoutEffect(() => {
     let gone = false;
     started.current = false;
     let ready!: () => void;
@@ -65,6 +68,7 @@ export function PdfViewer({ source, name, onClose }: { source: MediaSource; name
       const m = fromFrame(e.data);
       if (m?.type === "ready") {
         started.current = true;
+        window.clearTimeout(starting.current);
         ready();
       } else if (m?.type === "need") void give(m.file);
       else if (m?.type === "opened") setPages(m.pages);
@@ -181,7 +185,7 @@ export function PdfViewer({ source, name, onClose }: { source: MediaSource; name
           )}
           <iframe key={attempt} ref={frame} title={name} sandbox="allow-scripts" srcDoc={page} data-ready={pages > 0} onLoad={() => {
             window.clearTimeout(starting.current);
-            starting.current = window.setTimeout(() => !started.current && setFailure("start"), START_MS);
+            starting.current = window.setTimeout(() => !started.current && setFailure((f) => f ?? "start"), START_MS);
           }} />
         </>
       )}

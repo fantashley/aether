@@ -1,8 +1,9 @@
 // Runs in the frame that shows a PDF, apart from Aether: without an origin,
 // storage or network (see PdfViewer). It draws the pages near what's on
 // screen, and lets go of the others.
+import "./noWebRtc";
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy, type RenderTask } from "pdfjs-dist/legacy/build/pdf.min.mjs";
-import type { FromFrame, ToFrame } from "./protocol";
+import { EXTRA, type FromFrame, type ToFrame } from "./protocol";
 
 const tell = (m: FromFrame) => parent.postMessage(m, "*");
 const GAP = 12;
@@ -131,6 +132,7 @@ const FOLDERS: Record<string, string> = { cMapUrl: "cmaps/", standardFontDataUrl
 class FromAether {
   async fetch({ kind, filename }: { kind: string; filename: string }): Promise<Uint8Array> {
     const file = `${FOLDERS[kind]}${filename}`;
+    if (!EXTRA.test(file)) throw new Error(`no ${file}`); // (It would get no answer.)
     let ask = asked.get(file);
     if (!ask) {
       let give!: (data: ArrayBuffer | null) => void;
@@ -182,9 +184,9 @@ async function open(data: ArrayBuffer, worker: string) {
     // (A batch at a time: laying out a long one takes a while.)
     let wrong = false;
     for (let n = 2; n <= pdf.numPages; n++) {
-      const v = (await pdf.getPage(n)).getViewport({ scale: 1 });
+      const v = (await pdf.getPage(n).catch(() => null))?.getViewport({ scale: 1 }); // (None: a damaged page.)
       const p = pages[n - 1];
-      if (v.width !== p.width || v.height !== p.height) {
+      if (v && (v.width !== p.width || v.height !== p.height)) {
         Object.assign(p, { width: v.width, height: v.height, drawn: undefined });
         wrong = true;
       }

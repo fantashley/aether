@@ -121,6 +121,34 @@ describe("PdfViewer", () => {
     }
   });
 
+  it("hears a frame that's ready as soon as it's there", () => {
+    vi.useFakeTimers();
+    try {
+      const heard = vi.spyOn(window, "addEventListener");
+      const { frame, say } = open();
+      expect(heard.mock.calls.some(([type]) => type === "message")).toBe(true);
+      say({ type: "ready" });
+      fireEvent.load(frame());
+      act(() => void vi.advanceTimersByTime(5000));
+      expect(screen.queryByRole("alert")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps saying a PDF is too large when the frame doesn't start either", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      served = () => new Response(new Uint8Array(1), { headers: { "Content-Length": String(200 * 1024 * 1024) } });
+      const { frame } = open();
+      fireEvent.load(frame());
+      await act(async () => void (await vi.advanceTimersByTimeAsync(5000)));
+      expect(screen.getByRole("alert").textContent).toContain("too large");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("tries again after a failed load", async () => {
     served = () => new Response("", { status: 500 });
     open();
