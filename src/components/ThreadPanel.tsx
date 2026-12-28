@@ -8,7 +8,7 @@ import { roomDisplayName, useRoomNames } from "../matrix/roomName";
 import { newestReply, showingThread, summarize, threadUnread, useThread } from "../matrix/threads";
 import { Composer } from "./Composer";
 import { ErrorBoundary } from "./ErrorBoundary";
-import { ShownMessages } from "./shownMessages";
+import { ImageViewing } from "./ImageViewing";
 import { Message } from "./Message";
 import { personClicked } from "./personLinks";
 
@@ -239,7 +239,7 @@ export function ThreadPanel({
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
         </button>
       </header>
-      <ShownMessages.Provider value={shown}>
+      <ImageViewing room={room} events={shown}>
       <div className="thread-scroller" ref={scroller} onScroll={onScroll}>
         <div
           className="timeline thread-timeline"
@@ -281,7 +281,7 @@ export function ThreadPanel({
           {rows}
         </div>
       </div>
-      </ShownMessages.Provider>
+      </ImageViewing>
       <Composer
         room={room}
         threadId={threadId}

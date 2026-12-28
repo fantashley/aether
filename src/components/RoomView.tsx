@@ -32,7 +32,7 @@ import { parseMatrixLink } from "../matrix/rooms";
 import { enterRoom, useSuccession, type Predecessor, type Successor } from "../matrix/upgrades";
 import { encryptionUnavailable } from "../matrix/crypto";
 import { ErrorBoundary } from "./ErrorBoundary";
-import { ShownMessages } from "./shownMessages";
+import { ImageViewing } from "./ImageViewing";
 import { ThreadPanel } from "./ThreadPanel";
 import { useFresh } from "../matrix/freshness";
 import { isMarkedUnread, setMarkedUnread } from "../matrix/roomActions";
@@ -978,7 +978,7 @@ export function RoomView({
             ) : (
               <div className="timeline-start">This is the start of {name}.</div>
             ))}
-          <ShownMessages.Provider value={shown}>{rows}</ShownMessages.Provider>
+          <ImageViewing room={room} events={shown}>{rows}</ImageViewing>
           {loadingNewer && <div className="state-line patient">Loading later messages…</div>}
           {newerFailed && !loadingNewer && (
             <div className="state-line" role="alert">

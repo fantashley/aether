@@ -18,7 +18,7 @@ import { recentEmoji, rememberEmoji } from "../matrix/emoji";
 import { roomLink } from "../matrix/roomActions";
 import { EventStatus, KnownMembership, EventType, MatrixEventEvent, MsgType, RelationType, type MatrixEvent, type Room } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
-import { chooseMedia, useMediaShows, useThoseShown } from "../matrix/mediaPreviews";
+import { chooseMedia, useMediaShows } from "../matrix/mediaPreviews";
 import { canCopyImages, copyImageMxc, downloadMxc, encryptedFileOf, useMxcMedia, type MediaSource } from "../matrix/media";
 import {
   canEdit,
@@ -49,7 +49,7 @@ import { useIgnoredUsers } from "../matrix/ignore";
 import { usePinsHere } from "../matrix/pins";
 import { isPollStart } from "../matrix/polls";
 import { PollBody } from "./PollBody";
-import { ShownMessages } from "./shownMessages";
+import { OpenImage } from "./openImage";
 
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "😮", "🙏"];
 
@@ -715,7 +715,7 @@ function isImageEvent(event: MatrixEvent): boolean {
   return event.getType() === EventType.Sticker || (event.getType() === EventType.RoomMessage && event.getContent().msgtype === MsgType.Image);
 }
 
-function originalOf(content: Record<string, unknown>): MediaSource | undefined {
+export function originalOf(content: Record<string, unknown>): MediaSource | undefined {
   if (typeof content.url === "string") return content.url;
   const file = encryptedFileOf(content.file);
   const mimetype = infoOf(content).mimetype;
@@ -745,7 +745,7 @@ function previewOf(content: Record<string, unknown>, original: MediaSource): Med
 export function ImageBody({ room, event, content }: { room: Room; event: MatrixEvent; content: Record<string, unknown> }) {
   const client = useClient();
   const shows = useMediaShows(client, room, event.getId());
-  const [viewing, setViewing] = useState(false);
+  const openImage = useContext(OpenImage);
   const info = infoOf(content);
   const url = originalOf(content);
   const preview = url ? previewOf(content, url) : null;
@@ -776,67 +776,31 @@ export function ImageBody({ room, event, content }: { room: Room; event: MatrixE
       </button>
     );
   return (
-    <>
-      <button
-        type="button"
-        className="msg-image"
-        onClick={() => setViewing(true)}
-        aria-label={`View ${alt} full size`}
-        style={box}
-      >
-        {!preview ? (
-          <span className="msg-image-failed">{alt}: large encrypted image. Open to view.</span>
-        ) : thumb.status === "ready" ? (
-          // Not draggable: on iOS a held image lifts out as a drag, which
-          // hides and closes the press-and-hold menu.
-          <img src={thumb.url} alt={alt} onError={thumb.broken} draggable={false} />
-        ) : thumb.status === "failed" ? (
-          // Still clickable: the lightbox explains and offers a retry or download.
-          <span className="msg-image-failed">{alt}: preview unavailable</span>
-        ) : (
-          <span className="msg-image-loading" />
-        )}
-      </button>
-      {viewing && <ImageViewer room={room} opened={event} onClose={() => setViewing(false)} />}
-    </>
+    <button
+      type="button"
+      className="msg-image"
+      onClick={() => openImage(event)}
+      aria-label={`View ${alt} full size`}
+      style={box}
+    >
+      {!preview ? (
+        <span className="msg-image-failed">{alt}: large encrypted image. Open to view.</span>
+      ) : thumb.status === "ready" ? (
+        // Not draggable: on iOS a held image lifts out as a drag, which
+        // hides and closes the press-and-hold menu.
+        <img src={thumb.url} alt={alt} onError={thumb.broken} draggable={false} />
+      ) : thumb.status === "failed" ? (
+        // Still clickable: the lightbox explains and offers a retry or download.
+        <span className="msg-image-failed">{alt}: preview unavailable</span>
+      ) : (
+        <span className="msg-image-loading" />
+      )}
+    </button>
   );
 }
 
-/** The image of a message, large, and from there those before and after it in the conversation or thread. */
-function ImageViewer({ room, opened, onClose }: { room: Room; opened: MatrixEvent; onClose(): void }) {
-  const client = useClient();
-  const [{ event, by }, go] = useState<{ event: MatrixEvent; by?: Step }>({ event: opened });
-  const events = useContext(ShownMessages);
-  const images = useThoseShown(
-    client,
-    room,
-    events.filter((e) => !e.isRedacted() && e.getContent().msgtype === MsgType.Image && !!originalOf(e.getContent())),
-  );
-  const mxc = event.isRedacted() ? undefined : originalOf(event.getContent());
-  // Deleted while you look at it.
-  useEffect(() => {
-    if (!mxc) onClose();
-  }, [mxc, onClose]);
-  if (!mxc) return null;
-  // By its place among all messages: a sticker opened here isn't one of the images.
-  const place = (e: MatrixEvent) => events.findIndex((x) => x === e || x.getId() === e.getId());
-  const here = place(event);
-  const before = here < 0 ? undefined : images.filter((e) => place(e) < here).at(-1);
-  const after = here < 0 ? undefined : images.find((e) => place(e) > here);
-  return (
-    <Lightbox
-      key={event.getId()}
-      mxc={mxc}
-      alt={text(event.getContent().body, "Image")}
-      onClose={onClose}
-      onPrevious={before && (() => go({ event: before, by: "previous" }))}
-      onNext={after && (() => go({ event: after, by: "next" }))}
-      cameBy={by}
-    />
-  );
-}
-
-type Step = "previous" | "next";
+/** Which of the viewer's buttons, or arrow keys. */
+export type Step = "previous" | "next";
 
 /** How far (px) a swipe must carry the image to close the viewer; a quicker flick (px/ms) does too. */
 const SWIPE_CLOSE = 120;
@@ -1247,7 +1211,7 @@ export function Lightbox({
                 {download === "busy" ? "Downloading…" : "Download"}
               </button>
             ) : (
-              <button className="btn btn-primary btn-sm" onClick={full.retry} autoFocus>
+              <button className="btn btn-primary btn-sm" onClick={full.retry} autoFocus={!cameBy}>
                 Try again
               </button>
             )}
