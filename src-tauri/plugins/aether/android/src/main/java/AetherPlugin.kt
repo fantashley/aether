@@ -8,6 +8,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.view.HapticFeedbackConstants
 import android.webkit.MimeTypeMap
 import android.webkit.WebView
 import android.widget.Toast
@@ -157,6 +158,15 @@ class AetherPlugin(private val activity: Activity) : Plugin(activity) {
         isAppearanceLightStatusBars = !args.dark
         isAppearanceLightNavigationBars = !args.dark
       }
+      invoke.resolve()
+    }
+  }
+
+  /** Give a tap to feel, if the phone's settings allow it. This needs no permission, as vibrating does. */
+  @Command
+  fun haptic(invoke: Invoke) {
+    activity.runOnUiThread {
+      activity.window.decorView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
       invoke.resolve()
     }
   }

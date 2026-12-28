@@ -401,10 +401,7 @@ audio.msg-player { width: 320px; }
 
 /* Dialogs (verifying this device). */
 .banner-info { background: color-mix(in srgb, var(--accent) 16%, var(--surface)); }
-.banner .btn { margin-left: 8px; }
-/* Side by side, on a line of their own where the text leaves no room for them all. */
-.banner-actions { display: inline-flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 4px 8px; vertical-align: middle; }
-.banner-actions .btn { margin: 0; }
+.banner-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .dialog-backdrop {
   position: fixed; inset: 0; z-index: 60;
   display: grid; place-items: center;

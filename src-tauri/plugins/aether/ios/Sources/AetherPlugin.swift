@@ -25,6 +25,14 @@ class AetherPlugin: Plugin, UIDocumentPickerDelegate {
     }
   }
 
+  /// Give a tap to feel. iOS leaves it out if System Haptics is off.
+  @objc public func haptic(_ invoke: Invoke) {
+    DispatchQueue.main.async {
+      UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+      invoke.resolve()
+    }
+  }
+
   /// Ask where to put a copy of the finished file at `path`.
   @objc public func exportFile(_ invoke: Invoke) throws {
     let args = try invoke.parseArgs(ExportArgs.self)

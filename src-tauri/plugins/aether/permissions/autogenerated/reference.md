@@ -10,6 +10,32 @@
 <tr>
 <td>
 
+`aether:allow-haptic`
+
+</td>
+<td>
+
+Enables the haptic command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aether:deny-haptic`
+
+</td>
+<td>
+
+Denies the haptic command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `aether:allow-match-theme`
 
 </td>

@@ -8,6 +8,7 @@
     "aether:allow-note-notified",
     "aether:allow-take-tapped",
     "aether:allow-match-theme",
+    "aether:allow-haptic",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "deep-link:allow-get-current",

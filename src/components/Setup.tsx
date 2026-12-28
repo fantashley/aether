@@ -39,7 +39,7 @@ export function SetupBanner({ status, onOpen, onDismiss }: { status: SetupStatus
         ? "Encryption isn't set up for your account yet. Set it up to send and read encrypted messages."
         : status === "finish-new"
           ? "Encryption setup didn't finish: save a recovery key to keep your encryption keys safe."
-          : "Encryption setup didn't finish: enter the recovery key you saved to complete it."}{" "}
+          : "Encryption setup didn't finish: enter the recovery key you saved to complete it."}
       <span className="banner-actions">
         <button className="btn btn-primary btn-sm" onClick={onOpen}>
           {status === "fresh" ? "Set up encryption" : "Finish setup"}

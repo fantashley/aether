@@ -29,7 +29,7 @@ export function SecurityBanner({ client }: { client: MatrixClient }) {
     <>
       {trust.kind === "unverified" && (
         <div className="banner banner-info" role="status">
-          This device isn't verified yet, so it can't read your earlier encrypted messages.{" "}
+          This device isn't verified yet, so it can't read your earlier encrypted messages.
           <button className="btn btn-primary btn-sm" onClick={() => security.open()}>
             Verify this device
           </button>
@@ -59,7 +59,7 @@ export function SecurityBanner({ client }: { client: MatrixClient }) {
             )
           ) : (
             <>
-              Couldn't restore your message keys: {restore.error}{" "}
+              Couldn't restore your message keys: {restore.error}
               <button className="btn btn-sm" onClick={() => void security.restore()}>
                 Try again
               </button>

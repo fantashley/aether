@@ -51,6 +51,11 @@ export function matchTheme(dark: boolean, background: string) {
   if (isMobileApp) invoke("plugin:aether|match_theme", { dark, background }).catch(() => {});
 }
 
+/** A tap to feel, on a phone. */
+export function nativeHaptic() {
+  invoke("plugin:aether|haptic").catch(() => {});
+}
+
 /** The app's web view doesn't open new tabs: open links in the browser. */
 function takeOverLinks() {
   document.addEventListener("click", (e) => {
