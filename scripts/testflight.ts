@@ -1,15 +1,16 @@
 // Build the iOS app and upload it to TestFlight. Needs a Mac: see "TestFlight" in the README.
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { execFileSync, spawn } from "node:child_process";
+import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 const ROOT = join(import.meta.dirname, "..");
-const APPLE = join(ROOT, "src-tauri/gen/apple");
-const IPA = join(APPLE, "build/arm64/Aether.ipa");
-const ARCHIVE = join(APPLE, "build/aether_iOS.xcarchive");
-// Building writes the build number into the first, and the team into the second. Both are in the repository.
-const CHANGED = [join(APPLE, "aether_iOS/Info.plist"), join(APPLE, "aether.xcodeproj/project.pbxproj")];
+// What's built is a copy of the commit, so that it's exactly that, and nothing here is changed by it.
+// Not inside the repository, whose settings would apply to it. Always in one place, as Xcode keeps files for each.
+const COPY = join(homedir(), "Library/Caches/com.fantashley.aether.testflight");
+const BUILT = "src-tauri/gen/apple/build";
+const IPA = join(ROOT, BUILT, "arm64/Aether.ipa");
 
 /** Has Xcode upload the archive as it is, keeping its build number: Xcode would otherwise pick its own. */
 const UPLOAD_OPTIONS = `<?xml version="1.0" encoding="UTF-8"?>
@@ -24,34 +25,51 @@ const UPLOAD_OPTIONS = `<?xml version="1.0" encoding="UTF-8"?>
 </plist>
 `;
 
-let running: ChildProcess | undefined;
+/** Signal every process in a group. Says whether there were any. */
+function signalGroup(group: number, signal: NodeJS.Signals | 0): boolean {
+  try {
+    return process.kill(-group, signal);
+  } catch {
+    return false;
+  }
+}
+
+let group: number | undefined;
 let canceled = false;
 for (const signal of ["SIGINT", "SIGTERM"] as const)
   process.on(signal, () => {
     canceled = true;
-    running?.kill(signal);
+    if (group) signalGroup(group, signal);
   });
 
-/** Run a command to its end. Canceling this script stops it, and fails here, so what it changed can be put back. */
-function run(command: string, args: string[], env: NodeJS.ProcessEnv = {}): Promise<void> {
-  return new Promise((done, fail) => {
-    if (canceled) return fail(new Error("Canceled"));
-    running = spawn(command, args, { cwd: ROOT, stdio: "inherit", env: { ...process.env, ...env } });
-    running.on("error", fail);
-    running.on("close", (code) => (canceled ? fail(new Error("Canceled")) : code === 0 ? done() : fail(new Error(`${command} failed`))));
-  });
+/**
+ * Run a command in the copy, to its end. Canceling this script stops it and
+ * all it started, and fails here once they have, so the copy can be deleted.
+ */
+async function run(command: string, args: string[], env: NodeJS.ProcessEnv = {}): Promise<void> {
+  if (canceled) throw new Error("Canceled");
+  // In a group of its own: npm doesn't pass a signal on to all it started.
+  const child = spawn(command, args, { cwd: COPY, stdio: ["ignore", "inherit", "inherit"], detached: true, env: { ...process.env, ...env } });
+  group = child.pid;
+  const code = await new Promise<number | null>((done, fail) => child.on("error", fail).on("close", done));
+  if (group && canceled) {
+    for (let waited = 0; waited < 10_000 && signalGroup(group, 0); waited += 100) await sleep(100);
+    signalGroup(group, "SIGKILL");
+  }
+  group = undefined;
+  if (canceled) throw new Error("Canceled");
+  if (code !== 0) throw new Error(`${command} failed`);
 }
 const git = (...args: string[]) => execFileSync("git", args, { cwd: ROOT, encoding: "utf8" }).trim();
 
-/** Upload with the account signed in to Xcode. */
-async function uploadWithXcode() {
-  const dir = mkdtempSync(join(tmpdir(), "aether-testflight-"));
+/** Make the copy, which also keeps a second build from starting meanwhile. */
+function makeCopy() {
+  mkdirSync(dirname(COPY), { recursive: true });
   try {
-    const options = join(dir, "UploadOptions.plist");
-    writeFileSync(options, UPLOAD_OPTIONS);
-    await run("xcodebuild", ["-exportArchive", "-archivePath", ARCHIVE, "-exportOptionsPlist", options, "-exportPath", join(dir, "export"), "-allowProvisioningUpdates"]);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(COPY);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+    throw new Error(`Another build is under way, or one was cut short. If none is, delete ${COPY} and try again.`);
   }
 }
 
@@ -59,7 +77,7 @@ async function main() {
   const args = process.argv.slice(2);
   const buildOnly = args.includes("--build-only");
   const unknown = args.find((arg) => arg !== "--build-only");
-  if (unknown) throw new Error(`Unknown option ${unknown}. The only one is --build-only.`);
+  if (unknown !== undefined) throw new Error(`Unknown option "${unknown}". The only one is --build-only.`);
   if (process.platform !== "darwin") throw new Error("Building for iOS needs a Mac.");
   if (git("rev-parse", "--is-shallow-repository") === "true") throw new Error("This clone is missing history, which the build number is counted from.");
 
@@ -70,27 +88,39 @@ async function main() {
   // Apple refuses a build number no higher than the last for the same version. The number of
   // commits goes up with every merge, and says which code a build came from. Tauri's own
   // --build-number adds a fourth part to the version, and Apple allows three.
-  const build = git("rev-list", "--count", "HEAD");
-  console.log(`Build ${build}, from ${git("log", "-1", "--format=%h %s")}`);
+  const commit = git("rev-parse", "HEAD");
+  const build = git("rev-list", "--count", commit);
+  console.log(`Build ${build}, from ${git("log", "-1", "--format=%h %s", commit)}`);
+  if (git("status", "--porcelain")) console.log("What isn't committed is left out.");
 
-  const before = CHANGED.map((file) => [file, readFileSync(file)] as const);
+  makeCopy();
   try {
+    const source = join(COPY, "source.tar");
+    await run("git", ["-C", ROOT, "archive", "--output", source, commit]);
+    await run("tar", ["-xf", source]);
+    await run("npm", ["ci"]);
     await run(
       "npm",
       ["run", "tauri", "--", "ios", "build", "--export-method", "app-store-connect", "--config", JSON.stringify({ bundle: { iOS: { bundleVersion: build } } })],
       { AETHER_BUILD: build },
     );
-  } finally {
-    for (const [file, content] of before) writeFileSync(file, content);
-  }
+    mkdirSync(dirname(IPA), { recursive: true });
+    copyFileSync(join(COPY, BUILT, "arm64/Aether.ipa"), IPA);
+    if (buildOnly) {
+      console.log(`Built ${IPA}, and didn't upload it.`);
+      return;
+    }
 
-  if (buildOnly) {
-    console.log(`Built ${IPA}, and didn't upload it.`);
-    return;
+    if (key && issuer) await run("xcrun", ["altool", "--upload-app", "--type", "ios", "--file", IPA, "--apiKey", key, "--apiIssuer", issuer]);
+    else {
+      const options = join(COPY, "UploadOptions.plist");
+      writeFileSync(options, UPLOAD_OPTIONS);
+      await run("xcodebuild", ["-exportArchive", "-archivePath", join(COPY, BUILT, "aether_iOS.xcarchive"), "-exportOptionsPlist", options, "-exportPath", join(COPY, "upload"), "-allowProvisioningUpdates"]);
+    }
+    console.log(`Uploaded build ${build}. Once Apple has processed it, answer its encryption questions under TestFlight in App Store Connect.`);
+  } finally {
+    rmSync(COPY, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
-  if (key && issuer) await run("xcrun", ["altool", "--upload-app", "--type", "ios", "--file", IPA, "--apiKey", key, "--apiIssuer", issuer]);
-  else await uploadWithXcode();
-  console.log(`Uploaded build ${build}. Once Apple has processed it, answer its encryption questions under TestFlight in App Store Connect.`);
 }
 
 try {

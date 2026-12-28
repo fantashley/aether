@@ -69,6 +69,8 @@ npm run testflight                    # build and upload
 npm run testflight -- --build-only    # leave out the upload
 ```
 
+It builds a clean copy of the last commit, so what isn't committed is left out, and your checkout isn't changed. That takes a few minutes, and the result is also put in `src-tauri/gen/apple/build/arm64`.
+
 The build number is the number of commits: Apple refuses one no higher than the last for the same version. A new build of the same version needs no release, only a new commit.
 
 It uploads with the account signed in to Xcode. To use an API key instead, make one in App Store Connect under Users and Access → Integrations, save it as `~/.appstoreconnect/private_keys/AuthKey_<key ID>.p8`, and set `APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID`.
