@@ -10,7 +10,11 @@
     "typecheck": "tsc -b",
     "test": "vitest run",
     "test:watch": "vitest",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "testflight": "node scripts/testflight.ts",
+    "release": "node scripts/release.ts start",
+    "release:check": "node scripts/release.ts check",
+    "release:notes": "node scripts/release.ts notes"
   },
   "dependencies": {
     "@element-hq/element-call-embedded": "^0.30.2",

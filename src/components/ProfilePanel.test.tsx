@@ -52,6 +52,14 @@ describe("the profile drawer", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it("says which version this is, with its release notes", async () => {
+    show();
+    await settle();
+    const notes = screen.getByRole("link", { name: "Release notes" });
+    expect(notes.getAttribute("href")).toBe("https://github.com/fantashley/aether/releases");
+    expect(notes.parentElement!.textContent).toMatch(/^Aether \d+\.\d+\.\d+( \(\w+\))? · /);
+  });
+
   it("shows your name and ID, and saves a new name", async () => {
     const { client } = show();
     await settle();

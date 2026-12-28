@@ -49,11 +49,23 @@ Needs Xcode with an iOS platform, and `brew install xcodegen cocoapods libimobil
 npm run tauri ios dev "iPhone 18 Pro"    # in a simulator
 ```
 
-For a real iPhone or TestFlight, sign in to Xcode under Settings → Accounts and set `APPLE_DEVELOPMENT_TEAM` to your team's ID. Then, for TestFlight:
+For a real iPhone or TestFlight, sign in to Xcode under Settings → Accounts and set `APPLE_DEVELOPMENT_TEAM` to your team's ID. To run it on an iPhone connected to the Mac, with Developer Mode on (Settings → Privacy & Security):
 
 ```bash
-npm run tauri ios build -- --export-method app-store-connect
+npm run tauri ios dev
 ```
+
+#### TestFlight
+
+Once: in [App Store Connect](https://appstoreconnect.apple.com), add an app with the bundle ID `com.fantashley.aether`. Then, from an up-to-date main:
+
+```bash
+npm run testflight
+```
+
+It builds the app, with the number of commits as its build number: Apple refuses one no higher than the last for the same version. A new build of the same version needs no release, only a new commit.
+
+Upload the result with [Transporter](https://apps.apple.com/app/transporter/id1450874784). Or have the script upload it: make an API key in App Store Connect under Users and Access → Integrations, save it as `~/.appstoreconnect/private_keys/AuthKey_<key ID>.p8`, and set `APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID`.
 
 ### Android
 
@@ -97,6 +109,22 @@ Aether only talks to homeservers over HTTPS. The one exception is a homeserver o
 `flake.nix` builds the static site as `packages.<system>.aether` (`nix build`), typechecking and running the tests on the way. You can serve its output with any static file server; it also has an overlay (`overlays.default`) and a dev shell with Node (`nix develop`).
 
 After changing `package-lock.json`, update `npmDepsHash` in `flake.nix` with `nix run nixpkgs#prefetch-npm-deps -- package-lock.json`. CI fails until you do. Renovate (see `renovate.json5`) updates the hash itself in its own pull requests.
+
+## Releasing
+
+The website and every app share one version, `package.json`'s. What's new in each is in [CHANGELOG.md](CHANGELOG.md).
+
+```bash
+npm run release -- minor    # or patch, major, or a version like 1.0.0
+```
+
+This changes the version everywhere it's written, and drafts its notes from the pull requests merged since the last release. Edit them into something for the people who use Aether, and open a pull request; CI fails while they're a draft. Once it's merged, CI tags the version and publishes the notes as a [GitHub release](https://github.com/fantashley/aether/releases).
+
+- **Patch** (0.1.1): only fixes
+- **Minor** (0.2.0): something new
+- **Major** (1.0.0): ready for everyone, and after that, a change people have to do something about
+
+The version is at the bottom of your profile, with the commit it was built from on the website, or the build number in TestFlight. The website is deployed from main, so it can be ahead of the last release.
 
 ## Tests
 

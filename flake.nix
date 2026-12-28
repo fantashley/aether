@@ -46,6 +46,9 @@
           npmDepsHash = "sha256-ydqOV3hOWpEh6emSzDHvLhBRxkgw9OEcVKD1l7S6MnU=";
           nodejs = pkgs.nodejs_26;
 
+          # Shown next to the version, in the profile drawer.
+          AETHER_BUILD = self.shortRev or "";
+
           # `npm run build` typechecks and bundles; the tests run as the check phase.
           doCheck = true;
           checkPhase = ''
