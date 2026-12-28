@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useClient } from "../matrix/hooks";
 import { MAX_DISPLAY_NAME, refreshProfile, removeProfilePicture, saveDisplayName, saveProfilePicture, useOwnProfile } from "../matrix/profile";
 import { SettingsError } from "../matrix/roomSettings";
+import { BUILD, VERSION } from "../version";
 import { Avatar } from "./Avatar";
 import { Devices } from "./Devices";
 import { KeyFiles } from "./KeyFiles";
@@ -169,6 +170,14 @@ export function ProfilePanel({ onClose, oauth }: { onClose(): void; oauth?: { ac
 
         <Devices oauth={oauth} />
         <KeyFiles />
+
+        <p className="muted">
+          Aether {VERSION}
+          {BUILD && ` (${BUILD})`} ·{" "}
+          <a href="https://github.com/fantashley/aether/releases" target="_blank" rel="noreferrer noopener">
+            Release notes
+          </a>
+        </p>
       </aside>
     </>
   );

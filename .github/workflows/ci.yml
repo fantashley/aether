@@ -23,6 +23,8 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      - name: Version and release notes
+        run: npm run release:check
       - name: Typecheck
         run: npm run typecheck
       - name: Test
@@ -52,3 +54,33 @@ jobs:
             fi
             exit 1
           fi
+
+  release:
+    # A version that reaches main without a tag is a new one: tag it, and
+    # publish its notes from CHANGELOG.md. `npm run release` starts one.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [check, nix]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - name: Release the version, if it's new
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          # Fails on an error, rather than taking it for a missing tag.
+          tag=$(git ls-remote origin "refs/tags/v$version")
+          if [ -n "$tag" ]; then
+            echo "$version is already released"
+            exit 0
+          fi
+          # This commit has passed CI. It can be a later one than brought the
+          # notes: what came between is drafted into the next version's.
+          npm run -s release:notes > "$RUNNER_TEMP/notes.md"
+          gh release create "v$version" --target "$GITHUB_SHA" --title "Aether $version" --notes-file "$RUNNER_TEMP/notes.md"
