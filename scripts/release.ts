@@ -90,6 +90,19 @@ export function draftNotes(commits: { subject: string; body: string }[]): string
     .join("\n");
 }
 
+/**
+ * The commit that brought a version's notes, going back from its tag (`commits`: newest first).
+ * The tag can be on a later one, when another merge overtook the release: what that brought isn't in the notes.
+ */
+export function broughtNotes(commits: string[], changelogAt: (commit: string) => string, version: string): string {
+  let found = commits[0];
+  for (const commit of commits) {
+    if (!notesFor(changelogAt(commit), version)) break;
+    found = commit;
+  }
+  return found;
+}
+
 /** What's wrong with the files as they are, if anything. */
 export function problems(read: (file: string) => string): string[] {
   const version = versionsIn(read(PACKAGE.file), PACKAGE.patterns)[0] ?? "";
@@ -114,7 +127,10 @@ function start(to: string) {
   // Asked of GitHub: a fetch doesn't always bring tags.
   const released = run("git", ["ls-remote", "origin", `refs/tags/v${current}`]).split(/\s/)[0];
   if (!released) throw new Error(`${current} hasn't been released yet, so there's nothing to follow it. Merge it to main first.`);
-  const log = run("git", ["log", "--first-parent", "--format=%s%x1f%b%x1e", `${released}..HEAD`]);
+  // Only the commits that changed the changelog: the notes came in with one of them.
+  const changelogs = run("git", ["log", "--first-parent", "--format=%H", released, "--", "CHANGELOG.md"]).trim().split("\n");
+  const since = broughtNotes(changelogs, (commit) => run("git", ["show", `${commit}:CHANGELOG.md`]), current);
+  const log = run("git", ["log", "--first-parent", "--format=%s%x1f%b%x1e", `${since}..HEAD`]);
   const commits = log.split("\x1e").map((c) => c.trim()).filter(Boolean).map((c) => {
     const [subject, body = ""] = c.split("\x1f");
     return { subject, body };

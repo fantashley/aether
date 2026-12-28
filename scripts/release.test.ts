@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { COPIES, DRAFT, draftNotes, nextVersion, notesFor, problems, versionsIn, withNotes, withVersion } from "./release.ts";
+import { broughtNotes, COPIES, DRAFT, draftNotes, nextVersion, notesFor, problems, versionsIn, withNotes, withVersion } from "./release.ts";
 
 const read = (file: string) => readFileSync(join(import.meta.dirname, "..", file), "utf8");
 const LOG = "# Changelog\n\nIntro.\n\n## 0.10.0 (2027-01-02)\n\n### New\n\n- Ten\n\n## 0.1.0 (2026-12-28)\n\n- One\n";
@@ -54,6 +54,12 @@ describe("release notes", () => {
     const log = withNotes(LOG, "0.11.0", "2027-02-03", "- Eleven");
     expect(log).toBe(LOG.replace("## 0.10.0", "## 0.11.0 (2027-02-03)\n\n- Eleven\n\n## 0.10.0"));
     expect(notesFor(withNotes("# Changelog\n\n", "0.1.0", "2026-12-28", "- One"), "0.1.0")).toBe("- One");
+  });
+
+  it("finds the commit that brought them, whatever was tagged or edited since", () => {
+    const at: Record<string, string> = { d: "## 0.2.0\n\n- Two, edited", c: "## 0.2.0 (2027-01-01)\n\n- Two", b: "## 0.1.0\n\n- One", a: "" };
+    expect(broughtNotes(["d", "c", "b", "a"], (commit) => at[commit], "0.2.0")).toBe("c");
+    expect(broughtNotes(["b", "a"], (commit) => at[commit], "0.1.0")).toBe("b");
   });
 
   it("drafts them from what's merged", () => {
