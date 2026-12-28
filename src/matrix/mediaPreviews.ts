@@ -206,9 +206,19 @@ function useLatest<T extends string | boolean>(client: MatrixClient, read: () =>
 }
 const subs = new WeakMap<MatrixClient, (l: () => void) => () => void>();
 
+const showsFor = (client: MatrixClient, room: Room, eventId: string | undefined) =>
+  (choices ??= readChoices()).get(choiceKey(client, eventId ?? "")) ?? mediaShows(client, room);
+
 /** Whether this message's media may show without being asked for: as chosen for it, else by the setting. */
 export function useMediaShows(client: MatrixClient, room: Room, eventId: string | undefined): boolean {
-  return useLatest(client, () => (choices ??= readChoices()).get(choiceKey(client, eventId ?? "")) ?? mediaShows(client, room));
+  return useLatest(client, () => showsFor(client, room, eventId));
+}
+
+/** Those of `events` whose media may show, as useMediaShows. */
+export function useThoseShown(client: MatrixClient, room: Room, events: MatrixEvent[]): MatrixEvent[] {
+  // As text, which is the same while the answer is.
+  const shown = useLatest(client, () => events.map((e) => (showsFor(client, room, e.getId()) ? "1" : "0")).join(""));
+  return events.filter((_, i) => shown[i] === "1");
 }
 
 /** Whether rooms you're invited to may show their picture. */

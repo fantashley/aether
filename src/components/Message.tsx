@@ -49,6 +49,7 @@ import { useIgnoredUsers } from "../matrix/ignore";
 import { usePinsHere } from "../matrix/pins";
 import { isPollStart } from "../matrix/polls";
 import { PollBody } from "./PollBody";
+import { OpenImage } from "./openImage";
 
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "😮", "🙏"];
 
@@ -714,7 +715,7 @@ function isImageEvent(event: MatrixEvent): boolean {
   return event.getType() === EventType.Sticker || (event.getType() === EventType.RoomMessage && event.getContent().msgtype === MsgType.Image);
 }
 
-function originalOf(content: Record<string, unknown>): MediaSource | undefined {
+export function originalOf(content: Record<string, unknown>): MediaSource | undefined {
   if (typeof content.url === "string") return content.url;
   const file = encryptedFileOf(content.file);
   const mimetype = infoOf(content).mimetype;
@@ -741,10 +742,10 @@ function previewOf(content: Record<string, unknown>, original: MediaSource): Med
   return size !== undefined && size <= MAX_ENCRYPTED_PREVIEW ? original : null;
 }
 
-function ImageBody({ room, event, content }: { room: Room; event: MatrixEvent; content: Record<string, unknown> }) {
+export function ImageBody({ room, event, content }: { room: Room; event: MatrixEvent; content: Record<string, unknown> }) {
   const client = useClient();
   const shows = useMediaShows(client, room, event.getId());
-  const [viewing, setViewing] = useState(false);
+  const openImage = useContext(OpenImage);
   const info = infoOf(content);
   const url = originalOf(content);
   const preview = url ? previewOf(content, url) : null;
@@ -775,31 +776,31 @@ function ImageBody({ room, event, content }: { room: Room; event: MatrixEvent; c
       </button>
     );
   return (
-    <>
-      <button
-        type="button"
-        className="msg-image"
-        onClick={() => setViewing(true)}
-        aria-label={`View ${alt} full size`}
-        style={box}
-      >
-        {!preview ? (
-          <span className="msg-image-failed">{alt}: large encrypted image. Open to view.</span>
-        ) : thumb.status === "ready" ? (
-          // Not draggable: on iOS a held image lifts out as a drag, which
-          // hides and closes the press-and-hold menu.
-          <img src={thumb.url} alt={alt} onError={thumb.broken} draggable={false} />
-        ) : thumb.status === "failed" ? (
-          // Still clickable: the lightbox explains and offers a retry or download.
-          <span className="msg-image-failed">{alt}: preview unavailable</span>
-        ) : (
-          <span className="msg-image-loading" />
-        )}
-      </button>
-      {viewing && <Lightbox mxc={url} alt={alt} onClose={() => setViewing(false)} />}
-    </>
+    <button
+      type="button"
+      className="msg-image"
+      onClick={() => openImage(event)}
+      aria-label={`View ${alt} full size`}
+      style={box}
+    >
+      {!preview ? (
+        <span className="msg-image-failed">{alt}: large encrypted image. Open to view.</span>
+      ) : thumb.status === "ready" ? (
+        // Not draggable: on iOS a held image lifts out as a drag, which
+        // hides and closes the press-and-hold menu.
+        <img src={thumb.url} alt={alt} onError={thumb.broken} draggable={false} />
+      ) : thumb.status === "failed" ? (
+        // Still clickable: the lightbox explains and offers a retry or download.
+        <span className="msg-image-failed">{alt}: preview unavailable</span>
+      ) : (
+        <span className="msg-image-loading" />
+      )}
+    </button>
   );
 }
+
+/** Which of the viewer's buttons, or arrow keys. */
+export type Step = "previous" | "next";
 
 /** How far (px) a swipe must carry the image to close the viewer; a quicker flick (px/ms) does too. */
 const SWIPE_CLOSE = 120;
@@ -842,9 +843,24 @@ export function clampZoom(scale: number, fit: number): number | null {
  * buttons, + and −, ctrl or ⌘ with the scroll wheel, a trackpad pinch), or
  * straight to actual size by clicking it or the size button, and moved
  * around by dragging or scrolling; clicking it again, the size button, or
- * 0 fits it again.
+ * 0 fits it again. With others to go to (`onPrevious`, `onNext`), buttons at
+ * its sides and the left and right arrow keys do. `cameBy`: which of them led here.
  */
-export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string; onClose(): void }) {
+export function Lightbox({
+  mxc,
+  alt,
+  onClose,
+  onPrevious,
+  onNext,
+  cameBy,
+}: {
+  mxc: MediaSource;
+  alt: string;
+  onClose(): void;
+  onPrevious?(): void;
+  onNext?(): void;
+  cameBy?: Step;
+}) {
   const client = useClient();
   const full = useMxcMedia(client, mxc, "image");
   const [download, setDownload] = useState<"idle" | "busy" | "failed">("idle");
@@ -955,10 +971,14 @@ export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string;
       else if ((e.key === "+" || e.key === "=") && zoomable) zoomBy(1);
       else if (e.key === "-") zoomBy(-1);
       else if (e.key === "0") zoomTo(null);
+      // Alt and ⌘ with an arrow go back in the browser.
+      else if (e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
+      else if (e.key === "ArrowLeft") onPrevious?.();
+      else if (e.key === "ArrowRight") onNext?.();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, zoomable, zoomBy, zoomTo]);
+  }, [onClose, onPrevious, onNext, zoomable, zoomBy, zoomTo]);
 
   // Ctrl or ⌘ with the scroll wheel (and a trackpad pinch, which browsers
   // send as one) zooms around the pointer, as does Safari's own pinch
@@ -1191,7 +1211,7 @@ export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string;
                 {download === "busy" ? "Downloading…" : "Download"}
               </button>
             ) : (
-              <button className="btn btn-primary btn-sm" onClick={full.retry} autoFocus>
+              <button className="btn btn-primary btn-sm" onClick={full.retry} autoFocus={!cameBy}>
                 Try again
               </button>
             )}
@@ -1203,6 +1223,28 @@ export function Lightbox({ mxc, alt, onClose }: { mxc: MediaSource; alt: string;
       ) : (
         <span className="msg-image-loading" aria-label="Loading image" />
       )}
+      {(onPrevious || onNext) &&
+        ([
+          ["previous", "Previous image", "(←)", "M14.5 5.5 8 12l6.5 6.5", onPrevious],
+          ["next", "Next image", "(→)", "M9.5 5.5 16 12l-6.5 6.5", onNext],
+        ] as const).map(([step, label, key, path, go]) => (
+          <button
+            key={step}
+            className={`icon-btn lightbox-step ${step}`}
+            // Not disabled at either end: that would take the focus from it.
+            onClick={(e) => {
+              e.stopPropagation();
+              go?.();
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            aria-disabled={!go}
+            autoFocus={step === cameBy}
+            data-tip={`${label} ${key}`}
+            aria-label={label}
+          >
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden><path d={path} fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"/></svg>
+          </button>
+        ))}
     </div>
   );
 }
