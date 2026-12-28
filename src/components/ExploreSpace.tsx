@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { KnownMembership, type Room } from "matrix-js-sdk";
+import type { Room } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
 import { spaceDirectory, type DirectoryRoom } from "../matrix/spaces";
 import { Avatar } from "./Avatar";
+import { JoinListed, useListedJoins } from "./listedJoins";
 
 /**
  * A space's rooms and subspaces, all levels down, including those you
- * aren't in: join them from here, or open those you're in.
+ * aren't in: join (or ask to join) them from here, or open those you're in.
  */
 export function ExploreSpace({ space, onOpen, onClose }: { space: Room; onOpen(roomId: string): void; onClose(): void }) {
   const client = useClient();
@@ -15,9 +16,7 @@ export function ExploreSpace({ space, onOpen, onClose }: { space: Room; onOpen(r
   const [next, setNext] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
-  const [joining, setJoining] = useState<Set<string>>(new Set());
-  const [failed, setFailed] = useState<Map<string, string>>(new Map());
-  const [, bump] = useState(0);
+  const joins = useListedJoins(client);
   // Where each room can be joined through, gathered across pages.
   const routes = useRef(new Map<string, string[]>());
   // Which space's directory this is: an answer for an earlier one is dropped.
@@ -51,11 +50,12 @@ export function ExploreSpace({ space, onOpen, onClose }: { space: Room; onOpen(r
     routes.current = new Map();
     setRooms([]);
     setNext(undefined);
-    setFailed(new Map());
+    joins.forgetFailures();
     void load();
     return () => {
       generation.current++;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- for a new space alone
   }, [load]);
 
   useEffect(() => {
@@ -64,41 +64,13 @@ export function ExploreSpace({ space, onOpen, onClose }: { space: Room; onOpen(r
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  const joined = (id: string) => client.getRoom(id)?.getMyMembership() === KnownMembership.Join;
-
-  async function join(room: DirectoryRoom) {
-    setJoining((s) => new Set(s).add(room.roomId));
-    setFailed((m) => {
-      const n = new Map(m);
-      n.delete(room.roomId);
-      return n;
-    });
-    try {
-      const via = routes.current.get(room.roomId) ?? room.via;
-      await client.joinRoom(room.roomId, via.length ? { viaServers: via } : {});
-      bump((n) => n + 1);
-    } catch (err) {
-      const code = (err as { errcode?: string }).errcode;
-      setFailed((m) =>
-        new Map(m).set(room.roomId, code === "M_FORBIDDEN" ? "This room didn't let you join." : "Couldn't join. Try again."),
-      );
-    } finally {
-      setJoining((s) => {
-        const n = new Set(s);
-        n.delete(room.roomId);
-        return n;
-      });
-    }
-  }
-
   return createPortal(
     <div className="dialog-backdrop" role="dialog" aria-modal="true" aria-label={`Rooms in ${space.name}`} onClick={onClose}>
       <div className="dialog explore" onClick={(e) => e.stopPropagation()}>
         <h2>Rooms in {space.name}</h2>
         <ul className="explore-list">
           {rooms.map((r) => {
-            const inIt = joined(r.roomId);
-            const busy = joining.has(r.roomId);
+            const why = joins.failed(r.roomId);
             return (
               <li key={r.roomId} className="explore-room">
                 <Avatar id={r.roomId} name={r.name} mxc={r.avatarUrl ?? null} size={36} />
@@ -112,13 +84,13 @@ export function ExploreSpace({ space, onOpen, onClose }: { space: Room; onOpen(r
                     {r.members === 1 ? "1 member" : `${r.members} members`}
                     {r.alias ? ` · ${r.alias}` : ""}
                   </span>
-                  {failed.get(r.roomId) && (
+                  {why && (
                     <span className="form-error" role="alert">
-                      {failed.get(r.roomId)}
+                      {why}
                     </span>
                   )}
                 </div>
-                {inIt ? (
+                {joins.step(r) === "in" ? (
                   r.isSpace ? (
                     <span className="muted">Joined</span>
                   ) : (
@@ -127,9 +99,7 @@ export function ExploreSpace({ space, onOpen, onClose }: { space: Room; onOpen(r
                     </button>
                   )
                 ) : (
-                  <button className="btn btn-sm btn-primary" onClick={() => void join(r)} disabled={busy} aria-label={`Join ${r.name}`}>
-                    {busy ? "Joining…" : "Join"}
-                  </button>
+                  <JoinListed room={{ ...r, via: routes.current.get(r.roomId) ?? r.via }} joins={joins} />
                 )}
               </li>
             );

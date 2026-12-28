@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { EventEmitter } from "events";
 import type { MatrixClient } from "matrix-js-sdk";
 import { ClientContext } from "../matrix/hooks";
 import { ExploreDirectory, SEARCH_DELAY_MS } from "./ExploreDirectory";
@@ -15,7 +16,7 @@ afterEach(() => {
 type Page = { chunk: unknown[]; next_batch?: string };
 function setup(answer: (req: { since?: string; filter: { generic_search_term?: string } }) => Promise<Page>) {
   const memberships = new Map<string, string>();
-  const client = {
+  const client = Object.assign(new EventEmitter(), {
     publicRooms: vi.fn(answer),
     getDomain: () => "hs",
     getRoom: (id: string) => (memberships.has(id) ? { getMyMembership: () => memberships.get(id) } : null),
@@ -24,7 +25,7 @@ function setup(answer: (req: { since?: string; filter: { generic_search_term?: s
       return {};
     }),
     knockRoom: vi.fn(async (id: string) => ({ room_id: id })),
-  };
+  });
   const onOpen = vi.fn();
   const onClose = vi.fn();
   render(
@@ -32,7 +33,7 @@ function setup(answer: (req: { since?: string; filter: { generic_search_term?: s
       <ExploreDirectory onOpen={onOpen} onClose={onClose} />
     </ClientContext.Provider>,
   );
-  return { client, onOpen, onClose };
+  return { client, memberships, onOpen, onClose };
 }
 
 const settle = () => act(async () => {});
@@ -96,6 +97,17 @@ describe("exploring public rooms", () => {
     await settle();
     expect(client.knockRoom).toHaveBeenCalled();
     expect(screen.getByRole("status").textContent).toBe("Asked to join");
+  });
+
+  it("joins a room you're invited to, though it takes asking", async () => {
+    const { client, memberships } = setup(async () => ({ chunk: [room("!vip", { join_rule: "knock" })] }));
+    memberships.set("!vip", "invite");
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Join vip" }));
+    await settle();
+    expect(client.joinRoom).toHaveBeenCalledOnce();
+    expect(client.knockRoom).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Open" })).toBeTruthy();
   });
 
   it("says when joining is refused", async () => {

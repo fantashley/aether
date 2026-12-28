@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { KnownMembership } from "matrix-js-sdk";
 import { useClient } from "../matrix/hooks";
-import { joinPublicRoom, searchPublicRooms, type PublicRoom } from "../matrix/directory";
+import { searchPublicRooms, type PublicRoom } from "../matrix/directory";
 import { Avatar } from "./Avatar";
+import { JoinListed, useListedJoins } from "./listedJoins";
 
 /** How long typing pauses before searching. */
 export const SEARCH_DELAY_MS = 300;
@@ -19,10 +19,7 @@ export function ExploreDirectory({ onOpen, onClose }: { onOpen(roomId: string): 
   const [next, setNext] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
-  const [joining, setJoining] = useState<Set<string>>(new Set());
-  const [asked, setAsked] = useState<Set<string>>(new Set());
-  const [failed, setFailed] = useState<Map<string, string>>(new Map());
-  const [, bump] = useState(0);
+  const joins = useListedJoins(client);
   // Each search (and each page of it) is answered only while it's the latest.
   const generation = useRef(0);
   const searched = useRef("");
@@ -82,36 +79,6 @@ export function ExploreDirectory({ onOpen, onClose }: { onOpen(roomId: string): 
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  const membership = (id: string) => client.getRoom(id)?.getMyMembership();
-
-  async function join(room: PublicRoom) {
-    setJoining((s) => new Set(s).add(room.roomId));
-    setFailed((m) => {
-      const n = new Map(m);
-      n.delete(room.roomId);
-      return n;
-    });
-    try {
-      const inNow = await joinPublicRoom(client, room);
-      if (!inNow) setAsked((s) => new Set(s).add(room.roomId));
-      bump((n) => n + 1);
-    } catch (err) {
-      const code = (err as { errcode?: string }).errcode;
-      setFailed((m) =>
-        new Map(m).set(
-          room.roomId,
-          code === "M_FORBIDDEN" ? (room.askToJoin ? "This room didn't let you ask to join." : "This room didn't let you join.") : "Couldn't join. Try again.",
-        ),
-      );
-    } finally {
-      setJoining((s) => {
-        const n = new Set(s);
-        n.delete(room.roomId);
-        return n;
-      });
-    }
-  }
-
   return createPortal(
     <div className="dialog-backdrop" role="dialog" aria-modal="true" aria-label="Explore public rooms" onClick={onClose}>
       <div className="dialog explore" onClick={(e) => e.stopPropagation()}>
@@ -127,9 +94,7 @@ export function ExploreDirectory({ onOpen, onClose }: { onOpen(roomId: string): 
         />
         <ul className="explore-list" aria-busy={loading}>
           {rooms.map((r) => {
-            const m = membership(r.roomId);
-            const busy = joining.has(r.roomId);
-            const waiting = asked.has(r.roomId) || m === KnownMembership.Knock;
+            const why = joins.failed(r.roomId);
             return (
               <li key={r.roomId} className="explore-room">
                 <Avatar id={r.roomId} name={r.name} mxc={r.avatarUrl ?? null} size={36} />
@@ -143,24 +108,18 @@ export function ExploreDirectory({ onOpen, onClose }: { onOpen(roomId: string): 
                     {r.members === 1 ? "1 member" : `${r.members} members`}
                     {r.alias ? ` · ${r.alias}` : ""}
                   </span>
-                  {failed.get(r.roomId) && (
+                  {why && (
                     <span className="form-error" role="alert">
-                      {failed.get(r.roomId)}
+                      {why}
                     </span>
                   )}
                 </div>
-                {m === KnownMembership.Join ? (
+                {joins.step(r) === "in" ? (
                   <button className="btn btn-sm" onClick={() => onOpen(r.roomId)}>
                     Open
                   </button>
-                ) : waiting ? (
-                  <span className="muted" role="status">
-                    Asked to join
-                  </span>
                 ) : (
-                  <button className="btn btn-sm btn-primary" onClick={() => void join(r)} disabled={busy} aria-label={`${r.askToJoin ? "Ask to join" : "Join"} ${r.name}`}>
-                    {busy ? (r.askToJoin ? "Asking…" : "Joining…") : r.askToJoin ? "Ask to join" : "Join"}
-                  </button>
+                  <JoinListed room={r} joins={joins} />
                 )}
               </li>
             );
