@@ -110,6 +110,7 @@ describe("a call", () => {
       await room.addLiveEvents(all.filter((e) => !e.isState() && !("outside" in e.event)), { addToState: false });
       room._unstable_addStickyEvents(all.filter((e) => e.unstableStickyInfo));
       for (const e of all) client.emit(ClientEvent.Event, e);
+      client.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Syncing);
       await new Promise((ok) => setTimeout(ok, 5));
       return FakeNotification.shown.map((x) => x.opts.body);
     };
@@ -628,6 +629,7 @@ describe("once read", () => {
     const reply = new MatrixEvent(raw);
     const thread = w.room.createThread("$root", undefined, [reply], false); // Its root isn't loaded.
     w.client.emit(ClientEvent.Event, reply);
+    w.synced();
     expect(FakeNotification.shown).toHaveLength(1);
     await vi.waitFor(() => expect(paginate).toHaveBeenCalled());
     expect(thread.timeline).toHaveLength(0); // Being loaded: the reply isn't there now.
@@ -649,6 +651,15 @@ describe("once read", () => {
     answer({ displayname: "Bob" });
     await new Promise((ok) => setTimeout(ok, 0));
     expect(FakeNotification.shown).toHaveLength(0);
+    w.stop();
+  });
+
+  it("isn't troubled by a receipt that makes no sense", async () => {
+    const w = await reading();
+    await w.arrive("$1");
+    for (const content of [{ $1: null }, { $1: { "m.read": null } }, { $1: { "m.read": "junk" } }])
+      expect(() => w.client.emit(RoomEvent.Receipt, new MatrixEvent({ type: "m.receipt", room_id: "!r", content } as never), w.room)).not.toThrow();
+    expect(FakeNotification.shown[0].close).not.toHaveBeenCalled();
     w.stop();
   });
 
@@ -734,7 +745,10 @@ describe("thread replies", () => {
         e.threadRootId === "$root" ? { shouldLiveInRoom: false, shouldLiveInThread: true, threadId: "$root" } : { shouldLiveInRoom: true, shouldLiveInThread: false },
     });
     // As sync delivers them.
-    const synced = (e: MatrixEvent) => w.client.emit(ClientEvent.Event, e);
+    const synced = (e: MatrixEvent) => {
+      w.client.emit(ClientEvent.Event, e);
+      w.client.emit(ClientEvent.Sync, w.client.getSyncState()!, SyncState.Syncing);
+    };
     // As the thread's timeline takes them in: including old ones, when the thread is loaded.
     const threadTimeline = { getTimelineSet: () => ({ thread: { id: "$root" } }) };
     const inThread = (e: MatrixEvent) => w.client.emit(RoomEvent.Timeline, e, w.room, false, false, { liveEvent: true, timeline: threadTimeline } as never);
@@ -781,6 +795,22 @@ describe("thread replies", () => {
     w.synced(reply("$c"));
     expect(FakeNotification.shown).toHaveLength(2);
     hide();
+    stop();
+  });
+
+  it.each([
+    ["before", ["Bob: hello", "Bob: in a thread"]],
+    ["after", ["Bob: in a thread", "Bob: hello"]],
+  ])("notify along with a message that came %s them in the same sync, in that order", (when, bodies) => {
+    const w = threaded();
+    const stop = watchNotifications(w.client, { isViewing: () => false, onOpen: () => {} });
+    const message = msg({ id: "$main" });
+    const r = reply("$r");
+    // As the SDK does: the room's timeline takes in its message first, wherever the reply came.
+    w.client.emit(RoomEvent.Timeline, message, w.room, false, false, { liveEvent: true } as never);
+    for (const e of when === "before" ? [message, r] : [r, message]) w.client.emit(ClientEvent.Event, e);
+    w.client.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Syncing);
+    expect(FakeNotification.shown.map((n) => n.opts.body)).toEqual(bodies);
     stop();
   });
 
