@@ -115,6 +115,26 @@ describe("PdfViewer", () => {
     expect(vi.mocked(fetch).mock.calls).toHaveLength(before);
   });
 
+  it("doesn't wait for the extras forever", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      vi.mocked(fetch).mockImplementation(async (to, init) => {
+        if (!String(to).endsWith("extras.bin")) return String(to).startsWith("blob:") ? new Response(new Uint8Array([1, 2, 3])) : new Response("worker code");
+        // Its headers come, and the rest never does.
+        const body = new Promise<ArrayBuffer>((_, reject) => init!.signal!.addEventListener("abort", () => reject(new Error("aborted"))));
+        return { ok: true, arrayBuffer: () => body } as unknown as Response;
+      });
+      const { sent, say } = open();
+      say({ type: "ready" });
+      await act(async () => void (await vi.advanceTimersByTimeAsync(29_000)));
+      expect(sent.mock.calls.map(([m]) => (m as { type: string }).type)).toEqual(["open"]);
+      await act(async () => void (await vi.advanceTimersByTimeAsync(2000)));
+      expect(sent.mock.lastCall![0]).toEqual({ type: "extras", data: null });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("gives up on a frame that doesn't start", () => {
     vi.useFakeTimers();
     try {

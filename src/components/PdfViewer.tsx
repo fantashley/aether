@@ -9,6 +9,8 @@ import { fromFrame, type ToFrame } from "../pdf/protocol";
 const MAX_BYTES = 100 * 1024 * 1024;
 /** How long the frame may take to start, once it has loaded. */
 const START_MS = 3000;
+/** How long the extras may take: pages that need them wait, and those after them too. */
+const EXTRAS_MS = 30_000;
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 
 /**
@@ -82,9 +84,12 @@ export function PdfViewer({ source, name, onClose }: { source: MediaSource; name
       return res.text();
     });
     // The same for every PDF, so that asking for it says nothing of what's in this one.
-    const extras = fetch(extrasUrl)
+    const late = new AbortController();
+    const giveUp = window.setTimeout(() => late.abort(), EXTRAS_MS);
+    const extras = fetch(extrasUrl, { signal: late.signal })
       .then((res) => (res.ok ? res.arrayBuffer() : null))
-      .catch(() => null);
+      .catch(() => null)
+      .finally(() => window.clearTimeout(giveUp));
     Promise.all([mxcBytes(client, opened, MAX_BYTES), worker, isReady]).then(
       async ([pdf, code]) => {
         if (gone) return;
@@ -96,6 +101,7 @@ export function PdfViewer({ source, name, onClose }: { source: MediaSource; name
     );
     return () => {
       gone = true;
+      late.abort();
       window.clearTimeout(starting.current);
       window.removeEventListener("message", onMessage);
     };
