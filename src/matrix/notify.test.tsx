@@ -318,6 +318,28 @@ describe("a call", () => {
     }
   });
 
+  it("rings for two minutes at most, whatever it says", async () => {
+    const long = ring({ lifetime: 3_600_000 });
+    const w = await calling();
+    expect(await w.sync(long)).toHaveLength(1);
+    vi.spyOn(Date, "now").mockReturnValue(NOW + 2 * 60_000);
+    await w.sync(joinCall(ME)); // Too late: you missed it.
+    expect(FakeNotification.shown[0].close).not.toHaveBeenCalled();
+    w.stop();
+    expect(await shows(ring({ lifetime: 3_600_000 }))).toBe(false);
+  });
+
+  it("closes when the caller deletes it", async () => {
+    const w = await calling();
+    const call = new MatrixEvent(ring() as never);
+    expect(await w.sync(call)).toHaveLength(1);
+    const redaction = new MatrixEvent(raw("m.room.redaction", BOB, { redacts: call.getId() }, { redacts: call.getId() }) as never);
+    call.makeRedacted(redaction, w.room);
+    await w.sync(redaction);
+    expect(FakeNotification.shown[0].close).toHaveBeenCalled();
+    w.stop();
+  });
+
   it("doesn't replace a newer message's notification when it's decrypted late", async () => {
     const w = await calling();
     vi.spyOn(w.client, "getPushActionsForEvent").mockReturnValue({ notify: true, tweaks: {} } as never);
