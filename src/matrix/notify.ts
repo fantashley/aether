@@ -112,6 +112,10 @@ export function watchNotifications(
   // messages, may say you've read them: all of it is looked at once it's
   // taken in, in the order it came.
   let unsynced: { event: MatrixEvent; look: () => void }[] = [];
+  let syncing = false;
+  const onceSynced = (event: MatrixEvent, look: () => void) => (syncing ? void unsynced.push({ event, look }) : look());
+  // Those whose place is only their timeline's so far: onSync says the server's.
+  const unplaced = new Set<MatrixEvent>();
   // What's shown, and which message (or invite, or call) each is about.
   const open = new Map<Notification, { event: MatrixEvent; room: Room }>();
   // Encrypted events waiting for a successful decryption, with how to stop waiting.
@@ -210,7 +214,10 @@ export function watchNotifications(
     if (!room || toStart || removed || !data.liveEvent || client.getSyncState() !== SyncState.Syncing) return;
     // A thread's timeline: its replies are seen from sync (onSync).
     if (data.timeline?.getTimelineSet().thread) return;
-    if (!arrival.has(event)) arrival.set(event, ++arrivals);
+    if (!arrival.has(event)) {
+      arrival.set(event, ++arrivals);
+      unplaced.add(event);
+    }
     unsynced.push({ event, look: () => arrived(event, room) });
   };
 
@@ -220,24 +227,25 @@ export function watchNotifications(
     if (client.getSyncState() !== SyncState.Syncing) return;
     const room = client.getRoom(event.getRoomId());
     if (!room) return;
-    // Its place is when it came, not when it's decrypted. This is the order
-    // the server gave: timelines take in a room's messages before its threads'.
-    arrival.set(event, ++arrivals);
-    unsynced.push({ event, look: () => synced(event, room) });
-  };
-  const synced = (event: MatrixEvent, room: Room) => {
+    syncing = true;
+    // At once: a call that rings out before the sync is done would stay as missed.
     void stopRinging(event, room).catch(report);
     if (event.isState()) return;
+    // Its place is when it first came, not when it's decrypted or comes again.
+    // This is the order the server gave: timelines take in a room's messages
+    // before its threads'.
+    if (!arrival.has(event) || unplaced.delete(event)) arrival.set(event, ++arrivals);
     const call = () => {
       void stopRinging(event, room).catch(report);
-      if (isCallNotice(event)) void showCall(event, room).catch(report);
+      if (isCallNotice(event)) onceSynced(event, () => void showCall(event, room).catch(report));
     };
     if (undecrypted(event)) awaitDecryption(event, call, waitingCalls);
     else call();
     if (!threadsOn(client)) return;
     const where = room.eventShouldLiveIn(event);
     if (where.shouldLiveInRoom || !where.threadId) return;
-    arrived(event, room, where.threadId);
+    const { threadId } = where;
+    onceSynced(event, () => arrived(event, room, threadId));
   };
 
   const arrived = (event: MatrixEvent, room: Room, threadId?: string) => {
@@ -343,7 +351,15 @@ export function watchNotifications(
     if (state !== SyncState.Syncing) return;
     const brought = unsynced.sort((a, b) => arrival.get(a.event)! - arrival.get(b.event)!);
     unsynced = [];
-    for (const { look } of brought) look();
+    unplaced.clear();
+    syncing = false;
+    for (const { look } of brought) {
+      try {
+        look();
+      } catch (err) {
+        report(err);
+      }
+    }
     const ids = [...invited];
     invited.clear();
     for (const id of ids) {
@@ -388,6 +404,7 @@ export function watchNotifications(
   return () => {
     stopped = true;
     unsynced = [];
+    unplaced.clear();
     stopTaps();
     client.off(RoomEvent.Timeline, onTimeline);
     client.off(RoomEvent.Receipt, onReceipt);

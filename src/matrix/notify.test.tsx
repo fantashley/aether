@@ -334,6 +334,33 @@ describe("a call", () => {
     w.stop();
   });
 
+  it("nor when it comes again before it's decrypted, as sticky events do", async () => {
+    const w = await calling();
+    vi.spyOn(w.client, "getPushActionsForEvent").mockReturnValue({ notify: true, tweaks: {} } as never);
+    const call = sealed(w, ring({ [STICKY]: SLOT }, sticky), { outside: true });
+    await w.sync(call.event);
+    const message = new MatrixEvent(raw("m.room.message", BOB, { msgtype: "m.text", body: "hi" }) as never);
+    w.client.emit(RoomEvent.Timeline, message, w.room, false, false, { liveEvent: true } as never);
+    await w.sync();
+    expect(bodies()).toEqual(["Bob: hi"]);
+    await w.sync(call.event);
+    call.read();
+    await tick(120);
+    expect(bodies()).toEqual(["Bob: hi"]);
+    w.stop();
+  });
+
+  it("closes once answered, though the sync that says so isn't done", async () => {
+    const w = await calling();
+    expect(await w.sync(ring())).toHaveLength(1);
+    const answer = new MatrixEvent(joinCall(ME) as never);
+    w.room.currentState.setStateEvents([answer]);
+    w.client.emit(ClientEvent.Event, answer); // Other rooms' events are still to come.
+    await tick();
+    expect(FakeNotification.shown[0].close).toHaveBeenCalled();
+    w.stop();
+  });
+
   it("not while you're looking at the room", async () => {
     const w = await calling();
     w.viewing.now = true;
