@@ -43,8 +43,12 @@ export function versionsIn(text: string, patterns: RegExp[]): (string | undefine
   return patterns.map((p) => p.exec(text)?.[2]);
 }
 
+/** Refuses a file that a version isn't found in, rather than leave it behind. */
 export function withVersion(text: string, patterns: RegExp[], version: string): string {
-  return patterns.reduce((t, p) => t.replace(p, (_, before: string, _old, after: string) => before + version + after), text);
+  return patterns.reduce((t, p) => {
+    if (!p.test(t)) throw new Error(`No version found by ${p}`);
+    return t.replace(p, (_, before: string, _old, after: string) => before + version + after);
+  }, text);
 }
 
 /** The next version. Only three plain numbers: Apple takes nothing else. */
@@ -103,6 +107,16 @@ export function broughtNotes(commits: string[], changelogAt: (commit: string) =>
   return found;
 }
 
+/** The refs that say what a version's tag is on. An annotated tag is an object of its own, and its commit is the second. */
+const tagRefs = (version: string) => [`refs/tags/v${version}`, `refs/tags/v${version}^{}`];
+
+/** The commit a version's tag is on, from what `git ls-remote` says of its `tagRefs`. */
+export function taggedCommit(refs: string, version: string): string | undefined {
+  const commits = new Map(refs.split("\n").map((line) => line.split("\t").reverse() as [string, string]));
+  const [tag, commit] = tagRefs(version);
+  return commits.get(commit) ?? commits.get(tag);
+}
+
 /** What's wrong with the files as they are, if anything. */
 export function problems(read: (file: string) => string): string[] {
   const version = versionsIn(read(PACKAGE.file), PACKAGE.patterns)[0] ?? "";
@@ -125,8 +139,11 @@ function start(to: string) {
   const current = versionsIn(read(PACKAGE.file), PACKAGE.patterns)[0]!;
   const version = nextVersion(current, to);
   // Asked of GitHub: a fetch doesn't always bring tags.
-  const released = run("git", ["ls-remote", "origin", `refs/tags/v${current}`]).split(/\s/)[0];
+  const tags = run("git", ["ls-remote", "origin", ...tagRefs(current), ...tagRefs(version)]);
+  const released = taggedCommit(tags, current);
   if (!released) throw new Error(`${current} hasn't been released yet, so there's nothing to follow it. Merge it to main first.`);
+  // CI takes a version that has a tag for one it has released, and would publish nothing.
+  if (taggedCommit(tags, version)) throw new Error(`v${version} is already a tag on GitHub, so it can't be released again. Pick a later version.`);
   // Only the commits that changed the changelog: the notes came in with one of them.
   const changelogs = run("git", ["log", "--first-parent", "--format=%H", released, "--", "CHANGELOG.md"]).trim().split("\n");
   const since = broughtNotes(changelogs, (commit) => run("git", ["show", `${commit}:CHANGELOG.md`]), current);
@@ -137,7 +154,15 @@ function start(to: string) {
   });
   if (!commits.length) throw new Error(`Nothing has been merged since ${current}`);
 
-  for (const { file, patterns } of [PACKAGE, ...COPIES]) write(file, withVersion(read(file), patterns, version));
+  // All of them before any is written: one that can't be changed leaves the rest as they were.
+  const changed = [PACKAGE, ...COPIES].map(({ file, patterns }) => {
+    try {
+      return { file, text: withVersion(read(file), patterns, version) };
+    } catch (err) {
+      throw new Error(`Couldn't change the version in ${file}: ${(err as Error).message}`);
+    }
+  });
+  for (const { file, text } of changed) write(file, text);
   write("CHANGELOG.md", withNotes(read("CHANGELOG.md"), version, new Date().toLocaleDateString("sv-SE"), `${DRAFT}\n\n${draftNotes(commits)}`));
   console.log(`${current} → ${version}. Its notes are drafted at the top of CHANGELOG.md: edit them, then open a pull request.`);
 

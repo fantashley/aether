@@ -31,6 +31,10 @@ async function main() {
   if (process.platform !== "darwin") throw new Error("Building for iOS needs a Mac.");
   if (git("rev-parse", "--is-shallow-repository") === "true") throw new Error("This clone is missing history, which the build number is counted from.");
 
+  // Before the build, which takes minutes. With neither, it's uploaded by hand.
+  const { APPLE_API_KEY_ID: key, APPLE_API_ISSUER_ID: issuer } = process.env;
+  if (!key !== !issuer) throw new Error(`${key ? "APPLE_API_ISSUER_ID" : "APPLE_API_KEY_ID"} isn't set. Uploading needs both it and ${key ? "APPLE_API_KEY_ID" : "APPLE_API_ISSUER_ID"}: set both, or neither to upload with Transporter.`);
+
   // Apple refuses a build number no higher than the last for the same version. The number of
   // commits goes up with every merge, and says which code a build came from. Tauri's own
   // --build-number adds a fourth part to the version, and Apple allows three.
@@ -49,7 +53,6 @@ async function main() {
     writeFileSync(INFO, info);
   }
 
-  const { APPLE_API_KEY_ID: key, APPLE_API_ISSUER_ID: issuer } = process.env;
   if (!key || !issuer) {
     console.log(`Built ${IPA}\nTo upload it, open it in Transporter (from the Mac App Store).`);
     return;
