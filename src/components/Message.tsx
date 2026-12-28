@@ -50,6 +50,7 @@ import { usePinsHere } from "../matrix/pins";
 import { isPollStart } from "../matrix/polls";
 import { PollBody } from "./PollBody";
 import { OpenImage } from "./openImage";
+import { PdfViewer } from "./PdfViewer";
 
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "😮", "🙏"];
 
@@ -1257,13 +1258,13 @@ function hasStill(content: Record<string, unknown>): boolean {
   return video && (typeof info.thumbnail_url === "string" || !!info.thumbnail_file);
 }
 
-function PlayableBody({ room, event, content }: { room: Room; event: MatrixEvent; content: Record<string, unknown> }) {
+export function PlayableBody({ room, event, content }: { room: Room; event: MatrixEvent; content: Record<string, unknown> }) {
   const shows = useMediaShows(useClient(), room, event.getId());
   const info = infoOf(content);
   const source = originalOf(content);
   // Aether used to send these as plain files.
   const kind = content.msgtype === MsgType.Video ? "video" : content.msgtype === MsgType.Audio ? "audio" : mediaKindOf(info.mimetype);
-  const file = <FileBody content={content} />;
+  const file = source && content.msgtype === MsgType.File && isPdf(content) ? <PdfBody content={content} source={source} /> : <FileBody content={content} />;
   if (!kind || !source) return file;
   if (isVoice(content)) return <VoiceBody source={source} {...voiceDetails(content)} download={(compact) => <FileBody content={content} compact={compact} />} />;
   // Hidden, a video is without its still: Play is the way to see it.
@@ -1290,7 +1291,34 @@ function sizeOf(info: Record<string, unknown>): string {
   return ` (${(bytes / 1024 / 1024).toFixed(bytes > 10_485_760 ? 0 : 1)} MB)`;
 }
 
-/** `compact`: an icon alone, beside a voice message. */
+/** Whether it says it's a PDF: by its type, or by its name if the sender's app didn't know the type. */
+function isPdf(content: Record<string, unknown>): boolean {
+  const type = text(infoOf(content).mimetype).split(";")[0].trim().toLowerCase();
+  return type === "application/pdf" || ((!type || type === "application/octet-stream") && /\.pdf$/i.test(text(content.filename) || text(content.body)));
+}
+
+/** A PDF, to read here or download. */
+function PdfBody({ content, source }: { content: Record<string, unknown>; source: MediaSource }) {
+  const [open, setOpen] = useState(false);
+  const name = text(content.body, "file.pdf");
+  return (
+    <div className="msg-pdf">
+      <button type="button" className="msg-file" onClick={() => setOpen(true)}>
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden><path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 16.5h6" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" strokeLinecap="round"/></svg>
+        <span>
+          <strong>{name}</strong>
+          <small>{`Open PDF${sizeOf(infoOf(content))}`}</small>
+        </span>
+      </button>
+      <FileBody content={content} compact />
+      {open && (
+        <PdfViewer source={source} name={name} onClose={() => setOpen(false)} />
+      )}
+    </div>
+  );
+}
+
+/** `compact`: an icon alone, beside a voice message or a PDF. */
 function FileBody({ content, compact = false }: { content: Record<string, unknown>; compact?: boolean }) {
   const client = useClient();
   const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
