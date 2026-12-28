@@ -35,6 +35,7 @@
               ./tsconfig.json
               ./vite.config.ts
               ./elementCall.ts
+              ./pdfFrame.ts
               ./public
               ./src
             ];
@@ -42,7 +43,7 @@
 
           # Regenerate after any change to package-lock.json:
           #   nix run nixpkgs#prefetch-npm-deps -- package-lock.json
-          npmDepsHash = "sha256-NXXOAcIeoGYQL8fuc/dSRjvO3Al02pFIbeoef8HIiMM=";
+          npmDepsHash = "sha256-ydqOV3hOWpEh6emSzDHvLhBRxkgw9OEcVKD1l7S6MnU=";
           nodejs = pkgs.nodejs_26;
 
           # `npm run build` typechecks and bundles; the tests run as the check phase.

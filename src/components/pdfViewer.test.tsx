@@ -1,0 +1,111 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { MatrixClient } from "matrix-js-sdk";
+import { ClientContext } from "../matrix/hooks";
+import { fromFrame } from "../pdf/protocol";
+import { PdfViewer } from "./PdfViewer";
+
+let served: () => Response;
+const asked: string[] = [];
+
+beforeEach(() => {
+  asked.length = 0;
+  served = () => new Response(new Uint8Array([1, 2, 3]));
+  const blobs = new Map<string, Blob>();
+  vi.spyOn(URL, "createObjectURL").mockImplementation((b) => {
+    const url = `blob:${blobs.size}`;
+    blobs.set(url, b as Blob);
+    return url;
+  });
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (to) => (String(to).startsWith("blob:") ? new Response(new Uint8Array([1, 2, 3])) : new Response("worker code")));
+});
+afterEach(cleanup);
+
+function open() {
+  const client = {
+    mxcUrlToHttp: (mxc: string) => `https://hs/${mxc.slice(6)}`,
+    http: { authedFetch: async (url: string) => (asked.push(url), served()) },
+  } as unknown as MatrixClient;
+  const onClose = vi.fn();
+  render(
+    <ClientContext.Provider value={client}>
+      <PdfViewer source="mxc://hs/doc" name="report.pdf" onClose={onClose} />
+    </ClientContext.Provider>,
+  );
+  const frame = () => document.querySelector("iframe")!;
+  const sent = vi.spyOn(frame().contentWindow!, "postMessage").mockImplementation(() => {});
+  const say = (data: unknown, source: unknown = frame().contentWindow) => act(() => void window.dispatchEvent(new MessageEvent("message", { data, source: source as Window })));
+  return { onClose, frame, sent, say };
+}
+
+describe("PdfViewer", () => {
+  it("keeps the PDF in a frame without an origin or a network", () => {
+    const { frame } = open();
+    expect(frame().getAttribute("sandbox")).toBe("allow-scripts");
+    const page = frame().getAttribute("srcdoc")!;
+    expect(page).toContain("default-src 'none'");
+    expect(page).not.toContain("connect-src");
+    expect(page).not.toContain("report");
+  });
+
+  it("hands over the PDF once the frame is ready, and shows where you are", async () => {
+    const { sent, say } = open();
+    await waitFor(() => expect(asked).toEqual(["https://hs/hs/doc"]));
+    expect(sent).not.toHaveBeenCalled();
+    say({ type: "ready" });
+    await waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
+    const [message] = sent.mock.calls[0] as unknown as [{ type: string; pdf: ArrayBuffer; worker: string }];
+    expect(message).toMatchObject({ type: "open", worker: "worker code" });
+    expect(message.pdf.byteLength).toBe(3);
+    say({ type: "opened", pages: 12 });
+    say({ type: "page", page: 5 });
+    expect(screen.getByText("5 / 12")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    expect(sent.mock.lastCall![0]).toEqual({ type: "zoom", zoom: 1.25 });
+  });
+
+  it("listens to its own frame only", () => {
+    const { onClose, say } = open();
+    say({ type: "opened", pages: 3 }, window);
+    say({ type: "close" }, window);
+    expect(screen.queryByText("1 / 3")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    say({ type: "close" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes with Escape", () => {
+    const { onClose } = open();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("says why it can't show one, and still offers the download", () => {
+    const { say } = open();
+    say({ type: "failed", why: "password" });
+    expect(screen.getByRole("alert").textContent).toContain("password");
+    expect(screen.getByRole("button", { name: "Download" })).toBeTruthy();
+  });
+
+  it("doesn't load one that's too large, encrypted or not", async () => {
+    served = () => new Response(new Uint8Array(1), { headers: { "Content-Length": String(200 * 1024 * 1024) } });
+    open();
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("too large"));
+  });
+
+  it("tries again after a failed load", async () => {
+    served = () => new Response("", { status: 500 });
+    open();
+    const again = await screen.findByRole("button", { name: "Try again" });
+    fireEvent.click(again);
+    await waitFor(() => expect(asked).toHaveLength(2));
+  });
+});
+
+describe("fromFrame", () => {
+  it("takes only what makes sense", () => {
+    for (const junk of [null, "ready", {}, { type: "opened" }, { type: "opened", pages: 0 }, { type: "page", page: "1" }, { type: "page", page: 1.5 }, { type: "other" }]) expect(fromFrame(junk)).toBeNull();
+    expect(fromFrame({ type: "failed", why: "<b>" })).toEqual({ type: "failed", why: "damaged" });
+  });
+});

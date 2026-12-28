@@ -260,7 +260,8 @@ class MediaStore {
       if (this.disposed) throw new Error("media cache disposed");
       blob = new Blob([plain], { type: encrypted.mimetype ?? "" });
     } else {
-      blob = await res.blob();
+      // (A picture's limit is for encrypted ones: of others, the server gives a thumbnail.)
+      blob = kind === "download" && maxBytes !== undefined ? new Blob([await readLimited(res, maxBytes)]) : await res.blob();
     }
     if (safe) {
       const type = blob.type.split(";")[0].trim().toLowerCase();
@@ -390,6 +391,19 @@ export async function downloadMxc(client: MatrixClient, source: unknown, filenam
     a.remove();
   } finally {
     // The blob stays until the idle timeout, long after the download has started.
+    release();
+  }
+}
+
+/** What's in an original attachment, decrypted: a copy, to hand over. Rejects with MediaTooLargeError beyond `maxBytes`. */
+export async function mxcBytes(client: MatrixClient, source: MediaSource, maxBytes: number): Promise<ArrayBuffer> {
+  const httpUrl = sourceUrl(client, source);
+  const store = storeFor(client);
+  if (!httpUrl || store.disposed) throw new Error("This file can't be loaded.");
+  const { promise, release } = store.acquire(httpUrl, "download", asSource(source) ?? undefined, maxBytes);
+  try {
+    return await (await fetch(await promise)).arrayBuffer();
+  } finally {
     release();
   }
 }
