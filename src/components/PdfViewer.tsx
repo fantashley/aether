@@ -1,22 +1,25 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { frameUrl, workerUrl } from "virtual:pdf-frame";
+import { extrasUrl, frameUrl, workerUrl } from "virtual:pdf-frame";
 import { useClient } from "../matrix/hooks";
 import { downloadMxc, MediaTooLargeError, mxcBytes, type MediaSource } from "../matrix/media";
 import { fromFrame, type ToFrame } from "../pdf/protocol";
 
 /** The largest PDF opened here: it's in memory twice over while it's read. */
 const MAX_BYTES = 100 * 1024 * 1024;
+/** How long the frame may take to start, once it has loaded. */
+const START_MS = 3000;
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 
 /**
  * The frame's page. A PDF is someone else's, and reading one is complicated,
  * so PDF.js runs where a flaw in it would reach nothing: sandboxed without an
- * origin, so without Aether's page and storage, and without a network.
+ * origin, so without Aether's page and storage, and without a network. (Its
+ * own policy can't keep it from going elsewhere: index.html's does.)
  */
 function framePage(): string {
   const script = new URL(frameUrl, location.href).href;
-  const policy = `default-src 'none'; script-src ${script} blob: 'wasm-unsafe-eval'; worker-src blob:; style-src 'unsafe-inline'; img-src blob: data:; font-src blob: data:`;
+  const policy = `default-src 'none'; script-src ${script} blob: 'wasm-unsafe-eval'; worker-src blob:; style-src 'unsafe-inline'; img-src blob: data:; font-src blob: data:; webrtc 'block'`;
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><style>
 html { background: #3a3a3e; }
 body { margin: 0; padding: 12px; box-sizing: border-box; width: max-content; min-width: 100%; }
@@ -30,6 +33,7 @@ const FAILURES = {
   damaged: "This PDF can't be shown here. You can download it.",
   large: "This PDF is too large to show here. You can download it.",
   load: "Couldn't load this PDF.",
+  start: "Couldn't load this PDF.",
 };
 
 /** A PDF from a message, to read here. */
@@ -44,6 +48,8 @@ export function PdfViewer({ source, name, onClose }: { source: MediaSource; name
   const [zoom, setZoom] = useState(1);
   const [download, setDownload] = useState<"idle" | "busy" | "failed">("idle");
   const tell = (m: ToFrame, transfer: Transferable[] = []) => frame.current?.contentWindow?.postMessage(m, "*", transfer);
+  const started = useRef(false);
+  const starting = useRef<number | undefined>(undefined);
   const close = useRef(onClose);
   close.current = onClose;
   // The PDF as it was opened: an edit that puts another in the message doesn't swap it.
@@ -51,16 +57,27 @@ export function PdfViewer({ source, name, onClose }: { source: MediaSource; name
 
   useEffect(() => {
     let gone = false;
+    started.current = false;
     let ready!: () => void;
     const isReady = new Promise<void>((resolve) => (ready = resolve));
     const onMessage = (e: MessageEvent) => {
       if (!frame.current || e.source !== frame.current.contentWindow) return;
       const m = fromFrame(e.data);
-      if (m?.type === "ready") ready();
+      if (m?.type === "ready") {
+        started.current = true;
+        ready();
+      } else if (m?.type === "need") void give(m.file);
       else if (m?.type === "opened") setPages(m.pages);
       else if (m?.type === "page") setAt(m.page);
       else if (m?.type === "failed") setFailure(m.why);
       else if (m?.type === "close") close.current();
+    };
+    const give = async (file: string) => {
+      const data = await fetch(extrasUrl + file).then(
+        (res) => (res.ok ? res.arrayBuffer() : null),
+        () => null,
+      );
+      if (!gone) tell({ type: "file", file, data }, data ? [data] : []);
     };
     window.addEventListener("message", onMessage);
     const worker = fetch(workerUrl).then((res) => {
@@ -73,6 +90,7 @@ export function PdfViewer({ source, name, onClose }: { source: MediaSource; name
     );
     return () => {
       gone = true;
+      window.clearTimeout(starting.current);
       window.removeEventListener("message", onMessage);
     };
   }, [client, opened, attempt]);
@@ -139,12 +157,14 @@ export function PdfViewer({ source, name, onClose }: { source: MediaSource; name
       {failure ? (
         <div className="pdf-note" role="alert">
           <p>{FAILURES[failure]}</p>
-          {failure === "load" && (
+          {(failure === "load" || failure === "start") && (
             <button
               type="button"
               className="btn btn-primary btn-sm"
               onClick={() => {
                 setFailure(null);
+                setPages(0);
+                setAt(1);
                 setAttempt((n) => n + 1);
               }}
             >
@@ -159,7 +179,10 @@ export function PdfViewer({ source, name, onClose }: { source: MediaSource; name
               Loading…
             </p>
           )}
-          <iframe key={attempt} ref={frame} title={name} sandbox="allow-scripts" srcDoc={page} data-ready={pages > 0} />
+          <iframe key={attempt} ref={frame} title={name} sandbox="allow-scripts" srcDoc={page} data-ready={pages > 0} onLoad={() => {
+            window.clearTimeout(starting.current);
+            starting.current = window.setTimeout(() => !started.current && setFailure("start"), START_MS);
+          }} />
         </>
       )}
     </div>,

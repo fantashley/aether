@@ -2,6 +2,9 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <!-- Only Aether's own pages in frames: the one that shows a PDF (PdfViewer.tsx)
+         could otherwise send what it reads elsewhere, by going there. -->
+    <meta http-equiv="Content-Security-Policy" content="frame-src 'self'" />
     <link rel="icon" type="image/svg+xml" href="/aether.svg" />
     <!-- Installable: Safari's Add to Dock, Chrome and Edge's Install. -->
     <link rel="manifest" href="/manifest.webmanifest" />

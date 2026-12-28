@@ -1,5 +1,5 @@
 import { confirmAction } from "../native";
-import { lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { ReadReceipts } from "./ReadReceipts";
 import type { Reader } from "../matrix/receipts";
 import { EmojiPicker } from "./EmojiPicker";
@@ -50,6 +50,7 @@ import { usePinsHere } from "../matrix/pins";
 import { isPollStart } from "../matrix/polls";
 import { PollBody } from "./PollBody";
 import { OpenImage } from "./openImage";
+import { PdfViewer } from "./PdfViewer";
 
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "😮", "🙏"];
 
@@ -1290,9 +1291,6 @@ function sizeOf(info: Record<string, unknown>): string {
   return ` (${(bytes / 1024 / 1024).toFixed(bytes > 10_485_760 ? 0 : 1)} MB)`;
 }
 
-/** Loaded once a PDF is opened. */
-const PdfViewer = lazy(() => import("./PdfViewer").then((m) => ({ default: m.PdfViewer })));
-
 /** Whether it says it's a PDF: by its type, or by its name if the sender's app didn't know the type. */
 function isPdf(content: Record<string, unknown>): boolean {
   const type = text(infoOf(content).mimetype).split(";")[0].trim().toLowerCase();
@@ -1314,9 +1312,7 @@ function PdfBody({ content, source }: { content: Record<string, unknown>; source
       </button>
       <FileBody content={content} compact />
       {open && (
-        <Suspense fallback={null}>
-          <PdfViewer source={source} name={name} onClose={() => setOpen(false)} />
-        </Suspense>
+        <PdfViewer source={source} name={name} onClose={() => setOpen(false)} />
       )}
     </div>
   );

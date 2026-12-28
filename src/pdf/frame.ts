@@ -1,17 +1,28 @@
 // Runs in the frame that shows a PDF, apart from Aether: without an origin,
 // storage or network (see PdfViewer). It draws the pages near what's on
 // screen, and lets go of the others.
-import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy, type RenderTask } from "pdfjs-dist/build/pdf.min.mjs";
+import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy, type RenderTask } from "pdfjs-dist/legacy/build/pdf.min.mjs";
 import type { FromFrame, ToFrame } from "./protocol";
 
 const tell = (m: FromFrame) => parent.postMessage(m, "*");
 const GAP = 12;
-/** The most pixels a page is drawn with: more, and phones refuse or run out of memory. */
+/** The most pixels a page is drawn with (more, and phones refuse), and all those drawn at once together. */
 const MAX_PIXELS = 12_000_000;
+const MAX_ALL = 48_000_000;
 
+interface Page {
+  box: HTMLElement;
+  width: number;
+  height: number;
+  near: boolean;
+  task?: RenderTask;
+  canvas?: HTMLCanvasElement;
+  /** The width it was last drawn for, or is being. */
+  drawn?: number;
+}
 let pdf: PDFDocumentProxy | null = null;
 let zoom = 1;
-const pages: { box: HTMLElement; width: number; height: number; near: boolean; task?: RenderTask; drawn?: number }[] = [];
+const pages: Page[] = [];
 
 function layOut() {
   const room = Math.max(100, document.documentElement.clientWidth - 2 * GAP);
@@ -22,27 +33,53 @@ function layOut() {
   }
 }
 
+/** Without its size, a canvas keeps its memory until it's collected, which can be late. */
+function letGo(canvas?: HTMLCanvasElement) {
+  if (canvas) canvas.width = canvas.height = 0;
+}
+
 async function draw(n: number) {
   const p = pages[n];
   const width = p.box.clientWidth;
   if (!pdf || !p.near || p.drawn === width) return;
   p.task?.cancel();
   p.drawn = width;
+  const wanted = () => p.near && p.drawn === width;
+  const page = await pdf.getPage(n + 1).catch(() => null);
+  if (!wanted()) return;
+  const canvas = document.createElement("canvas");
+  let task: RenderTask | undefined;
   try {
-    const page = await pdf.getPage(n + 1);
-    if (!p.near || p.drawn !== width) return;
+    if (!page) throw new Error("damaged");
     const base = page.getViewport({ scale: 1 });
-    const most = Math.sqrt(MAX_PIXELS / (base.width * base.height));
+    const share = Math.min(MAX_PIXELS, MAX_ALL / Math.max(1, pages.filter((x) => x.near).length));
+    const most = Math.sqrt(share / (base.width * base.height));
     const viewport = page.getViewport({ scale: Math.min(most, (width / base.width) * Math.min(devicePixelRatio, 3)) });
-    const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.floor(viewport.width));
     canvas.height = Math.max(1, Math.floor(viewport.height));
-    p.task = page.render({ canvas, viewport });
-    await p.task.promise;
-    if (p.near && p.drawn === width) p.box.replaceChildren(canvas);
+    p.task = task = page.render({ canvas, viewport });
+    await task.promise;
+    if (!wanted() || p.task !== task) throw new Error("not wanted any more");
+    const before = p.canvas;
+    p.box.replaceChildren((p.canvas = canvas));
+    letGo(before);
   } catch {
-    // Canceled for another size, or a page that's damaged: it stays blank.
+    letGo(canvas);
+    // (Not one that was canceled, for another size or because it's out of sight.)
+    if (wanted() && (!task || p.task === task)) p.box.replaceChildren("This page can't be shown.");
+  } finally {
+    // It holds on to the canvas, and the page to what it drew with.
+    if (p.task === task) p.task = undefined;
+    if (!p.task) page?.cleanup();
   }
+}
+
+function drop(p: Page) {
+  p.task?.cancel();
+  p.drawn = undefined;
+  p.box.replaceChildren();
+  letGo(p.canvas);
+  p.canvas = undefined;
 }
 
 const near = new IntersectionObserver(
@@ -53,41 +90,81 @@ const near = new IntersectionObserver(
       const p = pages[n];
       p.near = isIntersecting;
       if (isIntersecting) void draw(n);
-      else {
-        p.task?.cancel();
-        p.drawn = undefined;
-        p.box.replaceChildren();
-      }
+      else drop(p);
     }
   },
   { rootMargin: "100% 0px" },
 );
 
-let at = 0;
-function sayPage() {
+/** The page in the middle of the screen. */
+function middlePage(): number {
   const middle = innerHeight / 2;
   const n = pages.findIndex((p) => p.box.getBoundingClientRect().bottom + GAP > middle);
-  const page = (n < 0 ? pages.length - 1 : n) + 1;
+  return n < 0 ? pages.length - 1 : n;
+}
+
+let at = 0;
+function sayPage() {
+  const page = middlePage() + 1;
   if (page && page !== at) tell({ type: "page", page: (at = page) });
 }
 
-/** Lay the pages out again, keeping the same place in the document in the middle. */
+/** Lay the pages out again, keeping what's in the middle of the screen there. */
 let redraw: number | undefined;
 function again() {
+  const p = pages[middlePage()];
+  if (!p) return;
   const root = document.documentElement;
-  const x = (root.scrollLeft + root.clientWidth / 2) / root.scrollWidth;
-  const y = (root.scrollTop + root.clientHeight / 2) / root.scrollHeight;
+  const old = p.box.getBoundingClientRect();
+  const x = (root.clientWidth / 2 - old.left) / old.width;
+  const y = (innerHeight / 2 - old.top) / old.height;
   layOut();
-  root.scrollTo(x * root.scrollWidth - root.clientWidth / 2, y * root.scrollHeight - root.clientHeight / 2);
+  const now = p.box.getBoundingClientRect();
+  scrollBy(now.left + x * now.width - root.clientWidth / 2, now.top + y * now.height - innerHeight / 2);
   clearTimeout(redraw);
   redraw = window.setTimeout(() => pages.forEach((_, n) => void draw(n)), 150);
 }
 
+/** PDF.js's own files that this PDF needs, asked of Aether. */
+const asked = new Map<string, { got: Promise<ArrayBuffer | null>; give(data: ArrayBuffer | null): void }>();
+const FOLDERS: Record<string, string> = { cMapUrl: "cmaps/", standardFontDataUrl: "standard_fonts/", wasmUrl: "wasm/" };
+class FromAether {
+  async fetch({ kind, filename }: { kind: string; filename: string }): Promise<Uint8Array> {
+    const file = `${FOLDERS[kind]}${filename}`;
+    let ask = asked.get(file);
+    if (!ask) {
+      let give!: (data: ArrayBuffer | null) => void;
+      const got = new Promise<ArrayBuffer | null>((resolve) => (give = resolve));
+      asked.set(file, (ask = { got, give }));
+      tell({ type: "need", file });
+      setTimeout(() => give(null), 20_000);
+    }
+    const data = await ask.got;
+    if (!data) throw new Error(`no ${file}`);
+    return new Uint8Array(data.slice(0));
+  }
+}
+
 async function open(data: ArrayBuffer, worker: string) {
-  const address = URL.createObjectURL(new Blob([worker], { type: "text/javascript" }));
-  GlobalWorkerOptions.workerPort = new Worker(address);
   try {
-    pdf = await getDocument({ data, enableXfa: false, stopAtErrors: false }).promise;
+    const running = new Worker(URL.createObjectURL(new Blob([worker], { type: "text/javascript" })));
+    running.addEventListener("error", () => !pages.length && tell({ type: "failed", why: "start" }));
+    GlobalWorkerOptions.workerPort = running;
+  } catch {
+    return tell({ type: "failed", why: "start" });
+  }
+  try {
+    pdf = await getDocument({
+      data,
+      enableXfa: false,
+      stopAtErrors: false,
+      useWorkerFetch: false,
+      BinaryDataFactory: FromAether,
+      cMapPacked: true,
+      cMapUrl: FOLDERS.cMapUrl,
+      standardFontDataUrl: FOLDERS.standardFontDataUrl,
+      wasmUrl: FOLDERS.wasmUrl,
+    }).promise;
     const first = (await pdf.getPage(1)).getViewport({ scale: 1 });
     for (let n = 1; n <= pdf.numPages; n++) {
       const box = document.createElement("div");
@@ -102,12 +179,19 @@ async function open(data: ArrayBuffer, worker: string) {
     sayPage();
     for (const p of pages) near.observe(p.box);
     // Most have pages of one size. For the others, put each right as it's known.
+    // (A batch at a time: laying out a long one takes a while.)
+    let wrong = false;
     for (let n = 2; n <= pdf.numPages; n++) {
       const v = (await pdf.getPage(n)).getViewport({ scale: 1 });
       const p = pages[n - 1];
-      if (v.width === p.width && v.height === p.height) continue;
-      Object.assign(p, { width: v.width, height: v.height, drawn: undefined });
-      again();
+      if (v.width !== p.width || v.height !== p.height) {
+        Object.assign(p, { width: v.width, height: v.height, drawn: undefined });
+        wrong = true;
+      }
+      if (wrong && (n % 50 === 0 || n === pdf.numPages)) {
+        again();
+        wrong = false;
+      }
     }
   } catch (e) {
     if (!pages.length) tell({ type: "failed", why: (e as Error)?.name === "PasswordException" ? "password" : "damaged" });
@@ -123,6 +207,8 @@ addEventListener("message", (e: MessageEvent<ToFrame>) => {
   } else if (e.data.type === "zoom") {
     zoom = e.data.zoom;
     again();
+  } else if (e.data.type === "file") {
+    asked.get(e.data.file)?.give(e.data.data);
   }
 });
 addEventListener("scroll", sayPage, { passive: true });

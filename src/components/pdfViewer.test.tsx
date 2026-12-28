@@ -4,6 +4,7 @@ import type { MatrixClient } from "matrix-js-sdk";
 import { ClientContext } from "../matrix/hooks";
 import { fromFrame } from "../pdf/protocol";
 import { PdfViewer } from "./PdfViewer";
+import index from "../../index.html?raw";
 
 let served: () => Response;
 const asked: string[] = [];
@@ -75,6 +76,10 @@ describe("PdfViewer", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("can't go elsewhere with what it reads", () => {
+    expect(index).toMatch(/http-equiv="Content-Security-Policy" content="frame-src 'self'"/);
+  });
+
   it("closes with Escape", () => {
     const { onClose } = open();
     fireEvent.keyDown(document.body, { key: "Escape" });
@@ -92,6 +97,28 @@ describe("PdfViewer", () => {
     served = () => new Response(new Uint8Array(1), { headers: { "Content-Length": String(200 * 1024 * 1024) } });
     open();
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("too large"));
+  });
+
+  it("fetches PDF.js's own files for the frame, and nothing else", async () => {
+    const { sent, say } = open();
+    say({ type: "need", file: "cmaps/UniGB-UCS2-H.bcmap" });
+    await waitFor(() => expect(sent.mock.lastCall?.[0]).toMatchObject({ type: "file", file: "cmaps/UniGB-UCS2-H.bcmap" }));
+    const before = vi.mocked(fetch).mock.calls.length;
+    for (const file of ["../index.html", "https://elsewhere/x", "cmaps/../../x.bcmap", "wasm/other.wasm", "cmaps/a.bcmap?x=1", 1]) say({ type: "need", file });
+    expect(vi.mocked(fetch).mock.calls).toHaveLength(before);
+  });
+
+  it("gives up on a frame that doesn't start", () => {
+    vi.useFakeTimers();
+    try {
+      const { frame } = open();
+      fireEvent.load(frame());
+      act(() => void vi.advanceTimersByTime(5000));
+      expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Download" })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("tries again after a failed load", async () => {
