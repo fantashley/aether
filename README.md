@@ -57,15 +57,27 @@ npm run tauri ios dev
 
 #### TestFlight
 
-Once: in [App Store Connect](https://appstoreconnect.apple.com), add an app with the bundle ID `com.fantashley.aether`. Then, from an up-to-date main:
+Once:
+
+- In [App Store Connect](https://appstoreconnect.apple.com), add an app with the bundle ID `com.fantashley.aether`, and under TestFlight, an internal group with automatic distribution.
+- Register an iPhone or iPad with your team, by running the app on it as above. The build is signed for development first, and Apple refuses that for a team with no devices.
+
+Then, from an up-to-date main, with `APPLE_DEVELOPMENT_TEAM` set:
 
 ```bash
-npm run testflight
+npm run testflight                    # build and upload
+npm run testflight -- --build-only    # leave out the upload
 ```
 
-It builds the app, with the number of commits as its build number: Apple refuses one no higher than the last for the same version. A new build of the same version needs no release, only a new commit.
+It builds a clean copy of the last commit, so what isn't committed is left out, and your checkout isn't changed. That takes a few minutes, and the result is also put in `src-tauri/gen/apple/build/arm64`.
 
-Upload the result with [Transporter](https://apps.apple.com/app/transporter/id1450874784). Or have the script upload it: make an API key in App Store Connect under Users and Access → Integrations, save it as `~/.appstoreconnect/private_keys/AuthKey_<key ID>.p8`, and set `APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID`.
+The build number is the number of commits: Apple refuses one no higher than the last for the same version. A new build of the same version needs no release, only a new commit.
+
+It uploads with the account signed in to Xcode. To use an API key instead, make one in App Store Connect under Users and Access → Integrations, save it as `~/.appstoreconnect/private_keys/AuthKey_<key ID>.p8`, and set `APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID`.
+
+Once Apple has processed the build, answer the encryption questions next to it under TestFlight. Testers get it after that, and it expires after 90 days.
+
+If signing fails with "unable to build chain to self-signed root", install the [Apple intermediate certificate](https://www.apple.com/certificateauthority/) that issued yours, such as Worldwide Developer Relations G3.
 
 ### Android
 
