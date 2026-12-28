@@ -17,6 +17,7 @@ describe("reading the directory", () => {
       members: 42,
       isSpace: true,
       askToJoin: false,
+      mayJoin: false,
       via: ["other.org", "hs", "home.org"],
     });
     expect(toPublicRoom({ room_id: "!b", aliases: ["nope", "#b:hs"], num_joined_members: 1 }, null)!.name).toBe("#b:hs");
@@ -24,8 +25,8 @@ describe("reading the directory", () => {
   });
 
   it("knows a room that takes asking, and leaves out what it can't use", () => {
-    expect(toPublicRoom({ room_id: "!a", join_rule: "knock" }, null)!.askToJoin).toBe(true);
-    expect(toPublicRoom({ room_id: "!a", join_rule: "knock_restricted" }, null)!.askToJoin).toBe(true);
+    expect(toPublicRoom({ room_id: "!a", join_rule: "knock" }, null)).toMatchObject({ askToJoin: true, mayJoin: false });
+    expect(toPublicRoom({ room_id: "!a", join_rule: "knock_restricted" }, null)).toMatchObject({ askToJoin: true, mayJoin: true });
     expect(toPublicRoom({ room_id: "!a", avatar_url: "https://evil/x", num_joined_members: -3 }, null)).toMatchObject({ avatarUrl: undefined, members: 0 });
     expect(toPublicRoom({ room_id: "#notanid" }, null)).toBeNull();
     expect(toPublicRoom({ name: "no id" }, null)).toBeNull();
@@ -45,7 +46,7 @@ describe("reading the directory", () => {
 });
 
 describe("joining from the directory", () => {
-  const room = (askToJoin: boolean): PublicRoom => ({ roomId: "!a", name: "A", members: 1, isSpace: false, askToJoin, via: ["hs"] });
+  const room = (askToJoin: boolean, mayJoin = false): PublicRoom => ({ roomId: "!a", name: "A", members: 1, isSpace: false, askToJoin, mayJoin, via: ["hs"] });
 
   it("joins an open room through its servers, and asks to join one that takes asking", async () => {
     const client = { joinRoom: vi.fn(async () => ({})), knockRoom: vi.fn(async () => ({ room_id: "!a" })) } as unknown as MatrixClient;
@@ -53,5 +54,25 @@ describe("joining from the directory", () => {
     expect(client.joinRoom).toHaveBeenCalledWith("!a", { viaServers: ["hs"] });
     expect(await joinPublicRoom(client, room(true))).toBe(false);
     expect(client.knockRoom).toHaveBeenCalledWith("!a", { viaServers: ["hs"] });
+    expect(client.joinRoom).toHaveBeenCalledOnce(); // Not tried where everyone has to ask.
+  });
+
+  it("joins without asking where the server lets you, as a member of a space the room names", async () => {
+    const client = { joinRoom: vi.fn(async () => ({})), knockRoom: vi.fn() } as unknown as MatrixClient;
+    expect(await joinPublicRoom(client, room(true, true))).toBe(true);
+    expect(client.joinRoom).toHaveBeenCalledWith("!a", { viaServers: ["hs"] });
+    expect(client.knockRoom).not.toHaveBeenCalled();
+  });
+
+  it("asks there if the server refuses, but not if joining failed for another reason", async () => {
+    const refusing = (errcode?: string) =>
+      ({ joinRoom: vi.fn(async () => Promise.reject(Object.assign(new Error("no"), { errcode }))), knockRoom: vi.fn(async () => ({ room_id: "!a" })) }) as unknown as MatrixClient;
+    const client = refusing("M_FORBIDDEN");
+    expect(await joinPublicRoom(client, room(true, true))).toBe(false);
+    expect(client.knockRoom).toHaveBeenCalledWith("!a", { viaServers: ["hs"] });
+    for (const other of [refusing("M_LIMIT_EXCEEDED"), refusing()]) {
+      await expect(joinPublicRoom(other, room(true, true))).rejects.toThrow("no");
+      expect(other.knockRoom).not.toHaveBeenCalled();
+    }
   });
 });
