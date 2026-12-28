@@ -12,6 +12,8 @@ export interface PublicRoom {
   isSpace: boolean;
   /** Joining takes asking first (knock): it isn't open to all. */
   askToJoin: boolean;
+  /** Of those, one that some may join without asking (knock_restricted): members of a space it names, say. */
+  mayJoin: boolean;
   /** Servers to join it through. */
   via: string[];
 }
@@ -47,6 +49,7 @@ export function toPublicRoom(raw: unknown, homeserver: string | null): PublicRoo
     members,
     isSpace: r.room_type === "m.space",
     askToJoin: r.join_rule === "knock" || r.join_rule === "knock_restricted",
+    mayJoin: r.join_rule === "knock_restricted",
     via,
   };
 }
@@ -60,10 +63,26 @@ export async function searchPublicRooms(client: MatrixClient, term: string, sinc
   return { rooms, next: str(res?.next_batch) };
 }
 
-/** Join a public room, or ask to (knock) when it takes asking. Returns whether you're in now (false: asked). */
+/**
+ * Join a public room, or ask to (knock) when it takes asking. Returns whether
+ * you're in now (false: asked). The directory doesn't say who may join without
+ * asking, so where some may, the server is asked to let you in first.
+ */
 export async function joinPublicRoom(client: MatrixClient, room: PublicRoom): Promise<boolean> {
   const opts = room.via.length ? { viaServers: room.via } : {};
   if (room.askToJoin) {
+    if (room.mayJoin) {
+      try {
+        await client.joinRoom(room.roomId, opts);
+        return true;
+      } catch (err) {
+        // Any refusal means asking instead: it isn't always M_FORBIDDEN, as when no
+        // server could check you're in the space. Not when it's asked to slow down,
+        // or never answered as a Matrix server does.
+        const { errcode } = err as { errcode?: string };
+        if (!errcode || errcode === "M_LIMIT_EXCEEDED") throw err;
+      }
+    }
     await client.knockRoom(room.roomId, opts);
     return false;
   }
