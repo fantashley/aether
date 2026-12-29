@@ -6,6 +6,7 @@ import { BUILD, VERSION } from "../version";
 import { Avatar } from "./Avatar";
 import { Devices } from "./Devices";
 import { KeyFiles } from "./KeyFiles";
+import { ServerAdmin } from "./ServerAdmin";
 
 function describe(err: unknown, what: string): string {
   return err instanceof SettingsError ? err.message : `Couldn't ${what}: ${(err as Error).message || "unknown error"}`;
@@ -170,6 +171,7 @@ export function ProfilePanel({ onClose, oauth }: { onClose(): void; oauth?: { ac
 
         <Devices oauth={oauth} />
         <KeyFiles />
+        <ServerAdmin />
 
         <p className="muted">
           Aether {VERSION}

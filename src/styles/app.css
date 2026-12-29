@@ -490,6 +490,10 @@ body.resizing { cursor: col-resize; user-select: none; }
 .person-role select, .setting select { padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: inherit; font: inherit; }
 .pill-ok { color: var(--accent); border-color: currentColor; }
 .member-text { display: grid; min-width: 0; flex: 1; }
+.admin-tabs { display: flex; gap: 8px; }
+.admin-ask { margin-top: 10px; }
+.admin-list .member { cursor: default; }
+.admin-find { width: 100%; margin-bottom: 14px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: inherit; font: inherit; }
 .member-name, .member-id { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .member-id { font-size: 12px; color: var(--text-muted); }
 .invite-row { display: flex; gap: 8px; margin-top: 6px; }

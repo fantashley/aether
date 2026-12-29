@@ -13,9 +13,11 @@ import {
   type CryptoMode,
   type Session,
 } from "./matrix/session";
+import { keepAdminFor } from "./matrix/adminAccess";
 import { canOwnDevices, claimDevice, deleteCryptoStore, type DeviceLock } from "./matrix/crypto";
 import { STORAGE_KEY, readSession } from "./matrix/storage";
 import { Login } from "./components/Login";
+import { AdminPanel } from "./components/ServerAdmin";
 import { Shell } from "./components/Shell";
 import { SignOutHere } from "./components/SignOutHere";
 
@@ -122,6 +124,7 @@ export function App({ finishingSignIn }: { finishingSignIn: Promise<Session> | n
       });
     };
     const loggedOut = () => {
+      keepAdminFor(null);
       void end(false, "Your session has ended (signed out elsewhere, or the token expired). Sign in again.");
     };
     signOutRef.current = () => end(true, null);
@@ -203,9 +206,16 @@ export function App({ finishingSignIn }: { finishingSignIn: Promise<Session> | n
     };
   }, [session, attempt, claim]);
 
+  // Admin access goes with the session that asked for it, and with the view it's for.
+  const adminFor = session && !elsewhere && !startError ? session.id : null;
+  useEffect(() => keepAdminFor(adminFor), [adminFor]);
+  // The view goes with its client, also when that's only started again. (Before the first one, admin access may be on its way.)
+  useEffect(() => (client ? () => keepAdminFor(null) : undefined), [client]);
+
   // Sign out even when the homeserver can't be reached: the local session goes regardless.
   const signOutHere = async () => {
     setAsking(null);
+    keepAdminFor(null);
     const run = signOutRef.current;
     if (run) await run();
     else if (session) await signOut(client, session).catch(() => {});
@@ -258,6 +268,8 @@ export function App({ finishingSignIn }: { finishingSignIn: Promise<Session> | n
   return (
     <ClientContext.Provider value={client}>
       <Shell onSignOut={askSignOut} oauth={session.oauth} />
+      {/* Not in the shell: that may only be saying it can't connect, and admin access always has its view. */}
+      <AdminPanel />
       {question}
     </ClientContext.Provider>
   );
