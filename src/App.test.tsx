@@ -20,6 +20,8 @@ const log: string[] = [];
 const h = vi.hoisted(() => ({
   start: null as null | { resolve: (c: unknown) => void; reject: (e: unknown) => void },
   loggedOut: null as null | (() => void),
+  again: null as null | ((why: string) => boolean),
+  keepAdminFor: vi.fn((_id: string | null) => {}),
   onHandOver: null as null | (() => Promise<void>),
   signOut: null as null | { resolve: () => void },
   del: null as null | { resolve: () => void },
@@ -32,9 +34,10 @@ vi.mock("./matrix/session", async () => {
   return {
     StartStopped,
     loadSession: () => JSON.parse(localStorage.getItem("aether.session") ?? "null"),
-    startClient: vi.fn((_s: Session, loggedOut: () => void) => {
+    startClient: vi.fn((_s: Session, loggedOut: () => void, _mode: unknown, _signal: unknown, again: (why: string) => boolean) => {
       log.push("start");
       h.loggedOut = loggedOut;
+      h.again = again;
       return new Promise((resolve, reject) => (h.start = { resolve, reject }));
     }),
     stopClient: vi.fn(() => log.push("stop")),
@@ -59,6 +62,8 @@ vi.mock("./matrix/crypto", () => ({
     return new Promise<void>((r) => (h.del = { resolve: () => (log.push("delete ends"), r()) }));
   }),
 }));
+
+vi.mock("./matrix/adminAccess", () => ({ keepAdminFor: h.keepAdminFor }));
 
 vi.mock("./components/Shell", () => ({
   Shell: ({ onSignOut }: { onSignOut: () => void }) => <button onClick={onSignOut}>shell sign out</button>,
@@ -189,5 +194,70 @@ describe("App device lifecycle", () => {
     await act(() => h.onHandOver!());
     expect(log).toEqual(["start", "stop", "release"]);
     expect(screen.getByText(/open in another tab/)).toBeTruthy();
+  });
+});
+
+describe("admin access", () => {
+  /** Whether what App said since the last look gave it up. */
+  const ended = () => {
+    const calls = h.keepAdminFor.mock.calls.splice(0);
+    return calls.some(([id]) => id === null);
+  };
+  beforeEach(() => void h.keepAdminFor.mockClear());
+
+  const running = async () => {
+    render(<App finishingSignIn={null} />);
+    await tick();
+    await act(async () => h.start!.resolve(client));
+    await tick();
+  };
+
+  it("is kept from the page's start until the client runs, as it may be on its way", async () => {
+    await running();
+    expect(h.keepAdminFor).toHaveBeenCalledWith("s1");
+    expect(ended()).toBe(false);
+  });
+
+  it("ends when the client is started again", async () => {
+    await running();
+    ended();
+    await act(async () => void h.again!("store"));
+    await tick();
+    expect(log.filter((l) => l === "start")).toHaveLength(2);
+    expect(ended()).toBe(true);
+  });
+
+  it("ends when the client can't start", async () => {
+    render(<App finishingSignIn={null} />);
+    await tick();
+    expect(ended()).toBe(false);
+    await act(async () => h.start!.reject(new Error("offline")));
+    expect(screen.getByText(/Couldn't connect/)).toBeTruthy();
+    expect(ended()).toBe(true);
+  });
+
+  it("ends when another tab takes the device", async () => {
+    await running();
+    ended();
+    await act(async () => void (await h.onHandOver!()));
+    expect(ended()).toBe(true);
+  });
+
+  it("ends at once on signing out, or when the session is over, not after the client has stopped", async () => {
+    await running();
+    ended();
+    act(() => h.loggedOut!());
+    expect(ended()).toBe(true);
+    expect(log).not.toContain("clear");
+    await tick();
+    await act(async () => h.del!.resolve());
+    cleanup();
+
+    localStorage.setItem("aether.session", JSON.stringify(session));
+    await running();
+    ended();
+    await signOutBy("shell sign out");
+    expect(ended()).toBe(true);
+    expect(log).not.toContain("signOut ends");
   });
 });

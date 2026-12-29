@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import type { MatrixClient } from "matrix-js-sdk";
 import { ClientContext } from "../matrix/hooks";
 import { AdminError, type AdminState } from "../matrix/adminAccess";
-import { AdminPanel, ServerAdmin } from "./ServerAdmin";
+import { AdminPanel, LEAVING_MS, ServerAdmin } from "./ServerAdmin";
 
 const fake = vi.hoisted(() => ({
   state: { kind: "none" } as unknown,
@@ -84,6 +84,18 @@ describe("the way in", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     expect((screen.getByRole("button") as HTMLButtonElement).disabled).toBe(true);
   });
+});
+
+it("can be asked again when the page wasn't left after all", async () => {
+  ui(<ServerAdmin />);
+  await settle();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  fireEvent.click(screen.getByRole("button", { name: "Open server admin" }));
+  await settle();
+  expect((screen.getByRole("button", { name: "Opening…" }) as HTMLButtonElement).disabled).toBe(true);
+  act(() => void vi.advanceTimersByTime(LEAVING_MS));
+  fireEvent.click(screen.getByRole("button", { name: "Open server admin" }));
+  expect(fake.begin).toHaveBeenCalledTimes(2);
 });
 
 it("doesn't leave for the sign-in page once closed", async () => {

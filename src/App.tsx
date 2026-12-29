@@ -206,8 +206,10 @@ export function App({ finishingSignIn }: { finishingSignIn: Promise<Session> | n
   }, [session, attempt, claim]);
 
   // Admin access goes with the session that asked for it, and with the view it's for.
-  const adminFor = session && !elsewhere ? session.id : null;
+  const adminFor = session && !elsewhere && !startError ? session.id : null;
   useEffect(() => keepAdminFor(adminFor), [adminFor]);
+  // The view goes with its client, also when that's only started again. (Before the first one, admin access may be on its way.)
+  useEffect(() => (client ? () => keepAdminFor(null) : undefined), [client]);
 
   // Sign out even when the homeserver can't be reached: the local session goes regardless.
   const signOutHere = async () => {

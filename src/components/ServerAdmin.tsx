@@ -12,6 +12,8 @@ import { Avatar } from "./Avatar";
 
 const PAGE_SIZE = 50;
 const SEARCH_WAIT_MS = 300;
+/** Still here this long after leaving for the sign-in page: it was called off, or this is the page again, by Back. */
+export const LEAVING_MS = 5_000;
 const why = (err: unknown) => (err instanceof AdminError ? err.message : `Something went wrong: ${(err as Error)?.message || "unknown error"}`);
 const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
@@ -23,14 +25,22 @@ function AskButton({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   // Closed before leaving: then don't.
   const asking = useRef<AbortController | null>(null);
-  useEffect(() => () => asking.current?.abort(), []);
+  const leaving = useRef(0);
+  useEffect(
+    () => () => {
+      asking.current?.abort();
+      window.clearTimeout(leaving.current);
+    },
+    [],
+  );
   async function ask() {
     const mine = (asking.current = new AbortController());
     setBusy(true);
     setError(null);
     try {
       await beginAdminAccess(mine.signal);
-      // The page is on its way out: the button stays busy till then.
+      // The page is on its way out, unless you say to stay (in a call, the browser asks).
+      if (!mine.signal.aborted) leaving.current = window.setTimeout(() => setBusy(false), LEAVING_MS);
     } catch (err) {
       if (mine.signal.aborted) return;
       setError(why(err));
