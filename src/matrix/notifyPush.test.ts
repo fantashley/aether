@@ -58,7 +58,8 @@ function watch(read: string[] = [], onOpen = vi.fn()) {
     getJoinedMemberCount: () => 5,
     hasUserReadEvent: (_: string, id: string) => read.includes(id),
     findEventById: (id: string) => events.get(id),
-    getReadReceiptForUserId: () => ({ eventId: "$x", data: { ts: NOW - 10 } }),
+    getEventReadUpTo: () => read[0] ?? null,
+    getLiveTimeline: () => ({ getEvents: () => [...events.values()] }),
   } as unknown as Room;
   const client = Object.assign(new EventEmitter(), {
     getUserId: () => "@me:hs",
@@ -66,7 +67,8 @@ function watch(read: string[] = [], onOpen = vi.fn()) {
     getRoom: (id: string) => (id === "!r" ? room : null),
     fetchRoomEvent: async (_: string, id: string) => {
       if (!(id in stored)) throw new Error("M_NOT_FOUND");
-      return { origin_server_ts: stored[id], content: id === "$reply" ? { "m.relates_to": { rel_type: "m.thread" } } : {} };
+      if (id === "$invite") return { type: "m.room.member", state_key: "@me:hs", origin_server_ts: stored[id] };
+      return { type: "m.room.message", origin_server_ts: stored[id], content: id === "$reply" ? { "m.relates_to": { rel_type: "m.thread" } } : {} };
     },
     getPushActionsForEvent: () => ({ notify: true, tweaks: {} }),
   }) as unknown as MatrixClient;
@@ -78,7 +80,7 @@ function watch(read: string[] = [], onOpen = vi.fn()) {
     client.emit(RoomEvent.Timeline, e, room, false, false, { liveEvent: true } as never);
     synced();
   };
-  return { message, synced, onOpen, sent: (them: typeof stored) => void (stored = them) };
+  return { client, room, message, synced, onOpen, sent: (them: typeof stored) => void (stored = them) };
 }
 const see = (state: string) => {
   visibility = state;
@@ -164,12 +166,23 @@ it("is on while notifications are", async () => {
   await vi.waitFor(() => expect(push.startPush).toHaveBeenCalledOnce());
 });
 
-it("takes down a push about an older message than it has, if the room was read since", async () => {
-  const { synced, sent } = watch();
-  sent({ $older: NOW - 20, $newer: NOW, $reply: NOW - 20 });
-  up("$older", "$newer", "$reply", "$gone");
-  synced();
-  await vi.waitFor(() => expect(native.clearPushes).toHaveBeenCalledExactlyOnceWith(["n$older"]));
+it.each([
+  ["once something since was read", ["$loaded"], ["n$older", "n$invite"]],
+  ["but not while what was read is older too", ["$ancient"], ["n$invite"]],
+])("takes down a push about a message from before what's loaded, %s", async (_, read, gone) => {
+  const { message, sent } = watch(read);
+  sent({ $older: NOW - 20, $newer: NOW, $reply: NOW - 20, $invite: NOW });
+  up("$older", "$newer", "$reply", "$gone", "$invite");
+  message("$loaded", NOW - 10);
+  await vi.waitFor(() => expect(native.clearPushes).toHaveBeenCalledExactlyOnceWith(gone));
+});
+
+it("takes down an invite's push once it's declined", async () => {
+  const { client, room } = watch();
+  up("$invite");
+  native.clearPushes.mockClear();
+  client.emit(RoomEvent.MyMembership, room, "leave", "invite");
+  await vi.waitFor(() => expect(native.clearPushes).toHaveBeenCalledExactlyOnceWith(["n$invite"]));
 });
 
 it("turns push off when notifications are no longer allowed in the system's settings", async () => {
