@@ -87,7 +87,9 @@ The build number is the number of commits: Apple refuses one no higher than the 
 
 It uploads with the account signed in to Xcode. To use an API key instead, make one in App Store Connect under Users and Access → Integrations, save it as `~/.appstoreconnect/private_keys/AuthKey_<key ID>.p8`, and set `APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID`.
 
-Once Apple has processed the build, answer the encryption questions next to it under TestFlight. Testers get it after that, and it expires after 90 days.
+Testers get the build once Apple has processed it, and it expires after 90 days.
+
+App Store Connect doesn't ask about encryption, as `ITSAppUsesNonExemptEncryption` in `src-tauri/gen/apple/project.yml` answers for every build: Aether uses only standard algorithms, which Apple needs no documents for. Before putting it on the App Store in France, or adding encryption of our own, [check that again](https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations): France needs a declaration.
 
 If signing fails with "unable to build chain to self-signed root", install the [Apple intermediate certificate](https://www.apple.com/certificateauthority/) that issued yours, such as Worldwide Developer Relations G3.
 

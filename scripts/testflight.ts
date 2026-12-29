@@ -140,7 +140,7 @@ async function main() {
       writeFileSync(options, UPLOAD_OPTIONS);
       await run("xcodebuild", ["-exportArchive", "-archivePath", join(COPY, BUILT, "aether_iOS.xcarchive"), "-exportOptionsPlist", options, "-exportPath", join(COPY, "upload"), "-allowProvisioningUpdates"]);
     }
-    console.log(`Uploaded build ${build}. Once Apple has processed it, answer its encryption questions under TestFlight in App Store Connect.`);
+    console.log(`Uploaded build ${build}. Testers get it once Apple has processed it.`);
   } finally {
     if (!stuck) rmSync(COPY, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
