@@ -6,10 +6,12 @@ const tauri = vi.hoisted(() => ({
   confirm: vi.fn(async () => false),
   send: vi.fn(),
   removeActive: vi.fn(async (..._: unknown[]) => {}),
+  badge: vi.fn(async (_?: number) => {}),
   tap: null as ((n: unknown) => void) | null,
 }));
 vi.mock("@tauri-apps/api/core", async (real) => ({ ...(await real<object>()), isTauri: () => true, invoke: tauri.invoke }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: tauri.openUrl }));
+vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ setBadgeCount: tauri.badge }) }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ confirm: tauri.confirm, message: vi.fn() }));
 vi.mock("@tauri-apps/plugin-notification", () => ({ removeActive: tauri.removeActive, onAction: async (f: (n: unknown) => void) => void (tauri.tap = f) }));
 vi.mock("@tauri-apps/plugin-deep-link", () => ({
@@ -17,7 +19,7 @@ vi.mock("@tauri-apps/plugin-deep-link", () => ({
   onOpenUrl: async () => {},
 }));
 
-import { confirmAction, deviceName, goBack, nativeNotifications, onNotificationTap, saveFile, setUpNative } from "./native";
+import { badgeIcon, confirmAction, deviceName, goBack, nativeNotifications, onNotificationTap, saveFile, setUpNative } from "./native";
 import { captureOAuthCallback, nativeAdapter } from "./matrix/oauth";
 
 // As the plugin's own stand-in works: it sends what it's given, and keeps the
@@ -70,6 +72,17 @@ describe("in the app", () => {
     expect(await saveFile(new Blob(["hi"]), "a.txt")).toBe(false);
     tauri.invoke.mockRejectedValueOnce("Couldn't save the file: disk full");
     await expect(saveFile(new Blob(["hi"]), "a.txt")).rejects.toMatch("disk full");
+  });
+
+  it("counts on the app's icon, one change at a time, and ends at the last", async () => {
+    let done!: () => void;
+    tauri.badge.mockImplementationOnce(() => new Promise((r) => (done = r)));
+    badgeIcon(3);
+    badgeIcon(4);
+    badgeIcon(0);
+    expect(tauri.badge.mock.calls).toEqual([[3]]);
+    done();
+    await vi.waitFor(() => expect(tauri.badge.mock.calls).toEqual([[3], [undefined]]));
   });
 
   it("waits for the answer before going ahead", async () => {

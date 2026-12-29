@@ -6,6 +6,7 @@ import { railSpaceFor, savedSpace, saveSpace } from "../matrix/spaces";
 import { useClient, useRoomList, useSyncState } from "../matrix/hooks";
 import { Splash } from "../App";
 import { Sidebar } from "./Sidebar";
+import { watchBadge } from "../matrix/badge";
 import { RoomView } from "./RoomView";
 import { ReportHost } from "./ReportDialog";
 import { guardDrops } from "./FileDrop";
@@ -67,6 +68,8 @@ export function Shell({ onSignOut, oauth }: { onSignOut(): void; oauth?: { accou
     () => watchNotifications(client, { isViewing: (id) => viewing.current === id, onOpen: (t) => go.current(t) }),
     [client],
   );
+
+  useEffect(() => watchBadge(client), [client]);
 
   // Once there are rooms to show (the saved ones, or a first sync), they stay,
   // however the connection goes: the notice below says if it's lost.
