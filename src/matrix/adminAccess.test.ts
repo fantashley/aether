@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MatrixClient, OAuth2, type ValidatedAuthMetadata } from "matrix-js-sdk";
 import {
   ADMIN_SCOPE,
-  IDLE_MS,
+  LONGEST_MS,
   adminAdapter,
   adminReachable,
   adminState,
@@ -83,7 +83,7 @@ beforeEach(() => {
       if (special) return special;
       if (r.url.pathname === "/oauth2/token") {
         issued++;
-        return json(200, { access_token: `admin-${issued}`, refresh_token: `admin-refresh-${issued}`, token_type: "Bearer", expires_in: 300, scope: ADMIN_SCOPE });
+        return json(200, { access_token: `admin-${issued}`, token_type: "Bearer", expires_in: 300, scope: ADMIN_SCOPE });
       }
       if (r.url.pathname.endsWith("/account/whoami")) return json(200, { user_id: whoami });
       if (r.url.pathname.startsWith("/_synapse")) return json(200, { total: 8 });
@@ -101,7 +101,7 @@ afterEach(() => {
 
 async function begin(): Promise<URL> {
   let opened = "";
-  await beginAdminAccess({ ...adminAdapter, launch: (url) => (opened = url) });
+  await beginAdminAccess(undefined, { ...adminAdapter, launch: (url) => (opened = url) });
   return new URL(opened);
 }
 const answerTo = (auth: URL, fragment: Record<string, string> = {}) => ({
@@ -154,7 +154,7 @@ describe("beginAdminAccess", () => {
     expect(auth.searchParams.get("scope")).toBe("urn:matrix:client:api:* urn:synapse:admin:*");
     expect(auth.searchParams.get("code_challenge_method")).toBe("S256");
     expect(auth.searchParams.get("redirect_uri")).toMatch(/\/\?admin_callback=[0-9a-f]{16}$/);
-    expect(vi.mocked(OAuth2.registerClient).mock.calls[0][1]).toMatchObject({ client_name: "Aether server admin" });
+    expect(vi.mocked(OAuth2.registerClient).mock.calls[0][1]).toMatchObject({ client_name: "Aether server admin", grant_types: ["authorization_code"] });
     expect(sessionStorage.getItem("aether.oauth.pending")).toBeNull();
   });
 
@@ -166,8 +166,50 @@ describe("beginAdminAccess", () => {
   });
 
   it("isn't left waiting when it can't leave the page", async () => {
-    await expect(beginAdminAccess({ ...adminAdapter, launch: () => Promise.reject(new Error("no")) })).rejects.toThrow("no");
+    await expect(beginAdminAccess(undefined, { ...adminAdapter, launch: () => Promise.reject(new Error("no")) })).rejects.toThrow("no");
     expect(sessionStorage.length).toBe(0);
+  });
+});
+
+describe("asking, when it's no longer wanted", () => {
+  /** Hold up one of the steps; returns what lets it go on. */
+  function hold(step: "discovery" | "registration"): () => void {
+    let go!: () => void;
+    const wait = new Promise<void>((ok) => (go = ok));
+    if (step === "discovery") vi.mocked(MatrixClient.prototype.getAuthMetadata).mockImplementationOnce(() => wait.then(() => metadata));
+    else vi.mocked(OAuth2.registerClient).mockImplementationOnce(() => wait.then(() => "admin-client"));
+    return go;
+  }
+  const launch = vi.fn();
+  beforeEach(() => void launch.mockReset());
+
+  it.each(["discovery", "registration"] as const)("doesn't leave the page after being canceled during %s", async (step) => {
+    const cancel = new AbortController();
+    for (const change of [() => cancel.abort(), () => endAdminAccess(), () => keepAdminFor(null), () => saveSession({ ...session, id: "s2" }), () => clearSession()]) {
+      localStorage.removeItem("aether.oauth.clients");
+      saveSession(session);
+      const go = hold(step);
+      const asked = beginAdminAccess(change.toString().includes("abort") ? cancel.signal : undefined, { ...adminAdapter, launch });
+      await vi.waitFor(() => expect(step === "discovery" ? MatrixClient.prototype.getAuthMetadata : OAuth2.registerClient).toHaveBeenCalled());
+      change();
+      go();
+      await expect(asked).rejects.toThrow(/canceled/);
+      vi.mocked(MatrixClient.prototype.getAuthMetadata).mockClear();
+      vi.mocked(OAuth2.registerClient).mockClear();
+    }
+    expect(launch).not.toHaveBeenCalled();
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it("only the newest request leaves, and an older one's end leaves its record alone", async () => {
+    const go = hold("discovery");
+    const older = beginAdminAccess(undefined, { ...adminAdapter, launch });
+    const auth = await begin();
+    go();
+    await expect(older).rejects.toThrow(/canceled/);
+    expect(launch).not.toHaveBeenCalled();
+    await finishAdminAccess(answerTo(auth));
+    expect(adminState().kind).toBe("ready");
   });
 });
 
@@ -194,7 +236,7 @@ describe("finishAdminAccess", () => {
   it("has access, and stores nothing of it", async () => {
     const access = await getAccess();
     await access.read("users", { from: "0" });
-    expect(stored()).not.toMatch(/admin-1|admin-refresh-1|"total"/);
+    expect(stored()).not.toMatch(/admin-1|"total"/);
     expect(sessionStorage.length).toBe(0);
     expect(readSession()).toEqual(session);
   });
@@ -233,7 +275,7 @@ describe("finishAdminAccess", () => {
     whoami = "@other:example.org";
     await finishAdminAccess(answerTo(await begin()));
     expect(failure()).toMatch(/approved as @other:example.org/);
-    expect(revoked()).toEqual(["admin-refresh-1", "admin-1"]);
+    expect(revoked()).toEqual(["admin-1"]);
   });
 
   it("gives up access without the admin scope", async () => {
@@ -252,11 +294,40 @@ describe("finishAdminAccess", () => {
     answer = (r) => void (r.url.pathname.endsWith("/account/whoami") && change());
     await finishAdminAccess(callback);
     expect(adminState().kind).not.toBe("ready");
-    expect(revoked()).toEqual(["admin-refresh-1", "admin-1"]);
+    expect(revoked()).toEqual(["admin-1"]);
+  });
+});
+
+describe("closing it while it's on its way", () => {
+  it.each([
+    ["closed", () => endAdminAccess()],
+    ["left with the page", () => void window.dispatchEvent(new Event("pagehide"))],
+    ["signed out", () => keepAdminFor(null)],
+  ])("gives up what was issued at once when %s, not waiting for whoami", async (_what, close) => {
+    const callback = answerTo(await begin());
+    let arrive!: (r: Response) => void;
+    answer = (r) => (r.url.pathname.endsWith("/account/whoami") ? new Promise((ok) => (arrive = ok)) : undefined);
+    const finishing = finishAdminAccess(callback);
+    await vi.waitFor(() => expect(arrive).toBeDefined());
+    close();
+    expect(revoked()).toEqual(["admin-1"]);
+    arrive(json(200, { user_id: whoami }));
+    await finishing;
+    expect(adminState().kind).toBe("none");
+    expect(revoked()).toEqual(["admin-1"]);
   });
 });
 
 describe("AdminAccess", () => {
+  it("sends nothing for a page that isn't one of the three", async () => {
+    const access = await getAccess();
+    const before = sent.length;
+    for (const page of ["event_reports", ".evil.example.org", "toString", "__proto__"]) {
+      await expect(access.read(page as "users")).rejects.toThrow(/doesn't read/);
+    }
+    expect(sent).toHaveLength(before);
+  });
+
   it("only gets the three pages, from the homeserver, following no redirect", async () => {
     const access = await getAccess();
     for (const page of ["version", "users", "rooms"] as const) await access.read(page, { search_term: "a/../b?c" });
@@ -278,7 +349,7 @@ describe("AdminAccess", () => {
     endAdminAccess();
     endAdminAccess();
     expect(adminState().kind).toBe("none");
-    expect(revoked()).toEqual(["admin-refresh-1", "admin-1"]);
+    expect(revoked()).toEqual(["admin-1"]);
     expect(sent.filter((r) => r.url.pathname === "/oauth2/revoke").every((r) => r.init.keepalive)).toBe(true);
     await expect(access.read("users")).rejects.toThrow(/has ended/);
     expect(adminReads()).toHaveLength(0);
@@ -287,7 +358,7 @@ describe("AdminAccess", () => {
   it("gives it up when the page goes, and when the session does", async () => {
     await getAccess();
     window.dispatchEvent(new Event("pagehide"));
-    expect(revoked()).toHaveLength(2);
+    expect(revoked()).toHaveLength(1);
     await getAccess();
     keepAdminFor("s1");
     expect(adminState().kind).toBe("ready");
@@ -296,7 +367,7 @@ describe("AdminAccess", () => {
     await getAccess();
     keepAdminFor("s2");
     expect(adminState().kind).toBe("none");
-    expect(revoked()).toHaveLength(6);
+    expect(revoked()).toHaveLength(3);
   });
 
   it("passes on nothing that comes in after it was closed", async () => {
@@ -310,26 +381,12 @@ describe("AdminAccess", () => {
     await expect(reading).rejects.toThrow(/has ended/);
   });
 
-  it("renews a token about to expire, once for all that wait for it", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    const access = await getAccess();
-    vi.setSystemTime(Date.now() + 280_000);
-    await Promise.all([access.read("users"), access.read("rooms")]);
-    expect(issued).toBe(2);
-    expect(adminReads().map((r) => r.bearer)).toEqual(["Bearer admin-2", "Bearer admin-2"]);
+  it("gives up a refresh token too, if it was given one, and never uses it", async () => {
+    answer = (r) => (r.url.pathname === "/oauth2/token" ? json(200, { access_token: "a", refresh_token: "r", token_type: "Bearer", expires_in: 300 }) : undefined);
+    await getAccess();
     endAdminAccess();
-    expect(revoked()).toEqual(["admin-refresh-2", "admin-2"]);
-    expect(readSession()).toEqual(session);
-  });
-
-  it("gives up a renewed token that arrives after it was closed", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    const access = await getAccess();
-    vi.setSystemTime(Date.now() + 280_000);
-    answer = (r) => void (r.url.pathname === "/oauth2/token" && endAdminAccess());
-    await expect(access.read("users")).rejects.toThrow(/has ended/);
-    expect(revoked()).toEqual(["admin-refresh-1", "admin-1", "admin-refresh-2", "admin-2"]);
-    expect(adminReads()).toHaveLength(0);
+    expect(revoked()).toEqual(["r", "a"]);
+    expect(sent.filter((r) => r.body.get("grant_type") === "refresh_token")).toHaveLength(0);
   });
 
   it("ends, saying why, when it's refused; the everyday session stays", async () => {
@@ -341,9 +398,7 @@ describe("AdminAccess", () => {
     answer = () => undefined;
     access = await getAccess();
     answer = (r) => (r.url.pathname.startsWith("/_synapse") ? json(401, { errcode: "M_UNKNOWN_TOKEN" }) : undefined);
-    const before = issued;
     await expect(access.read("users")).rejects.toThrow(/no longer accepts/);
-    expect(issued).toBe(before + 1); // One renewal, not a loop.
     expect(readSession()).toEqual(session);
   });
 
@@ -357,15 +412,28 @@ describe("AdminAccess", () => {
     await expect(access.read("users")).resolves.toEqual({ total: 8 });
   });
 
-  it("ends after 15 minutes without use", async () => {
+  it.each([
+    ["when the token expires", 300, 300_000],
+    ["after 15 minutes, for a token that lasts longer", 86_400, LONGEST_MS],
+    ["after 15 minutes, for one that doesn't say", undefined, LONGEST_MS],
+  ])("ends %s, however much it's used", async (_what, expires_in, lasts) => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    answer = (r) => (r.url.pathname === "/oauth2/token" ? json(200, { access_token: "a", token_type: "Bearer", expires_in }) : undefined);
     const access = await getAccess();
-    vi.advanceTimersByTime(IDLE_MS - 1000);
+    vi.advanceTimersByTime(lasts - 1000);
     await access.read("users");
-    vi.advanceTimersByTime(IDLE_MS - 1000);
     expect(adminState().kind).toBe("ready");
-    vi.advanceTimersByTime(2000);
-    expect(failure()).toMatch(/15 minutes/);
-    expect(revoked()).toHaveLength(2);
+    vi.advanceTimersByTime(1000);
+    expect(failure()).toMatch(/only lasts a few minutes/);
+    expect(revoked()).toEqual(["a"]);
+  });
+
+  it("goes by the clock when the timer didn't run, as after sleep", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const access = await getAccess();
+    vi.setSystemTime(Date.now() + 300_000);
+    await expect(access.read("users")).rejects.toThrow(/only lasts/);
+    expect(adminReads()).toHaveLength(0);
+    expect(revoked()).toEqual(["admin-1"]);
   });
 });

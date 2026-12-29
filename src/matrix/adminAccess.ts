@@ -8,13 +8,17 @@
  * that uses it, for the three pages in PAGES. A homeserver's proxy can hold it
  * to those too.
  *
+ * It isn't renewed: whatever goes wrong with giving it up, it's over when the
+ * token expires (minutes, with Matrix Authentication Service). To go on, it's
+ * asked for again.
+ *
  * Flow: `adminReachable` → `beginAdminAccess` sends the browser to the issuer,
  * asking for the admin scope with no device → it redirects back with
  * `?admin_callback=<issuer key>` → `captureAdminCallback` takes the answer out
  * of the URL and `finishAdminAccess` exchanges it → `adminState` is "ready"
  * until `endAdminAccess`.
  */
-import { OAuth2, OAuth2HTTPError, createClient, type ValidatedAuthMetadata } from "matrix-js-sdk";
+import { OAuth2, OAuth2HTTPError, OAuthGrantType, createClient, type ValidatedAuthMetadata } from "matrix-js-sdk";
 import { isNative } from "../native";
 import {
   OAuthSetupError,
@@ -38,10 +42,8 @@ import { randomId, readSession, type Session } from "./storage";
 const PENDING_KEY = "aether.admin.pending";
 /** No device: it's not another place you're signed in. Synapse wants the first scope with the second. */
 export const ADMIN_SCOPE = "urn:matrix:client:api:* urn:synapse:admin:*";
-/** Unused this long, admin access is given up. */
-export const IDLE_MS = 15 * 60_000;
-/** Renew a token this long before it expires. */
-const EXPIRY_MARGIN_MS = 30_000;
+/** The longest admin access lasts, for a token that would last longer. */
+export const LONGEST_MS = 15 * 60_000;
 
 const PAGES = {
   version: "/_synapse/admin/v1/server_version",
@@ -63,6 +65,7 @@ function eligible(): (Session & { oauth: NonNullable<Session["oauth"]> }) | null
 }
 
 function pageUrl(baseUrl: string, page: AdminPage, query: Record<string, string> = {}): string {
+  if (!Object.hasOwn(PAGES, page)) throw new AdminError("Aether doesn't read that admin page.");
   return `${baseUrl.replace(/\/+$/, "")}${PAGES[page]}${Object.keys(query).length ? `?${new URLSearchParams(query)}` : ""}`;
 }
 
@@ -103,25 +106,41 @@ interface Pending extends Awaited {
 /** Registered apart from Aether's sign-in, so the sign-in server names what's being asked for. */
 export const adminAdapter: SignInAdapter = {
   redirectUri: (issuerKey) => `${location.origin}/?admin_callback=${issuerKey}`,
-  registration: (redirectUri) => ({ ...browserAdapter.registration(redirectUri), client_name: "Aether server admin" }),
+  registration: (redirectUri) => ({
+    ...browserAdapter.registration(redirectUri),
+    client_name: "Aether server admin",
+    grant_types: [OAuthGrantType.AuthorizationCode], // Not to renew it: see the top.
+  }),
   launch: (url) => location.assign(url),
 };
 
-/** Leave for the sign-in server, to ask for admin access. */
-export async function beginAdminAccess(adapter: SignInAdapter = adminAdapter): Promise<void> {
+/** The newest request being put together: only that one may leave the page. */
+let asking = 0;
+
+/** Leave for the sign-in server, to ask for admin access. Nothing happens once `signal` says it's no longer wanted. */
+export async function beginAdminAccess(signal?: AbortSignal, adapter: SignInAdapter = adminAdapter): Promise<void> {
+  const mine = ++asking;
   const session = eligible();
+  /** After each wait: still wanted, by the same session. */
+  const check = () => {
+    if (mine !== asking || signal?.aborted || readSession()?.id !== session?.id) throw new AdminError("Asking for admin access was canceled.");
+  };
   if (!session) throw new AdminError("Server admin needs Aether in a browser, signed in through your homeserver's sign-in page.");
   let metadata: ValidatedAuthMetadata | null;
   try {
     metadata = await discoverOAuth(session.baseUrl);
+    check();
     // Only the server you signed in with may say who is an admin.
     if (metadata?.issuer !== session.oauth.issuer) throw new AdminError("Your homeserver's sign-in server has changed. Sign out and in again first.");
     const issuerKey = await issuerKeyFor(metadata.issuer);
     const redirectUri = adapter.redirectUri(issuerKey);
+    check();
     const clientId = await clientIdFor(metadata, redirectUri, adapter);
+    check();
     const oauth = new OAuth2(metadata, { clientId }, undefined, { fetchFn: noRedirectFetch });
     const state = randomId(32);
     const url = await oauth.generateAuthorizationCodeGrantUrl(state, redirectUri, "fragment", undefined, ADMIN_SCOPE);
+    check();
     const pending: Pending = {
       v: 1,
       state,
@@ -141,7 +160,7 @@ export async function beginAdminAccess(adapter: SignInAdapter = adminAdapter): P
     sessionStorage.setItem(PENDING_KEY, JSON.stringify(pending));
     await adapter.launch(url);
   } catch (err) {
-    sessionStorage.removeItem(PENDING_KEY);
+    if (mine === asking) sessionStorage.removeItem(PENDING_KEY); // Not a newer one's.
     if (err instanceof OAuthSetupError) throw new AdminError(err.message);
     throw err;
   }
@@ -196,31 +215,21 @@ function revoke(grant: Grant, tokens: Tokens) {
 export class AdminAccess {
   /** Null once it's over: nothing is sent, and nothing that comes in late is passed on. */
   #tokens: Tokens | null;
-  #expiresAt = Infinity;
-  #renewing: Promise<void> | null = null;
-  #idle: ReturnType<typeof setTimeout> | undefined;
+  readonly #deadline: number;
+  readonly #timer: ReturnType<typeof setTimeout>;
   readonly #over = new AbortController();
   readonly #grant: Grant;
   readonly #baseUrl: string;
   readonly #onOver: (why: string) => void;
 
-  constructor(pending: Grant & { baseUrl: string }, tokens: Tokens, onOver: (why: string) => void) {
+  /** `since`: when the tokens were asked for, so they're never thought to last longer than they do. */
+  constructor(pending: Grant & { baseUrl: string }, tokens: Tokens, since: number, onOver: (why: string) => void) {
     this.#grant = pending;
     this.#baseUrl = pending.baseUrl;
     this.#onOver = onOver;
     this.#tokens = tokens;
-    this.#take(tokens);
-    this.#used();
-  }
-
-  #take(tokens: Tokens) {
-    this.#tokens = tokens;
-    this.#expiresAt = tokens.expires_in ? Date.now() + tokens.expires_in * 1000 : Infinity;
-  }
-
-  #used() {
-    clearTimeout(this.#idle);
-    this.#idle = setTimeout(() => this.#stop("Admin access ended after 15 minutes without use."), IDLE_MS);
+    this.#deadline = since + Math.min((tokens.expires_in ?? Infinity) * 1000, LONGEST_MS);
+    this.#timer = setTimeout(() => this.#expire(), Math.max(0, this.#deadline - Date.now()));
   }
 
   /** Give it up. (Synapse may go on taking the token for up to two minutes: it remembers what it was told of it.) */
@@ -228,7 +237,7 @@ export class AdminAccess {
     const tokens = this.#tokens;
     if (!tokens) return;
     this.#tokens = null;
-    clearTimeout(this.#idle);
+    clearTimeout(this.#timer);
     this.#over.abort();
     revoke(this.#grant, tokens);
   }
@@ -241,45 +250,33 @@ export class AdminAccess {
     }
     return new AdminError(why);
   }
+  #expire = () => this.#stop("Admin access only lasts a few minutes, and has ended.");
 
   #live(): Tokens {
+    // By the clock, not only the timer: that doesn't run while the computer sleeps.
+    if (this.#tokens && Date.now() >= this.#deadline) throw this.#expire();
     if (!this.#tokens) throw new AdminError("Admin access has ended.");
     return this.#tokens;
   }
 
-  /** A new token for an expired one: they last minutes. One renewal at a time, as each uses up the last. */
-  #renew(): Promise<void> {
-    return (this.#renewing ??= (async () => {
-      const { refresh_token } = this.#live();
-      if (!refresh_token) throw this.#stop("Admin access has expired.");
-      const oauth = new OAuth2(metadataFor(this.#grant), { clientId: this.#grant.clientId }, undefined, { fetchFn: noRedirectFetch });
-      let next: Tokens;
-      try {
-        next = await oauth.performRefreshTokenGrant(refresh_token);
-      } catch (err) {
-        const status = err instanceof OAuth2HTTPError ? (err.httpStatus ?? 0) : 0;
-        if (status >= 400 && status < 500 && status !== 408 && status !== 429) throw this.#stop("Admin access has expired.");
-        throw new AdminError("Couldn't reach the sign-in server to renew admin access. Try again.");
-      }
-      if (!this.#tokens) {
-        revoke(this.#grant, next); // Closed meanwhile.
-        this.#live();
-      }
-      this.#take({ ...next, refresh_token: next.refresh_token ?? refresh_token });
-    })().finally(() => (this.#renewing = null)));
-  }
-
   /** Read one of the admin pages. */
   async read<T>(page: AdminPage, query?: Record<string, string>, signal?: AbortSignal): Promise<T> {
-    this.#live();
-    this.#used();
-    if (this.#expiresAt - Date.now() < EXPIRY_MARGIN_MS) await this.#renew();
-    let res = await this.#send(page, query, signal);
-    if (res.status === 401) {
-      await this.#renew();
-      res = await this.#send(page, query, signal);
-      if (res.status === 401) throw this.#stop("Your homeserver no longer accepts this admin access.");
+    const { access_token } = this.#live();
+    const url = pageUrl(this.#baseUrl, page, query);
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        ...CAREFUL,
+        headers: { Authorization: `Bearer ${access_token}` },
+        signal: signal ? AbortSignal.any([signal, this.#over.signal]) : this.#over.signal,
+      });
+    } catch (err) {
+      this.#live();
+      if (signal?.aborted) throw err;
+      throw new AdminError("Couldn't reach your homeserver's admin pages.");
     }
+    this.#live();
+    if (res.status === 401) throw this.#stop("Your homeserver no longer accepts this admin access.");
     if (res.status === 403) throw this.#stop("Your account isn't an admin of this homeserver.");
     if (res.status === 429) throw new AdminError("Too many requests. Wait a moment, then try again.");
     if (!res.ok) throw new AdminError(`Your homeserver answered with an error (${res.status}).`);
@@ -293,24 +290,6 @@ export class AdminAccess {
     this.#live();
     return body;
   }
-
-  async #send(page: AdminPage, query?: Record<string, string>, signal?: AbortSignal): Promise<Response> {
-    const { access_token } = this.#live();
-    let res: Response;
-    try {
-      res = await fetch(pageUrl(this.#baseUrl, page, query), {
-        ...CAREFUL,
-        headers: { Authorization: `Bearer ${access_token}` },
-        signal: signal ? AbortSignal.any([signal, this.#over.signal]) : this.#over.signal,
-      });
-    } catch (err) {
-      this.#live();
-      if (signal?.aborted) throw err;
-      throw new AdminError("Couldn't reach your homeserver's admin pages.");
-    }
-    this.#live();
-    return res;
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -318,7 +297,8 @@ export class AdminAccess {
 
 export type AdminState =
   | { kind: "none" }
-  | { kind: "finishing"; sessionId: string }
+  /** `giveUp`: revokes what has been issued so far, at once. */
+  | { kind: "finishing"; sessionId: string; giveUp(): void }
   | { kind: "ready"; sessionId: string; access: AdminAccess }
   | { kind: "failed"; sessionId: string | null; message: string };
 
@@ -339,14 +319,16 @@ export function onAdminState(listener: () => void): () => void {
 
 /** Close the view: admin access is given up, also if it's still on its way. */
 export function endAdminAccess() {
+  asking++; // Nor is one being asked for any more.
   if (current.kind === "none") return;
   if (current.kind === "ready") current.access.end();
+  if (current.kind === "finishing") current.giveUp();
   set(NONE);
 }
 
 /** Only the session that asked for it may have it: with another, or none, it's given up. */
 export function keepAdminFor(sessionId: string | null) {
-  if (current.kind !== "none" && (!sessionId || current.sessionId !== sessionId)) endAdminAccess();
+  if (!sessionId || (current.kind !== "none" && current.sessionId !== sessionId)) endAdminAccess();
 }
 
 if (typeof window !== "undefined") window.addEventListener("pagehide", endAdminAccess);
@@ -359,16 +341,23 @@ export async function finishAdminAccess(callback: OAuthCallback): Promise<void> 
   endAdminAccess();
   if (!pending) return set({ kind: "failed", sessionId: readSession()?.id ?? null, message: `Admin access wasn't asked for in this tab, or was already used. ${AGAIN}` });
   const { sessionId } = pending;
-  const mine: AdminState = { kind: "finishing", sessionId };
+  // What has been issued is given up once, by whoever is first: closing the view doesn't wait for what's under way here.
+  let tokens: Tokens | null = null;
+  const giveUp = () => {
+    if (tokens) revoke(pending, tokens);
+    tokens = null;
+  };
+  const mine: AdminState = { kind: "finishing", sessionId, giveUp };
   set(mine);
   /** Closed, signed out, or asked again meanwhile. */
   const dropped = () => current !== mine || readSession()?.id !== sessionId;
 
-  let tokens: Tokens | null = null;
+  let access: AdminAccess;
   try {
     if (dropped()) throw new Error("You've signed out since.");
     const code = codeFrom(callback, pending, AGAIN);
     const oauth = new OAuth2(metadataFor(pending), { clientId: pending.clientId, codeVerifier: pending.codeVerifier }, undefined, { fetchFn: noRedirectFetch });
+    const since = Date.now();
     let granted;
     try {
       granted = await oauth.completeAuthorizationCodeGrant(code, pending.redirectUri);
@@ -387,13 +376,13 @@ export async function finishAdminAccess(callback: OAuthCallback): Promise<void> 
       });
     if (who.user_id !== pending.userId) throw new Error(`Admin access was approved as ${who.user_id}, but you're ${pending.userId} here.`);
     if (dropped()) throw new Error("You've signed out since.");
+    access = new AdminAccess(pending, granted, since, (message) => {
+      if (current.kind === "ready" && current.access === access) set({ kind: "failed", sessionId, message });
+    });
   } catch (err) {
-    if (tokens) revoke(pending, tokens);
+    giveUp();
     if (current !== mine) return;
     return set({ kind: "failed", sessionId, message: err instanceof SignInRefused ? "Admin access wasn't approved. Only admins of your homeserver can have it." : (err as Error).message });
   }
-  const access = new AdminAccess(pending, tokens, (message) => {
-    if (current.kind === "ready" && current.access === access) set({ kind: "failed", sessionId, message });
-  });
   set({ kind: "ready", sessionId, access });
 }
