@@ -158,20 +158,21 @@ export function watchNotifications(
   // once the app is on screen isn't shown, so what it's about is notified here
   // after all.
   const pushedWhileOpen = new Set<string>();
-  const leftToPush = new Map<string, () => void>();
+  const leftToPush = new Map<string, { event: MatrixEvent; instead: () => void }>();
   /** Whether push notifies about `event`. If it turns out not to, `instead` does. */
   const pushed = (event: MatrixEvent, instead: () => void) => {
     const id = event.getId()!;
     if (!pushing(client) || pushedWhileOpen.has(id)) return false;
     if (!hidden() && event.getTs() >= visibleSince) return false;
-    leftToPush.set(id, instead);
+    leftToPush.set(id, { event, instead });
     return true;
   };
-  const onPushed = (eventId: string) => {
+  const onPushed = (eventId: string, tag: string | null) => {
+    if (!isPushFor(client, tag)) return;
     pushedWhileOpen.add(eventId);
-    const show = leftToPush.get(eventId);
+    const left = leftToPush.get(eventId);
     leftToPush.delete(eventId);
-    show?.();
+    left?.instead();
   };
 
   /** Whether you've read `event`, here or on another device. An invite has no ID, and isn't read but answered. */
@@ -377,6 +378,7 @@ export function watchNotifications(
   const onMembership = (room: Room, membership: string) => {
     invites.delete(room.roomId);
     invited.delete(room.roomId);
+    checkPushes = isIOSApp; // An invite's may be answered.
     if (membership !== KnownMembership.Invite || client.getSyncState() !== SyncState.Syncing) return;
     invites.set(room.roomId, { n: ++arrivals });
     invited.add(room.roomId);
@@ -417,7 +419,7 @@ export function watchNotifications(
     const title = await settledRoomName(client, room);
     // Asked again: it may have been answered, or something newer notified, while the name was looked up.
     // An invite doesn't say its ID, but no one is notified of anything else in a room they're invited to.
-    const left = pushing(client) && (await shownPushes().catch(() => [])).some((p) => p.roomId === room.roomId);
+    const left = pushing(client) && (await shownPushes().catch(() => [])).some((p) => p.roomId === room.roomId && isPushFor(client, p.tag));
     const invite = left ? null : wanted();
     if (invite && latest.get(room.roomId) === mine) present(invite, room, title);
   };
@@ -470,6 +472,9 @@ export function watchNotifications(
     syncs = 0;
     if (hidden()) return;
     visibleSince = Date.now();
+    pushedWhileOpen.clear();
+    // Too old to notify about, however late its push.
+    for (const [id, { event }] of leftToPush) if (visibleSince - event.getTs() > MAX_AGE_MS) leftToPush.delete(id);
     updatePush();
   };
   // A push says only which message it's about. A thread's reply opens its

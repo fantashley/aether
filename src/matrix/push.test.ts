@@ -148,6 +148,20 @@ describe("push notifications", () => {
     expect([pushers.size, push.pushing(client)]).toEqual([1, true]);
   });
 
+  it("misses nothing asked for just as it's done", async () => {
+    // At each of the steps around the end of turning it on.
+    for (let steps = 0; steps < 40; steps++) {
+      localStorage.clear();
+      vi.resetModules();
+      push = await import("./push");
+      const { client, pushers } = server();
+      void push.startPush(client);
+      for (let i = 0; i < steps; i++) await Promise.resolve();
+      await push.stopPush(client);
+      expect([steps, pushers.size, push.pushing(client)]).toEqual([steps, 0, false]);
+    }
+  });
+
   it("makes sure again after a request it gave up on goes through late", async () => {
     vi.useFakeTimers();
     try {

@@ -143,8 +143,10 @@ it("is on while notifications are", async () => {
 
 it("notifies after all about one whose push comes too late to be shown", () => {
   const { message } = watch();
-  const arrive = native.onPushWhileOpen.mock.calls[0][0] as (id: string) => void;
+  const arrive = native.onPushWhileOpen.mock.calls[0][0] as (id: string, tag?: string) => void;
   message("$before", NOW - 1000); // Sent as the app was being opened, or by a slow clock.
+  expect(shown).toEqual([]);
+  arrive("$before", "other");
   expect(shown).toEqual([]);
   arrive("$before");
   arrive("$before");

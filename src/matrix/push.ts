@@ -126,7 +126,7 @@ async function turnOn(client: MatrixClient, over: () => boolean) {
       data: { url: GATEWAY, format: "event_id_only", default_payload: payload(pusher.tag) } as IPusherRequest["data"],
     }),
     // It may have been turned off since, and this forgotten.
-    () => goal?.client === client && !saved() && save(),
+    () => goal?.client?.getUserId() === userId && !saved() && save(),
   );
   if (over()) return;
   active = client;
@@ -144,9 +144,16 @@ async function turnOff(client: MatrixClient | null) {
 
 /** Work towards the goal, one step at a time, until it's reached or fails. It's tried again when next asked for. */
 function settle(): Promise<void> {
-  settling ??= (async () => {
+  if (settling) return settling;
+  if (!goal || goal === reached) return Promise.resolve();
+  settling = work();
+  return settling;
+}
+
+async function work() {
+  try {
     while (goal && goal !== reached) {
-      const now = goal;
+      const now: Goal = goal;
       try {
         if (now.on) await turnOn(now.client!, () => goal !== now);
         else await turnOff(now.client);
@@ -161,8 +168,10 @@ function settle(): Promise<void> {
         return;
       }
     }
-  })().finally(() => (settling = null));
-  return settling;
+  } finally {
+    // In the same step as the last look at the goal: one set later must start this again.
+    settling = null;
+  }
 }
 
 function aim(on: boolean, client: MatrixClient | null): Promise<void> {

@@ -22,7 +22,7 @@ class AetherPlugin: Plugin, UIDocumentPickerDelegate {
       webview?.evaluateJavaScript("void window.aetherTapped?.()", completionHandler: nil)
     }
     notificationGuard.onPushWhileOpen = { [weak webview] note in
-      guard let eventId = note.eventId, let json = try? JSONEncoder().encode([eventId]) else { return }
+      guard let eventId = note.eventId, let json = try? JSONEncoder().encode([eventId, note.tag]) else { return }
       webview?.evaluateJavaScript(
         "void window.aetherPushed?.(...\(String(decoding: json, as: UTF8.self)))", completionHandler: nil)
     }
