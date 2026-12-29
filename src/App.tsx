@@ -17,6 +17,7 @@ import { keepAdminFor } from "./matrix/adminAccess";
 import { canOwnDevices, claimDevice, deleteCryptoStore, type DeviceLock } from "./matrix/crypto";
 import { STORAGE_KEY, readSession } from "./matrix/storage";
 import { Login } from "./components/Login";
+import { AdminPanel } from "./components/ServerAdmin";
 import { Shell } from "./components/Shell";
 import { SignOutHere } from "./components/SignOutHere";
 
@@ -267,6 +268,8 @@ export function App({ finishingSignIn }: { finishingSignIn: Promise<Session> | n
   return (
     <ClientContext.Provider value={client}>
       <Shell onSignOut={askSignOut} oauth={session.oauth} />
+      {/* Not in the shell: that may only be saying it can't connect, and admin access always has its view. */}
+      <AdminPanel />
       {question}
     </ClientContext.Provider>
   );

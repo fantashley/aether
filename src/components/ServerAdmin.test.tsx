@@ -156,6 +156,14 @@ describe("the admin panel", () => {
     expect(unnamed).toMatch(/Unnamed!b:hs3 people, not encryptedSpacePublic/);
   });
 
+  it("gives a room without a name its alias, and still its ID", async () => {
+    read.mockResolvedValue({ total_rooms: 1, rooms: [{ room_id: "!c:hs", canonical_alias: "#c:hs", joined_members: 2, encryption: "x" }] });
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Rooms" }));
+    await settle();
+    expect(rows()[0]).toMatch(/#c:hs!c:hs2 people$/);
+  });
+
   it("shows more, listing no one twice, and tries that page again when it fails", async () => {
     let fail = true;
     read.mockImplementation(async (page, q) => {

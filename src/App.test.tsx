@@ -68,6 +68,7 @@ vi.mock("./matrix/adminAccess", () => ({ keepAdminFor: h.keepAdminFor }));
 vi.mock("./components/Shell", () => ({
   Shell: ({ onSignOut }: { onSignOut: () => void }) => <button onClick={onSignOut}>shell sign out</button>,
 }));
+vi.mock("./components/ServerAdmin", () => ({ AdminPanel: () => <p>admin panel</p> }));
 vi.mock("./components/Login", () => ({ Login: () => <p>login screen</p> }));
 
 const { App } = await import("./App");
@@ -216,6 +217,14 @@ describe("admin access", () => {
     await running();
     expect(h.keepAdminFor).toHaveBeenCalledWith("s1");
     expect(ended()).toBe(false);
+  });
+
+  it("has its view wherever there's a client, whatever the shell shows", async () => {
+    await running();
+    expect(screen.getByText("admin panel")).toBeTruthy();
+    act(() => h.loggedOut!());
+    await tick();
+    expect(screen.queryByText("admin panel")).toBeNull();
   });
 
   it("ends when the client is started again", async () => {

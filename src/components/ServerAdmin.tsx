@@ -219,7 +219,7 @@ const roomRow = (r: RoomInfo) => (
     <Avatar id={r.room_id} name={r.name || r.canonical_alias || r.room_id} size={32} shape="squircle" />
     <span className="member-text">
       <span className="member-name">{r.name || r.canonical_alias || "Unnamed"}</span>
-      <span className="member-id">{r.canonical_alias || r.room_id}</span>
+      <span className="member-id">{(r.name && r.canonical_alias) || r.room_id}</span>
       <span className="member-id">
         {count(r.joined_members ?? 0, "person", "people")}
         {!r.encryption && ", not encrypted"}
