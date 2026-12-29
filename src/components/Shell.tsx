@@ -5,7 +5,8 @@ import { KnownMembership, SyncState } from "matrix-js-sdk";
 import { railSpaceFor, savedSpace, saveSpace } from "../matrix/spaces";
 import { useClient, useRoomList, useSyncState } from "../matrix/hooks";
 import { Splash } from "../App";
-import { Sidebar } from "./Sidebar";
+import { Sidebar, totalUnread } from "./Sidebar";
+import { badgeIcon } from "../native";
 import { RoomView } from "./RoomView";
 import { ReportHost } from "./ReportDialog";
 import { guardDrops } from "./FileDrop";
@@ -67,6 +68,11 @@ export function Shell({ onSignOut, oauth }: { onSignOut(): void; oauth?: { accou
     () => watchNotifications(client, { isViewing: (id) => viewing.current === id, onOpen: (t) => go.current(t) }),
     [client],
   );
+
+  // On the app's icon too, also while notifications are off: it's only a count.
+  const unread = totalUnread(rooms);
+  useEffect(() => badgeIcon(unread), [unread]);
+  useEffect(() => () => badgeIcon(0), []); // Signed out.
 
   // Once there are rooms to show (the saved ones, or a first sync), they stay,
   // however the connection goes: the notice below says if it's lost.

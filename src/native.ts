@@ -5,6 +5,7 @@ import { getCurrent, onOpenUrl } from "@tauri-apps/plugin-deep-link";
 import { confirm as nativeConfirm, message } from "@tauri-apps/plugin-dialog";
 import { onAction, removeActive } from "@tauri-apps/plugin-notification";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 /** Whether this is the desktop or mobile app. */
 export const isNative = isTauri();
@@ -49,6 +50,14 @@ export async function saveFile(file: Blob, name: string): Promise<boolean> {
 /** Have a phone's clock, icons and buttons over the page suit its theme. */
 export function matchTheme(dark: boolean, background: string) {
   if (isMobileApp) invoke("plugin:aether|match_theme", { dark, background }).catch(() => {});
+}
+
+/**
+ * Put a count on the app's icon, or take it off at 0. Computers only: a phone's
+ * would go out of date while the app isn't open. Windows doesn't show one.
+ */
+export function badgeIcon(count: number) {
+  if (isNative && !isMobileApp) getCurrentWindow().setBadgeCount(count || undefined).catch(() => {});
 }
 
 /** A tap to feel, on a phone. */
