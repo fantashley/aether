@@ -3,6 +3,7 @@ import {
   EventType,
   KnownMembership,
   MatrixEventEvent,
+  Method,
   RoomEvent,
   SyncState,
   type IRoomTimelineData,
@@ -438,34 +439,33 @@ export function watchNotifications(
     const gone = shown.filter((_, i) => are[i]).map((p) => p.id);
     if (gone.length && !stopped) await clearPushes(gone);
   };
-  /** Messages pushed that aren't loaded, as the server has them. */
-  const fetched = new Map<string, ReturnType<typeof client.fetchRoomEvent>>();
-  const fetchPushed = (roomId: string, eventId: string) => {
-    let event = fetched.get(eventId);
-    if (!event) {
-      fetched.set(eventId, (event = client.fetchRoomEvent(roomId, eventId)));
-      event.catch(() => fetched.delete(eventId));
+  /** Whether each of the last messages the server had something to notify about has been read, on any device. */
+  const readOnServer = async () => {
+    const { notifications } = await client.http.authedRequest<{ notifications: { read: boolean; event: { event_id: string } }[] }>(Method.Get, "/notifications", { limit: "100" });
+    return new Map(notifications.map((n) => [n.event.event_id, n.read]));
+  };
+  /** Invites pushed and since accepted, by event. The server doesn't say whether one was read. */
+  const accepted = new Map<string, Promise<boolean>>();
+  const isAccepted = (roomId: string, eventId: string) => {
+    let is = accepted.get(eventId);
+    if (!is) {
+      accepted.set(eventId, (is = client.fetchRoomEvent(roomId, eventId).then((e) => e.type === EventType.RoomMember && e.state_key === client.getUserId())));
+      is.catch(() => accepted.delete(eventId));
     }
-    return event;
+    return is;
   };
-  const isPushRead = async ({ roomId, eventId, tag }: Push): Promise<boolean> => {
-    if (!isPushFor(client, tag)) return pushing(client); // Someone's who was signed in here before.
-    const me = client.getUserId()!;
-    const room = client.getRoom(roomId);
-    if (!room || !eventId || room.getMyMembership() !== KnownMembership.Join) return false;
-    const known = room.findEventById(eventId);
-    if (known) return isRead(known, room);
-    const event = await fetchPushed(roomId, eventId);
-    if (event.type === EventType.RoomMember) return event.state_key === me; // The invite, accepted.
-    // A thread's reply stays until its thread is loaded.
-    if (event.content?.["m.relates_to"]?.rel_type === "m.thread") return false;
-    // From before all that's loaded, where you've read something: that's later than this.
-    const upTo = room.getEventReadUpTo(me, true);
-    const oldest = room.getLiveTimeline().getEvents()[0];
-    if (!event.origin_server_ts || !oldest || !upTo || !room.getLiveTimeline().getEvents().some((e) => e.getId() === upTo)) return false;
-    return event.origin_server_ts < oldest.getTs();
+  const clearReadPushes = () => {
+    let server: ReturnType<typeof readOnServer> | undefined;
+    return clearPushesIf(async ({ roomId, eventId, tag }) => {
+      if (!isPushFor(client, tag)) return pushing(client); // Someone's who was signed in here before.
+      const room = client.getRoom(roomId);
+      if (!room || !eventId || room.getMyMembership() !== KnownMembership.Join) return false;
+      const known = room.findEventById(eventId);
+      if (known) return isRead(known, room);
+      // Not loaded here. If the server doesn't say either, it stays.
+      return (await (server ??= readOnServer())).get(eventId) ?? isAccepted(roomId, eventId);
+    });
   };
-  const clearReadPushes = () => clearPushesIf(isPushRead);
 
   // Pushes are on while notifications are.
   const updatePush = () => {

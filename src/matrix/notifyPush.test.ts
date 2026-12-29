@@ -49,7 +49,7 @@ afterEach(() => {
 
 function watch(read: string[] = [], onOpen = vi.fn()) {
   const events = new Map<string, MatrixEvent>();
-  let stored: Record<string, number> = {};
+  const http = { authedRequest: vi.fn(async (..._: unknown[]): Promise<unknown> => Promise.reject(new Error("offline"))) };
   const room = {
     roomId: "!r",
     name: "Lounge",
@@ -58,18 +58,13 @@ function watch(read: string[] = [], onOpen = vi.fn()) {
     getJoinedMemberCount: () => 5,
     hasUserReadEvent: (_: string, id: string) => read.includes(id),
     findEventById: (id: string) => events.get(id),
-    getEventReadUpTo: () => read[0] ?? null,
-    getLiveTimeline: () => ({ getEvents: () => [...events.values()] }),
   } as unknown as Room;
   const client = Object.assign(new EventEmitter(), {
     getUserId: () => "@me:hs",
     getSyncState: () => SyncState.Syncing,
     getRoom: (id: string) => (id === "!r" ? room : null),
-    fetchRoomEvent: async (_: string, id: string) => {
-      if (!(id in stored)) throw new Error("M_NOT_FOUND");
-      if (id === "$invite") return { type: "m.room.member", state_key: "@me:hs", origin_server_ts: stored[id] };
-      return { type: "m.room.message", origin_server_ts: stored[id], content: id === "$reply" ? { "m.relates_to": { rel_type: "m.thread" } } : {} };
-    },
+    http,
+    fetchRoomEvent: async (_: string, id: string) => (id === "$invite" ? { type: "m.room.member", state_key: "@me:hs" } : { type: "m.room.message" }),
     getPushActionsForEvent: () => ({ notify: true, tweaks: {} }),
   }) as unknown as MatrixClient;
   stop = watchNotifications(client, { isViewing: () => false, onOpen });
@@ -80,7 +75,7 @@ function watch(read: string[] = [], onOpen = vi.fn()) {
     client.emit(RoomEvent.Timeline, e, room, false, false, { liveEvent: true } as never);
     synced();
   };
-  return { client, room, message, synced, onOpen, sent: (them: typeof stored) => void (stored = them) };
+  return { client, room, message, synced, onOpen, http };
 }
 const see = (state: string) => {
   visibility = state;
@@ -166,15 +161,27 @@ it("is on while notifications are", async () => {
   await vi.waitFor(() => expect(push.startPush).toHaveBeenCalledOnce());
 });
 
-it.each([
-  ["once something since was read", ["$loaded"], ["n$older", "n$invite"]],
-  ["but not while what was read is older too", ["$ancient"], ["n$invite"]],
-])("takes down a push about a message from before what's loaded, %s", async (_, read, gone) => {
-  const { message, sent } = watch(read);
-  sent({ $older: NOW - 20, $newer: NOW, $reply: NOW - 20, $invite: NOW });
-  up("$older", "$newer", "$reply", "$gone", "$invite");
-  message("$loaded", NOW - 10);
-  await vi.waitFor(() => expect(native.clearPushes).toHaveBeenCalledExactlyOnceWith(gone));
+it("goes by the server for a push about a message that isn't loaded, and leaves it if that doesn't know", async () => {
+  const { synced, http } = watch();
+  http.authedRequest.mockResolvedValue({
+    notifications: [
+      { read: true, event: { event_id: "$older" } },
+      { read: false, event: { event_id: "$newer" } },
+    ],
+  });
+  up("$older", "$newer", "$unlisted", "$invite");
+  synced();
+  await vi.waitFor(() => expect(native.clearPushes).toHaveBeenCalledExactlyOnceWith(["n$older", "n$invite"]));
+  expect(http.authedRequest).toHaveBeenCalledOnce();
+});
+
+it("leaves them if the server can't be asked", async () => {
+  const { synced } = watch();
+  up("$older");
+  synced();
+  await settle();
+  expect(native.shownPushes).toHaveBeenCalled();
+  expect(native.clearPushes).not.toHaveBeenCalled();
 });
 
 it("takes down an invite's push once it's declined", async () => {

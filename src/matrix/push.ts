@@ -146,8 +146,10 @@ async function turnOff(client: MatrixClient | null) {
   // even if it can't be told here.
   await bounded(stopping.catch(() => (stopping = stopPushes())));
   const pusher = saved();
+  const before = upsets;
   if (client && pusher && pusher.userId === client.getUserId()) await bounded(client.removePusher(pusher.pushkey, pusher.appId));
-  localStorage.removeItem(SAVED);
+  // An earlier request may have put it back since: it's then removed again.
+  if (upsets === before) localStorage.removeItem(SAVED);
 }
 
 /** Work towards the goal, one step at a time, until it's reached or fails. It's tried again when next asked for. */

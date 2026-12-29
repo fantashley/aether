@@ -210,6 +210,33 @@ describe("push notifications", () => {
     }
   });
 
+  it("makes sure again when a late one goes through while it's being turned off", async () => {
+    vi.useFakeTimers();
+    try {
+      const { client, pushers } = server();
+      const set = hold(client.setPusher);
+      const starting = push.startPush(client);
+      await vi.advanceTimersByTimeAsync(20_000);
+      await starting;
+      let answer!: () => void;
+      client.removePusher.mockImplementationOnce(async () => {
+        pushers.clear();
+        await new Promise<void>((r) => (answer = r));
+      });
+      const stopped = push.stopPush(client);
+      await vi.advanceTimersByTimeAsync(0);
+      set();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(pushers.size).toBe(1);
+      answer();
+      await stopped;
+      expect(pushers.size).toBe(0);
+      expect(localStorage.getItem("aether.push")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("stops here at once, whatever the homeserver is still being asked", async () => {
     const { client } = server();
     const go = hold(client.setPusher);
