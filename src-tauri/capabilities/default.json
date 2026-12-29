@@ -15,6 +15,7 @@
     "aether:allow-clear-pushed",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
+    "core:window:allow-set-badge-count",
     "deep-link:allow-get-current",
     "dialog:allow-message",
     "notification:allow-is-permission-granted",
