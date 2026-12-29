@@ -318,7 +318,71 @@ describe("closing it while it's on its way", () => {
   });
 });
 
+describe("the deadline, while it's still being checked who it's for", () => {
+  /** Admin access that lasts a day, by the sign-in server's word, with whoami held up. */
+  async function stall() {
+    const callback = answerTo(await begin());
+    let arrive!: (r: Response) => void;
+    answer = (r) =>
+      r.url.pathname === "/oauth2/token"
+        ? json(200, { access_token: "a", token_type: "Bearer", expires_in: 86_400 })
+        : r.url.pathname.endsWith("/account/whoami")
+          ? new Promise((ok) => (arrive = ok))
+          : undefined;
+    const finishing = finishAdminAccess(callback);
+    await vi.waitFor(() => expect(arrive).toBeDefined());
+    return { finishing, arrive };
+  }
+
+  it("ends it, and a late answer doesn't bring it back", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const { finishing, arrive } = await stall();
+    vi.advanceTimersByTime(LONGEST_MS - 1000);
+    expect(adminState().kind).toBe("finishing");
+    vi.advanceTimersByTime(1000);
+    expect(failure()).toMatch(/only lasts/);
+    expect(revoked()).toEqual(["a"]);
+    arrive(json(200, { user_id: whoami }));
+    await finishing;
+    expect(failure()).toMatch(/only lasts/);
+    expect(revoked()).toEqual(["a"]);
+  });
+
+  it("goes by the clock there too", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { finishing, arrive } = await stall();
+    vi.setSystemTime(Date.now() + LONGEST_MS);
+    arrive(json(200, { user_id: whoami }));
+    await finishing;
+    expect(failure()).toMatch(/only lasts/);
+    expect(revoked()).toEqual(["a"]);
+  });
+});
+
 describe("AdminAccess", () => {
+  it("sends nothing, and is given up, once the session is gone, even before the app says so", async () => {
+    for (const leave of [() => clearSession(), () => saveSession({ ...session, id: "s2" })]) {
+      saveSession(session);
+      const access = await getAccess();
+      const [reads, before] = [adminReads().length, revoked().length];
+      leave();
+      await expect(access.read("users")).rejects.toThrow(/signed out/);
+      expect(adminReads()).toHaveLength(reads);
+      expect(revoked()).toHaveLength(before + 1);
+    }
+  });
+
+  it("passes on that a read was called off, also while its answer comes in", async () => {
+    const access = await getAccess();
+    const off = new AbortController();
+    answer = (r) =>
+      r.url.pathname.endsWith("/users")
+        ? ({ ok: true, status: 200, json: async () => (off.abort(), Promise.reject(new DOMException("off", "AbortError"))) } as unknown as Response)
+        : undefined;
+    await expect(access.read("users", undefined, off.signal)).rejects.toThrow("off");
+    expect(adminState().kind).toBe("ready");
+  });
+
   it("sends nothing for a page that isn't one of the three", async () => {
     const access = await getAccess();
     const before = sent.length;

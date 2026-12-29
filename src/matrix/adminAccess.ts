@@ -220,12 +220,14 @@ export class AdminAccess {
   readonly #over = new AbortController();
   readonly #grant: Grant;
   readonly #baseUrl: string;
+  readonly #sessionId: string;
   readonly #onOver: (why: string) => void;
 
   /** `since`: when the tokens were asked for, so they're never thought to last longer than they do. */
-  constructor(pending: Grant & { baseUrl: string }, tokens: Tokens, since: number, onOver: (why: string) => void) {
+  constructor(pending: Grant & { baseUrl: string; sessionId: string }, tokens: Tokens, since: number, onOver: (why: string) => void) {
     this.#grant = pending;
     this.#baseUrl = pending.baseUrl;
+    this.#sessionId = pending.sessionId;
     this.#onOver = onOver;
     this.#tokens = tokens;
     this.#deadline = since + Math.min((tokens.expires_in ?? Infinity) * 1000, LONGEST_MS);
@@ -252,9 +254,16 @@ export class AdminAccess {
   }
   #expire = () => this.#stop("Admin access only lasts a few minutes, and has ended.");
 
+  /** Throws if it's over. */
+  check(): void {
+    this.#live();
+  }
+
   #live(): Tokens {
     // By the clock, not only the timer: that doesn't run while the computer sleeps.
     if (this.#tokens && Date.now() >= this.#deadline) throw this.#expire();
+    // Signed out, here or in another tab, before the app has caught up with it.
+    if (this.#tokens && readSession()?.id !== this.#sessionId) throw this.#stop("You've signed out since.");
     if (!this.#tokens) throw new AdminError("Admin access has ended.");
     return this.#tokens;
   }
@@ -283,8 +292,9 @@ export class AdminAccess {
     let body: T;
     try {
       body = (await res.json()) as T;
-    } catch {
+    } catch (err) {
       this.#live();
+      if (signal?.aborted) throw err;
       throw new AdminError("Your homeserver's answer couldn't be read.");
     }
     this.#live();
@@ -297,13 +307,14 @@ export class AdminAccess {
 
 export type AdminState =
   | { kind: "none" }
-  /** `giveUp`: revokes what has been issued so far, at once. */
-  | { kind: "finishing"; sessionId: string; giveUp(): void }
+  | { kind: "finishing"; sessionId: string }
   | { kind: "ready"; sessionId: string; access: AdminAccess }
   | { kind: "failed"; sessionId: string | null; message: string };
 
 const NONE: AdminState = { kind: "none" };
 let current: AdminState = NONE;
+/** What has been issued, from the moment it is: also while it's still being checked who it's for. */
+let issued: AdminAccess | null = null;
 const listeners = new Set<() => void>();
 
 function set(next: AdminState) {
@@ -320,10 +331,9 @@ export function onAdminState(listener: () => void): () => void {
 /** Close the view: admin access is given up, also if it's still on its way. */
 export function endAdminAccess() {
   asking++; // Nor is one being asked for any more.
-  if (current.kind === "none") return;
-  if (current.kind === "ready") current.access.end();
-  if (current.kind === "finishing") current.giveUp();
-  set(NONE);
+  issued?.end();
+  issued = null;
+  if (current.kind !== "none") set(NONE);
 }
 
 /** Only the session that asked for it may have it: with another, or none, it's given up. */
@@ -341,18 +351,12 @@ export async function finishAdminAccess(callback: OAuthCallback): Promise<void> 
   endAdminAccess();
   if (!pending) return set({ kind: "failed", sessionId: readSession()?.id ?? null, message: `Admin access wasn't asked for in this tab, or was already used. ${AGAIN}` });
   const { sessionId } = pending;
-  // What has been issued is given up once, by whoever is first: closing the view doesn't wait for what's under way here.
-  let tokens: Tokens | null = null;
-  const giveUp = () => {
-    if (tokens) revoke(pending, tokens);
-    tokens = null;
-  };
-  const mine: AdminState = { kind: "finishing", sessionId, giveUp };
+  const mine: AdminState = { kind: "finishing", sessionId };
   set(mine);
   /** Closed, signed out, or asked again meanwhile. */
   const dropped = () => current !== mine || readSession()?.id !== sessionId;
 
-  let access: AdminAccess;
+  let access: AdminAccess | null = null;
   try {
     if (dropped()) throw new Error("You've signed out since.");
     const code = codeFrom(callback, pending, AGAIN);
@@ -365,9 +369,17 @@ export async function finishAdminAccess(callback: OAuthCallback): Promise<void> 
       if (err instanceof OAuth2HTTPError && err.error === "invalid_client") forgetClient(pending.issuer, pending.redirectUri);
       throw new Error(`Couldn't finish with the sign-in server. ${AGAIN}`);
     }
-    tokens = granted;
+    // From here on it ends by its deadline, whatever is still under way.
+    const got: AdminAccess = new AdminAccess(pending, granted, since, (message) => {
+      if (issued !== got) return;
+      issued = null;
+      set({ kind: "failed", sessionId, message });
+    });
+    access = got;
     if (dropped()) throw new Error("You've signed out since.");
+    issued = got;
     if (granted.scope !== undefined && !granted.scope.split(" ").includes("urn:synapse:admin:*")) throw new Error("The sign-in server didn't give admin access.");
+    got.check();
     // The browser may be signed in to the sign-in server as someone else.
     const who = await createClient({ baseUrl: pending.baseUrl, accessToken: granted.access_token, fetchFn: noRedirectFetch })
       .whoami()
@@ -375,14 +387,13 @@ export async function finishAdminAccess(callback: OAuthCallback): Promise<void> 
         throw new Error(`Couldn't check who admin access is for. ${AGAIN}`);
       });
     if (who.user_id !== pending.userId) throw new Error(`Admin access was approved as ${who.user_id}, but you're ${pending.userId} here.`);
+    got.check();
     if (dropped()) throw new Error("You've signed out since.");
-    access = new AdminAccess(pending, granted, since, (message) => {
-      if (current.kind === "ready" && current.access === access) set({ kind: "failed", sessionId, message });
-    });
+    set({ kind: "ready", sessionId, access: got });
   } catch (err) {
-    giveUp();
+    access?.end();
     if (current !== mine) return;
-    return set({ kind: "failed", sessionId, message: err instanceof SignInRefused ? "Admin access wasn't approved. Only admins of your homeserver can have it." : (err as Error).message });
+    issued = null;
+    set({ kind: "failed", sessionId, message: err instanceof SignInRefused ? "Admin access wasn't approved. Only admins of your homeserver can have it." : (err as Error).message });
   }
-  set({ kind: "ready", sessionId, access });
 }
