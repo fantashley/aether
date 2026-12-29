@@ -10,7 +10,6 @@ const native = vi.hoisted(() => ({
   onNotificationTap: vi.fn((..._: unknown[]) => () => {}),
   shownPushes: vi.fn(async (): Promise<{ id: string; roomId: string; eventId: string | null; tag?: string }[]> => []),
   notificationsAllowed: vi.fn(async () => true),
-  onPushWhileOpen: vi.fn((..._: unknown[]) => {}),
   clearPushes: vi.fn(async (_: string[]) => {}),
 }));
 const push = vi.hoisted(() => ({ isPushFor: vi.fn((_: unknown, tag?: string | null) => tag !== "other"), pushing: vi.fn(() => true), startPush: vi.fn(async () => {}), stopPush: vi.fn(async () => {}) }));
@@ -35,6 +34,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   shown.length = 0;
   visibility = "visible";
+  native.shownPushes.mockResolvedValue([]);
   vi.stubGlobal("Notification", FakeNotification);
   vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility as DocumentVisibilityState);
   vi.spyOn(Date, "now").mockReturnValue(NOW);
@@ -49,6 +49,7 @@ afterEach(() => {
 
 function watch(read: string[] = [], onOpen = vi.fn()) {
   const events = new Map<string, MatrixEvent>();
+  let stored: Record<string, number> = {};
   const room = {
     roomId: "!r",
     name: "Lounge",
@@ -57,13 +58,16 @@ function watch(read: string[] = [], onOpen = vi.fn()) {
     getJoinedMemberCount: () => 5,
     hasUserReadEvent: (_: string, id: string) => read.includes(id),
     findEventById: (id: string) => events.get(id),
-    getLiveTimeline: () => ({ getEvents: () => [...events.values()] }),
-    hasThreadUnreadNotification: () => false,
+    getReadReceiptForUserId: () => ({ eventId: "$x", data: { ts: NOW - 10 } }),
   } as unknown as Room;
   const client = Object.assign(new EventEmitter(), {
     getUserId: () => "@me:hs",
     getSyncState: () => SyncState.Syncing,
     getRoom: (id: string) => (id === "!r" ? room : null),
+    fetchRoomEvent: async (_: string, id: string) => {
+      if (!(id in stored)) throw new Error("M_NOT_FOUND");
+      return { origin_server_ts: stored[id], content: id === "$reply" ? { "m.relates_to": { rel_type: "m.thread" } } : {} };
+    },
     getPushActionsForEvent: () => ({ notify: true, tweaks: {} }),
   }) as unknown as MatrixClient;
   stop = watchNotifications(client, { isViewing: () => false, onOpen });
@@ -74,23 +78,42 @@ function watch(read: string[] = [], onOpen = vi.fn()) {
     client.emit(RoomEvent.Timeline, e, room, false, false, { liveEvent: true } as never);
     synced();
   };
-  return { message, synced, onOpen };
+  return { message, synced, onOpen, sent: (them: typeof stored) => void (stored = them) };
 }
 const see = (state: string) => {
   visibility = state;
   document.dispatchEvent(new Event("visibilitychange"));
 };
 
-it("leaves what comes while the app isn't on screen to push, then and once it's back", () => {
+const up = (...ids: string[]) => native.shownPushes.mockResolvedValue(ids.map((eventId) => ({ id: `n${eventId}`, roomId: "!r", eventId })));
+const settle = () => new Promise((r) => setTimeout(r));
+
+it("leaves what comes while the app isn't on screen to push", async () => {
   const { message } = watch();
   see("hidden");
-  message("$behind", NOW + 1000);
-  vi.mocked(Date.now).mockReturnValue(NOW + 60_000);
+  message("$behind", NOW - 2);
+  await settle();
+  up("$behind", "$caughtUp");
   see("visible");
-  message("$caughtUp", NOW + 30_000);
+  message("$caughtUp", NOW - 1); // Pushed while the app was suspended.
+  await settle();
   expect(shown).toEqual([]);
-  message("$open", NOW + 61_000);
-  expect(shown).toEqual(["Bob: $open"]);
+  message("$open", NOW);
+  await vi.waitFor(() => expect(shown).toEqual(["Bob: $open"]));
+});
+
+it("notifies after all, once the app is back, about what push didn't show", async () => {
+  const { message } = watch();
+  see("hidden");
+  message("$late", NOW - 1);
+  await settle();
+  expect(shown).toEqual([]);
+  see("visible"); // A push that comes from now on isn't shown.
+  await vi.waitFor(() => expect(shown).toEqual(["Bob: $late"]));
+  see("hidden");
+  see("visible");
+  await settle();
+  expect(shown).toHaveLength(1);
 });
 
 it("shows them itself while push isn't on", () => {
@@ -141,32 +164,12 @@ it("is on while notifications are", async () => {
   await vi.waitFor(() => expect(push.startPush).toHaveBeenCalledOnce());
 });
 
-it("notifies after all about one whose push comes too late to be shown", () => {
-  const { message } = watch();
-  const arrive = native.onPushWhileOpen.mock.calls[0][0] as (id: string, tag?: string) => void;
-  message("$before", NOW - 1000); // Sent as the app was being opened, or by a slow clock.
-  expect(shown).toEqual([]);
-  arrive("$before", "other");
-  expect(shown).toEqual([]);
-  arrive("$before");
-  arrive("$before");
-  expect(shown).toEqual(["Bob: $before"]);
-  arrive("$first"); // Before the sync that brings it.
-  message("$first", NOW - 500);
-  expect(shown).toEqual(["Bob: $before", "Bob: $first"]);
-});
-
-it("takes down pushes about older messages than it has, once all is read", async () => {
-  const { message, synced } = watch(["$last"]);
-  message("$last", NOW);
-  see("visible");
-  native.shownPushes.mockResolvedValue([{ id: "1", roomId: "!r", eventId: "$older" }]);
-  synced(); // May have been asked for before the push.
-  await new Promise((r) => setTimeout(r));
-  expect(native.clearPushes).not.toHaveBeenCalled();
+it("takes down a push about an older message than it has, if the room was read since", async () => {
+  const { synced, sent } = watch();
+  sent({ $older: NOW - 20, $newer: NOW, $reply: NOW - 20 });
+  up("$older", "$newer", "$reply", "$gone");
   synced();
-  await vi.waitFor(() => expect(native.clearPushes).toHaveBeenCalledExactlyOnceWith(["1"]));
-  native.shownPushes.mockResolvedValue([]);
+  await vi.waitFor(() => expect(native.clearPushes).toHaveBeenCalledExactlyOnceWith(["n$older"]));
 });
 
 it("turns push off when notifications are no longer allowed in the system's settings", async () => {

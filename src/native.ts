@@ -91,14 +91,6 @@ export interface NotifiedAbout {
 
 /** Who is signed in, and how to open what a tapped notification is about. */
 let opener: { userId: string | null; open(target: NotifiedAbout["target"], tag?: string | null): void } | null = null;
-/** Told of a push that came while the app is on screen, which iOS then doesn't show. */
-let onPushed: ((eventId: string, tag: string | null) => void) | null = null;
-
-/** Be told which message each push that isn't shown, as the app is on screen, is about. */
-export function onPushWhileOpen(tell: ((eventId: string, tag: string | null) => void) | null) {
-  onPushed = tell;
-}
-
 /** Open what the last tapped notification is about: any on Android, a push on iOS. */
 let openTapped = async () => {};
 
@@ -238,8 +230,8 @@ export function nativeNotifications(replaces = isMobileApp, android = deviceName
       const { target, tag } = JSON.parse(about) as Omit<NotifiedAbout, "userId">;
       to.open(target, tag ?? null);
     };
-    // AetherPlugin.swift calls these.
-    Object.assign(window, { aetherTapped: () => void openTapped().catch(() => {}), aetherPushed: (eventId: string, tag: string | null) => onPushed?.(eventId, tag) });
+    // AetherPlugin.swift calls this when one is tapped.
+    Object.assign(window, { aetherTapped: () => void openTapped().catch(() => {}) });
   }
   onAction((n) => {
     const { actionId, notification } = n as { actionId?: string; notification?: { id?: number } };

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { IPusherRequest, MatrixClient } from "matrix-js-sdk";
+import { randomId } from "./storage";
 import { deviceName, isIOSApp, pushToken, stopPushes } from "../native";
 
 // Notifications while the app on an iPhone or iPad isn't open. The homeserver
@@ -49,6 +50,10 @@ let reached: Goal | null = null;
 /** Who the homeserver has said, since the app started, that it pushes for. */
 let active: MatrixClient | null = null;
 let settling: Promise<void> | null = null;
+/** How often a request that was given up on turned out to go through late, which may have undone what came after it. */
+let upsets = 0;
+/** Turning them off on this device, which has to be done before they're turned on again. */
+let stopping: Promise<void> = Promise.resolve();
 
 let failed = false;
 const watchers = new Set<() => void>();
@@ -86,6 +91,7 @@ async function bounded<T>(what: Promise<T>, whenLate?: () => void): Promise<T> {
   const again = () => {
     if (!late) return;
     whenLate?.();
+    upsets++;
     reached = null;
     void settle();
   };
@@ -100,12 +106,14 @@ async function bounded<T>(what: Promise<T>, whenLate?: () => void): Promise<T> {
 }
 
 async function turnOn(client: MatrixClient, over: () => boolean) {
+  await bounded(stopping.catch(() => {}));
+  if (over()) return;
   const { token, sandbox } = await bounded(pushToken());
   if (over()) return;
   const userId = client.getUserId();
   const before = saved();
   const mine = before?.userId === userId ? before : null;
-  const pusher: Pusher = { userId, tag: mine?.tag ?? crypto.randomUUID(), pushkey: token, appId: appId(sandbox) };
+  const pusher: Pusher = { userId, tag: mine?.tag ?? randomId(), pushkey: token, appId: appId(sandbox) };
   if (mine && (mine.pushkey !== pusher.pushkey || mine.appId !== pusher.appId)) {
     // Apple no longer takes the old one, so it goes by itself if this fails.
     await bounded(client.removePusher(mine.pushkey, mine.appId)).catch(() => {});
@@ -136,7 +144,7 @@ async function turnOn(client: MatrixClient, over: () => boolean) {
 async function turnOff(client: MatrixClient | null) {
   // Apple then refuses pushes, and the gateway has the homeserver give up,
   // even if it can't be told here.
-  await stopPushes();
+  await bounded(stopping.catch(() => (stopping = stopPushes())));
   const pusher = saved();
   if (client && pusher && pusher.userId === client.getUserId()) await bounded(client.removePusher(pusher.pushkey, pusher.appId));
   localStorage.removeItem(SAVED);
@@ -154,10 +162,11 @@ async function work() {
   try {
     while (goal && goal !== reached) {
       const now: Goal = goal;
+      const before = upsets;
       try {
         if (now.on) await turnOn(now.client!, () => goal !== now);
         else await turnOff(now.client);
-        if (goal === now) reached = now;
+        if (goal === now && upsets === before) reached = now;
       } catch (err) {
         if (goal !== now) continue;
         console.warn(`Couldn't turn push notifications ${now.on ? "on" : "off"}`, err);
@@ -176,7 +185,14 @@ async function work() {
 
 function aim(on: boolean, client: MatrixClient | null): Promise<void> {
   if (!isIOSApp) return Promise.resolve();
-  if (goal?.on !== on || goal.client !== client) goal = { on, client };
+  if (goal?.on !== on || goal.client !== client) {
+    goal = { on, client };
+    // At once, whatever is still being asked of the homeserver: the app may not run for much longer.
+    if (!on) {
+      stopping = stopPushes();
+      stopping.catch(() => {}); // Tried again below.
+    }
+  }
   if (!on) {
     active = null;
     if (failed) setFailed(false);

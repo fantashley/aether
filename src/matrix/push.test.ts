@@ -182,6 +182,45 @@ describe("push notifications", () => {
     }
   });
 
+  it("makes sure again when that happens while another request is under way", async () => {
+    vi.useFakeTimers();
+    try {
+      const { client, pushers } = server();
+      await push.startPush(client);
+      const removed = hold(client.removePusher);
+      const stopped = push.stopPush(client);
+      await vi.advanceTimersByTimeAsync(20_000);
+      await stopped;
+      // The server does as asked at once, but its answer is slow.
+      let answer!: () => void;
+      client.setPusher.mockImplementationOnce(async (p) => {
+        pushers.set(`${p.app_id} ${p.pushkey}`, p);
+        await new Promise<void>((r) => (answer = r));
+      });
+      const starting = push.startPush(client);
+      await vi.advanceTimersByTimeAsync(0);
+      removed();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(pushers.size).toBe(0);
+      answer();
+      await starting;
+      expect([pushers.size, push.pushing(client)]).toEqual([1, true]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops here at once, whatever the homeserver is still being asked", async () => {
+    const { client } = server();
+    const go = hold(client.setPusher);
+    void push.startPush(client);
+    await vi.waitFor(() => expect(client.setPusher).toHaveBeenCalled());
+    const stopped = push.stopPush(client);
+    expect(native.stopPushes).toHaveBeenCalledOnce();
+    go();
+    await stopped;
+  });
+
   it("doesn't keep signing out waiting", async () => {
     vi.useFakeTimers();
     try {
