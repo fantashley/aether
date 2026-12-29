@@ -16,6 +16,8 @@ struct PushedNote: Encodable {
   let id: String
   let roomId: String
   let eventId: String?
+  /// The app's own, from src/matrix/push.ts.
+  let tag: String?
 }
 
 struct PushedNotes: Encodable {
@@ -33,6 +35,7 @@ private struct About: Encodable {
     let eventId: String?
   }
   let target: Target
+  let tag: String?
 }
 
 private struct Tapped: Encodable {
@@ -57,7 +60,8 @@ class Push {
   /// Ask Apple for the token. Without a connection, the answer comes once there is one.
   func register(_ invoke: Invoke) {
     guard listen() else { return invoke.reject("Aether can't be told its push token.") }
-    waiting.append(invoke)
+    answer { $0.reject("Asked again.") }
+    waiting = [invoke]
     UIApplication.shared.registerForRemoteNotifications()
   }
 
@@ -65,6 +69,7 @@ class Push {
   func stop() {
     UIApplication.shared.unregisterForRemoteNotifications()
     tapped = nil
+    answer { $0.reject("Turned off.") }
     Push.delivered { Push.clear($0.map(\.request.identifier)) }
   }
 
@@ -76,7 +81,7 @@ class Push {
   func takeTapped(_ invoke: Invoke) {
     defer { tapped = nil }
     guard let note = tapped.flatMap(Push.note),
-      let about = try? JSONEncoder().encode(About(target: .init(roomId: note.roomId, eventId: note.eventId)))
+      let about = try? JSONEncoder().encode(About(target: .init(roomId: note.roomId, eventId: note.eventId), tag: note.tag))
     else { return invoke.resolve(Tapped(about: nil)) }
     invoke.resolve(Tapped(about: String(decoding: about, as: UTF8.self)))
   }
@@ -95,7 +100,9 @@ class Push {
   static func note(_ notification: UNNotification) -> PushedNote? {
     let info = notification.request.content.userInfo
     guard let roomId = info["room_id"] as? String else { return nil }
-    return PushedNote(id: notification.request.identifier, roomId: roomId, eventId: info["event_id"] as? String)
+    return PushedNote(
+      id: notification.request.identifier, roomId: roomId, eventId: info["event_id"] as? String,
+      tag: info["tag"] as? String)
   }
 
   /// UIKit tells only the app's delegate the token, and that is Tauri's, which

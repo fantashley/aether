@@ -21,6 +21,11 @@ class AetherPlugin: Plugin, UIDocumentPickerDelegate {
     notificationGuard.onPushTap = { [weak webview] in
       webview?.evaluateJavaScript("void window.aetherTapped?.()", completionHandler: nil)
     }
+    notificationGuard.onPushWhileOpen = { [weak webview] note in
+      guard let eventId = note.eventId, let json = try? JSONEncoder().encode([eventId]) else { return }
+      webview?.evaluateJavaScript(
+        "void window.aetherPushed?.(...\(String(decoding: json, as: UTF8.self)))", completionHandler: nil)
+    }
   }
 
   /// Turn on pushes, and say where to send them.
@@ -127,14 +132,15 @@ class AetherPlugin: Plugin, UIDocumentPickerDelegate {
 }
 
 /// Tauri's notification plugin crashes when someone taps a notification that
-/// an earlier run of the app showed, or that Apple's push service did: it only
-/// knows its own from this run. The others are kept from it here (a tap still
-/// opens the app, and what a push is about). Made after that plugin, whose
-/// place it takes as the one told about notifications.
+/// an earlier run of the app showed: it only knows this run's. Those are kept
+/// from it here (the tap still opens the app). It also does nothing with those
+/// from Apple's push service, which are handled here instead. Made after that
+/// plugin, whose place it takes as the one told about notifications.
 class NotificationGuard: NSObject, UNUserNotificationCenterDelegate {
   private let started = Date()
   private weak var plugin: UNUserNotificationCenterDelegate?
   var onPushTap: (() -> Void)?
+  var onPushWhileOpen: ((PushedNote) -> Void)?
 
   override init() {
     super.init()
@@ -149,7 +155,12 @@ class NotificationGuard: NSObject, UNUserNotificationCenterDelegate {
     withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
     // While Aether is open, the page shows its own, which say more.
-    if Push.isPush(notification) { return done([]) }
+    if Push.isPush(notification) {
+      if let note = Push.note(notification) {
+        DispatchQueue.main.async { self.onPushWhileOpen?(note) }
+      }
+      return done([])
+    }
     guard let show = plugin?.userNotificationCenter(_:willPresent:withCompletionHandler:) else { return done([]) }
     show(center, notification, done)
   }

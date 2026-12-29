@@ -85,10 +85,20 @@ function returnFromSignIn(urls: string[] | null, expected: (url: string) => bool
 export interface NotifiedAbout {
   userId: string | null;
   target: { roomId: string; eventId?: string };
+  /** The push's, on iOS: see src/matrix/push.ts. */
+  tag?: string | null;
 }
 
 /** Who is signed in, and how to open what a tapped notification is about. */
-let opener: { userId: string | null; open(target: NotifiedAbout["target"]): void } | null = null;
+let opener: { userId: string | null; open(target: NotifiedAbout["target"], tag?: string | null): void } | null = null;
+/** Told of a push that came while the app is on screen, which iOS then doesn't show. */
+let onPushed: ((eventId: string) => void) | null = null;
+
+/** Be told which message each push that isn't shown, as the app is on screen, is about. */
+export function onPushWhileOpen(tell: ((eventId: string) => void) | null) {
+  onPushed = tell;
+}
+
 /** Open what the last tapped notification is about: any on Android, a push on iOS. */
 let openTapped = async () => {};
 
@@ -96,7 +106,7 @@ let openTapped = async () => {};
  * Open what notifications from before the app last started are about, when
  * tapped, even if that's what started it. Until the returned function is called.
  */
-export function onNotificationTap(userId: string | null, open: (target: NotifiedAbout["target"]) => void): () => void {
+export function onNotificationTap(userId: string | null, open: (target: NotifiedAbout["target"], tag?: string | null) => void): () => void {
   const mine = (opener = { userId, open });
   openTapped().catch(() => {});
   return () => {
@@ -111,7 +121,10 @@ export const pushToken = () => invoke<{ token: string; sandbox: boolean }>("plug
 export const stopPushes = () => invoke<void>("plugin:aether|stop_push");
 
 /** The pushes that are up, and which message each is about. */
-export const shownPushes = () => invoke<{ id: string; roomId: string; eventId: string | null }[]>("plugin:aether|pushed");
+export const shownPushes = () => invoke<{ id: string; roomId: string; eventId: string | null; tag: string | null }[]>("plugin:aether|pushed");
+
+/** Whether the person allows notifications now, which they may have changed in the system's settings since the app started. */
+export const notificationsAllowed = async () => (await invoke<boolean | null>("plugin:notification|is_permission_granted")) === true;
 
 /** Take down pushes. */
 export const clearPushes = (ids: string[]) => invoke<void>("plugin:aether|clear_pushed", { ids });
@@ -221,11 +234,12 @@ export function nativeNotifications(replaces = isMobileApp, android = deviceName
       const to = opener;
       if (!to) return; // As above.
       const { about } = await invoke<{ about: string | null }>("plugin:aether|take_tapped");
-      // Pushes are only for whoever is signed in: signing out takes them down.
-      if (about) to.open((JSON.parse(about) as Pick<NotifiedAbout, "target">).target);
+      if (!about) return;
+      const { target, tag } = JSON.parse(about) as Omit<NotifiedAbout, "userId">;
+      to.open(target, tag ?? null);
     };
-    // AetherPlugin.swift calls this when one is tapped.
-    Object.assign(window, { aetherTapped: () => void openTapped().catch(() => {}) });
+    // AetherPlugin.swift calls these.
+    Object.assign(window, { aetherTapped: () => void openTapped().catch(() => {}), aetherPushed: (eventId: string) => onPushed?.(eventId) });
   }
   onAction((n) => {
     const { actionId, notification } = n as { actionId?: string; notification?: { id?: number } };

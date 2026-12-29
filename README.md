@@ -61,10 +61,10 @@ While the app isn't open, the homeserver sends notifications through a push gate
 
 Builds run from Xcode use Apple's sandbox server, and TestFlight's the production one, so the gateway knows them as two apps. Your team's App ID needs the Push Notifications capability.
 
-To see one in a simulator without the gateway, allow notifications in Aether, leave it, and send it one with a room's ID:
+To see one in a simulator without the gateway, turn on notifications in Aether, leave it, and send it one with a room's ID. `tag` is the one in `aether.push` in the page's local storage, which Safari's Develop menu shows; a tap on one with another tag only opens Aether.
 
 ```bash
-echo '{"aps":{"alert":{"body":"New message"}},"room_id":"!room:example.org","event_id":"$event"}' | xcrun simctl push booted com.fantashley.aether -
+echo '{"aps":{"alert":{"body":"New message"}},"room_id":"!room:example.org","event_id":"$event","tag":"..."}' | xcrun simctl push booted com.fantashley.aether -
 ```
 
 #### TestFlight

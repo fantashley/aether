@@ -191,7 +191,7 @@ describe("a tap on a push on iOS", () => {
 
   it("opens what it's about, once someone is signed in", async () => {
     // As Push.swift keeps it, until it's asked for.
-    let about: string | null = JSON.stringify({ target: { roomId: "!r", eventId: "$e" } });
+    let about: string | null = JSON.stringify({ target: { roomId: "!r", eventId: "$e" }, tag: "t" });
     tauri.invoke.mockImplementation(async () => {
       const answer = { id: null, about };
       about = null;
@@ -204,7 +204,7 @@ describe("a tap on a push on iOS", () => {
     const open = vi.fn();
     const stop = onNotificationTap("@me:hs", open);
     await settle();
-    expect(open).toHaveBeenCalledExactlyOnceWith({ roomId: "!r", eventId: "$e" });
+    expect(open).toHaveBeenCalledExactlyOnceWith({ roomId: "!r", eventId: "$e" }, "t");
     tell();
     await settle();
     expect(open).toHaveBeenCalledOnce();

@@ -3,7 +3,7 @@ import { deviceName } from "../native";
 import { AutoDiscovery, ClientEvent, HttpApiEvent, SyncState, createClient, type MatrixClient } from "matrix-js-sdk";
 import type { ValidatedAuthMetadata } from "matrix-js-sdk";
 import { disposeMedia } from "./media";
-import { forgetPush, stopPush } from "./push";
+import { forgetPush, stopPushToSignOut } from "./push";
 import { OAuthSetupError, OAuthTokens, dropPendingSignIn, keepPasswordsHome, discoverOAuth, haltClient, revokeOAuthSession } from "./oauth";
 import { cryptoCallbacksFor } from "./verification";
 import { cryptoKeyFor, cryptoPrefix, deviceCryptoBlocked, markStoreOpened, setEncryptionUnavailable } from "./crypto";
@@ -389,9 +389,6 @@ export async function endSessionLocally(client: MatrixClient | null, sessionId: 
   await withSessionLock(() => clearSession(sessionId));
 }
 
-/** How long signing out waits for the server to stop pushing to this device. */
-const PUSH_WAIT_MS = 3000;
-
 /**
  * Sign out: revoke the session where it was issued, then forget it here.
  * Resolves only once the saved session is gone, whether or not the server
@@ -399,8 +396,8 @@ const PUSH_WAIT_MS = 3000;
  */
 export async function signOut(client: MatrixClient | null, session: Session): Promise<void> {
   try {
-    // While the server still knows this device. It's not worth waiting for long: signing out ends pushes too.
-    if (client) await Promise.race([stopPush(client), sleep(PUSH_WAIT_MS)]);
+    // While the server still knows this device.
+    if (client) await stopPushToSignOut(client);
     if (session.oauth) {
       if (client) await stopClient(client);
       await revokeOAuthSession(session); // Clears the saved session too, under the same lock.

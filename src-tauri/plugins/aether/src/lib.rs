@@ -237,6 +237,8 @@ struct Pushed {
     id: String,
     room_id: String,
     event_id: Option<String>,
+    /// The app's own, from src/matrix/push.ts.
+    tag: Option<String>,
 }
 
 /// The pushes that are up.

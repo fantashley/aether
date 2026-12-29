@@ -44,11 +44,15 @@ describe("push notifications", () => {
       data: {
         url: "https://matrix.fantashley.com/_matrix/push/v1/notify",
         format: "event_id_only",
-        default_payload: { aps: { alert: { body: "New message" }, sound: "default" } },
+        default_payload: { aps: { alert: { body: "New message" }, sound: "default" }, tag: expect.any(String) },
       },
     });
     expect(push.pushing(client)).toBe(true);
-    expect(push.pushing(server("@other:hs").client)).toBe(false);
+    const { tag } = (client.setPusher.mock.calls[0][0] as unknown as { data: { default_payload: { tag: string } } }).data.default_payload;
+    expect(push.isPushFor(client, tag)).toBe(true);
+    expect(push.isPushFor(client, "another")).toBe(false);
+    const other = server("@other:hs").client;
+    expect([push.pushing(other), push.isPushFor(other, tag)]).toEqual([false, false]);
     await push.startPush(client); // Nothing more to do.
     expect(client.setPusher).toHaveBeenCalledOnce();
   });
@@ -79,47 +83,103 @@ describe("push notifications", () => {
     expect(push.pushing(client)).toBe(true);
   });
 
-  it("stops here even if the homeserver can't be told", async () => {
+  it("doesn't count on one from before that can't be made sure of", async () => {
     const { client } = server();
+    await push.startPush(client);
+    vi.resetModules();
+    push = await import("./push");
+    native.pushToken.mockRejectedValueOnce("no connection");
+    await push.startPush(client);
+    expect(push.pushing(client)).toBe(false);
+  });
+
+  it("stops here even if the homeserver can't be told, and tells it later, even after a restart", async () => {
+    const { client, pushers } = server();
     await push.startPush(client);
     client.removePusher.mockRejectedValueOnce(new Error("offline"));
     await push.stopPush(client);
-    expect(client.removePusher).toHaveBeenCalledWith("dG9rZW4=", "com.fantashley.aether.ios");
     expect(native.stopPushes).toHaveBeenCalledOnce();
     expect(push.pushing(client)).toBe(false);
-  });
-
-  it("ends up off when turned off while being turned on", async () => {
-    const { client, pushers } = server();
-    let answer!: () => void;
-    client.setPusher.mockImplementationOnce(async (p) => {
-      await new Promise<void>((r) => (answer = r));
-      pushers.set(`${p.app_id} ${p.pushkey}`, p);
-    });
-    const starting = push.startPush(client);
-    await vi.waitFor(() => expect(client.setPusher).toHaveBeenCalled());
+    expect(pushers.size).toBe(1);
+    vi.resetModules();
+    push = await import("./push");
     await push.stopPush(client);
-    answer();
-    await starting;
     expect(pushers.size).toBe(0);
-    expect(push.pushing(client)).toBe(false);
+    client.removePusher.mockClear();
+    await push.stopPush(client);
+    expect(client.removePusher).not.toHaveBeenCalled();
   });
 
-  it("ends up on when turned off and on again", async () => {
+  it("makes sure pushes are off here, whatever it remembers", async () => {
+    await push.stopPush(server().client);
+    expect(native.stopPushes).toHaveBeenCalledOnce();
+  });
+
+  /** Hold back the server's next answer to `call`, and what it does, until the returned function is called. */
+  const hold = <A extends unknown[]>(call: { mockImplementationOnce(f: (...args: A) => Promise<undefined>): unknown; getMockImplementation(): ((...args: A) => Promise<unknown>) | undefined }) => {
+    const usual = call.getMockImplementation()!;
+    let go!: () => void;
+    const held = new Promise<void>((r) => (go = r));
+    call.mockImplementationOnce(async (...args) => void (await held, await usual(...args)));
+    return go;
+  };
+
+  it.each([[["off"]], [["off", "on"]], [["off", "on", "off"]]])("ends up as last asked, while being turned on: %j", async (asked) => {
+    const { client, pushers } = server();
+    const go = hold(client.setPusher);
+    let last = push.startPush(client);
+    await vi.waitFor(() => expect(client.setPusher).toHaveBeenCalled());
+    for (const to of asked) last = to === "on" ? push.startPush(client) : push.stopPush(client);
+    go();
+    await last;
+    const on = asked.at(-1) === "on";
+    expect([pushers.size, push.pushing(client)]).toEqual([on ? 1 : 0, on]);
+  });
+
+  it("ends up on when turned on while being turned off", async () => {
     const { client, pushers } = server();
     await push.startPush(client);
-    let answer!: () => void;
-    client.removePusher.mockImplementationOnce(async (pushkey, appId) => {
-      await new Promise<void>((r) => (answer = r));
-      pushers.delete(`${appId} ${pushkey}`);
-    });
+    const go = hold(client.removePusher);
     void push.stopPush(client);
-    void push.stopPush(client);
-    const starting = push.startPush(client);
-    await new Promise((r) => setTimeout(r));
-    answer();
-    await starting;
-    expect(pushers.size).toBe(1);
-    expect(push.pushing(client)).toBe(true);
+    await vi.waitFor(() => expect(client.removePusher).toHaveBeenCalled());
+    const last = push.startPush(client);
+    go();
+    await last;
+    expect([pushers.size, push.pushing(client)]).toEqual([1, true]);
+  });
+
+  it("makes sure again after a request it gave up on goes through late", async () => {
+    vi.useFakeTimers();
+    try {
+      const { client, pushers } = server();
+      const go = hold(client.setPusher);
+      const starting = push.startPush(client);
+      await vi.advanceTimersByTimeAsync(20_000);
+      await starting;
+      expect(push.pushing(client)).toBe(false);
+      await push.stopPush(client);
+      expect(pushers.size).toBe(0);
+      go();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(localStorage.getItem("aether.push")).toBeNull();
+      expect(pushers.size).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("doesn't keep signing out waiting", async () => {
+    vi.useFakeTimers();
+    try {
+      const { client } = server();
+      await push.startPush(client);
+      hold(client.removePusher);
+      const done = vi.fn();
+      void push.stopPushToSignOut(client).then(done);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(done).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -13,17 +13,20 @@ const GATEWAY = "https://matrix.fantashley.com/_matrix/push/v1/notify";
 const appId = (sandbox: boolean) => (sandbox ? "com.fantashley.aether.ios.dev" : "com.fantashley.aether.ios");
 
 /** The gateway sends this on to Apple, with the room's and event's IDs. Nothing of the message goes with it. */
-const PAYLOAD = { aps: { alert: { body: "New message" }, sound: "default" } };
+const payload = (tag: string) => ({ aps: { alert: { body: "New message" }, sound: "default" }, tag });
 
-/** How long to wait for Apple, which may answer only once there's a connection. */
-const TOKEN_WAIT_MS = 30_000;
+/** How long to wait for Apple, which may answer only once there's a connection, or for the homeserver. */
+const WAIT_MS = 20_000;
+/** How long signing out waits for pushes to stop. */
+const SIGN_OUT_WAIT_MS = 3000;
 
-/** What the homeserver was last asked to push to, kept to undo it. `on`: it said yes. */
+/** What the homeserver may push to, from before it's asked to until it has said it stopped. */
 interface Pusher {
   userId: string | null;
+  /** Comes with each push for this account, and says nothing of whose it is. */
+  tag: string;
   pushkey: string;
   appId: string;
-  on: boolean;
 }
 
 const SAVED = "aether.push";
@@ -34,19 +37,18 @@ const saved = (): Pusher | null => {
     return null;
   }
 };
-const save = (pusher: Pusher) => localStorage.setItem(SAVED, JSON.stringify(pusher));
 
-/** Whether this account's messages are pushed to this device. */
-export function pushing(client: MatrixClient): boolean {
-  if (!isIOSApp) return false;
-  const pusher = saved();
-  return !!pusher?.on && pusher.userId === client.getUserId();
+/** What's wanted: pushes on for a client, or off (telling its homeserver, if there's still a client to do that with). */
+interface Goal {
+  on: boolean;
+  client: MatrixClient | null;
 }
-
-/** Who pushes are on for, or being turned on for: each time a new object. */
-let using: { client: MatrixClient } | null = null;
-/** Turning them off, which has to be done before they're turned on again. */
-let stopping: Promise<unknown> = Promise.resolve();
+let goal: Goal | null = null;
+/** The goal last reached. */
+let reached: Goal | null = null;
+/** Who the homeserver has said, since the app started, that it pushes for. */
+let active: MatrixClient | null = null;
+let settling: Promise<void> | null = null;
 
 let failed = false;
 const watchers = new Set<() => void>();
@@ -66,31 +68,53 @@ export function usePushFailed(): boolean {
   );
 }
 
-const within = <T>(ms: number, what: Promise<T>): Promise<T> => {
-  let timer: ReturnType<typeof setTimeout>;
-  return Promise.race([what, new Promise<never>((_, no) => (timer = setTimeout(() => no(new Error("No answer")), ms)))]).finally(() => clearTimeout(timer));
-};
+/** Whether this account's messages are pushed to this device. */
+export const pushing = (client: MatrixClient): boolean => active === client;
 
-/** Have this account's messages pushed to this device. Once that's done, does nothing until the app starts again, or it's turned off. */
-export async function startPush(client: MatrixClient): Promise<void> {
-  if (!isIOSApp || using?.client === client) return;
-  const mine = (using = { client });
-  const over = () => using !== mine;
-  try {
-    await stopping;
+/** Whether a push with this tag is for this account, and not one signed out while the server couldn't be told. */
+export function isPushFor(client: MatrixClient, tag: string | null | undefined): boolean {
+  const pusher = saved();
+  return !!pusher && pusher.userId === client.getUserId() && pusher.tag === tag;
+}
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** Don't wait for ever. What's given up on may still happen, after what's done next: once it's over, make sure of the goal again, after `whenLate`. */
+async function bounded<T>(what: Promise<T>, whenLate?: () => void): Promise<T> {
+  let late = false;
+  let timer: ReturnType<typeof setTimeout>;
+  const again = () => {
+    if (!late) return;
+    whenLate?.();
+    reached = null;
+    void settle();
+  };
+  what.then(again, again);
+  const giveUp = new Promise<never>((_, no) => {
+    timer = setTimeout(() => {
+      late = true;
+      no(new Error("No answer"));
+    }, WAIT_MS);
+  });
+  return Promise.race([what, giveUp]).finally(() => clearTimeout(timer));
+}
+
+async function turnOn(client: MatrixClient, over: () => boolean) {
+  const { token, sandbox } = await bounded(pushToken());
+  if (over()) return;
+  const userId = client.getUserId();
+  const before = saved();
+  const mine = before?.userId === userId ? before : null;
+  const pusher: Pusher = { userId, tag: mine?.tag ?? crypto.randomUUID(), pushkey: token, appId: appId(sandbox) };
+  if (mine && (mine.pushkey !== pusher.pushkey || mine.appId !== pusher.appId)) {
+    // Apple no longer takes the old one, so it goes by itself if this fails.
+    await bounded(client.removePusher(mine.pushkey, mine.appId)).catch(() => {});
     if (over()) return;
-    const { token, sandbox } = await within(TOKEN_WAIT_MS, pushToken());
-    if (over()) return;
-    const pusher: Pusher = { userId: client.getUserId(), pushkey: token, appId: appId(sandbox), on: true };
-    const before = saved();
-    const same = !!before && before.pushkey === pusher.pushkey && before.appId === pusher.appId && before.userId === pusher.userId;
-    if (!same) {
-      if (before) await client.removePusher(before.pushkey, before.appId).catch(() => {});
-      if (over()) return;
-      // Before it's asked for: the homeserver may do it, and its answer be lost.
-      save({ ...pusher, on: false });
-    }
-    await client.setPusher({
+  }
+  const save = () => localStorage.setItem(SAVED, JSON.stringify(pusher));
+  save();
+  await bounded(
+    client.setPusher({
       kind: "http",
       app_id: pusher.appId,
       pushkey: pusher.pushkey,
@@ -99,39 +123,66 @@ export async function startPush(client: MatrixClient): Promise<void> {
       lang: navigator.language || "en",
       // Not anyone else's who was signed in here.
       append: false,
-      data: { url: GATEWAY, format: "event_id_only", default_payload: PAYLOAD } as IPusherRequest["data"],
-    });
-    if (over()) {
-      // Turned off meanwhile, which this may have come after; unless it's on again by now, with the same token.
-      if (!using) await client.removePusher(pusher.pushkey, pusher.appId).catch(() => {});
-      return;
-    }
-    save(pusher);
-    setFailed(false);
-  } catch (err) {
-    if (over()) return;
-    using = null; // To be tried again.
-    console.warn("Couldn't turn on push notifications", err);
-    setFailed(true);
-  }
-}
-
-/**
- * Stop pushes on this device, whether or not the homeserver can be told:
- * Apple then refuses them, and the gateway has the homeserver give up.
- */
-export async function forgetPush(): Promise<void> {
-  if (!isIOSApp || (!using && !saved())) return;
-  using = null;
-  localStorage.removeItem(SAVED);
+      data: { url: GATEWAY, format: "event_id_only", default_payload: payload(pusher.tag) } as IPusherRequest["data"],
+    }),
+    // It may have been turned off since, and this forgotten.
+    () => goal?.client === client && !saved() && save(),
+  );
+  if (over()) return;
+  active = client;
   setFailed(false);
-  await stopPushes().catch(() => {});
 }
 
-/** Stop pushes, and tell the homeserver. */
-export function stopPush(client: MatrixClient): Promise<void> {
+async function turnOff(client: MatrixClient | null) {
+  // Apple then refuses pushes, and the gateway has the homeserver give up,
+  // even if it can't be told here.
+  await stopPushes();
   const pusher = saved();
-  const stop = Promise.all([forgetPush(), pusher && client.removePusher(pusher.pushkey, pusher.appId).catch(() => {})]).then(() => {});
-  stopping = Promise.all([stopping, stop]);
-  return stop;
+  if (client && pusher && pusher.userId === client.getUserId()) await bounded(client.removePusher(pusher.pushkey, pusher.appId));
+  localStorage.removeItem(SAVED);
 }
+
+/** Work towards the goal, one step at a time, until it's reached or fails. It's tried again when next asked for. */
+function settle(): Promise<void> {
+  settling ??= (async () => {
+    while (goal && goal !== reached) {
+      const now = goal;
+      try {
+        if (now.on) await turnOn(now.client!, () => goal !== now);
+        else await turnOff(now.client);
+        if (goal === now) reached = now;
+      } catch (err) {
+        if (goal !== now) continue;
+        console.warn(`Couldn't turn push notifications ${now.on ? "on" : "off"}`, err);
+        if (now.on) {
+          active = null; // The page notifies by itself meanwhile.
+          setFailed(true);
+        }
+        return;
+      }
+    }
+  })().finally(() => (settling = null));
+  return settling;
+}
+
+function aim(on: boolean, client: MatrixClient | null): Promise<void> {
+  if (!isIOSApp) return Promise.resolve();
+  if (goal?.on !== on || goal.client !== client) goal = { on, client };
+  if (!on) {
+    active = null;
+    if (failed) setFailed(false);
+  }
+  return settle();
+}
+
+/** Have this account's messages pushed to this device, if they aren't yet. */
+export const startPush = (client: MatrixClient): Promise<void> => aim(true, client);
+
+/** Stop pushes to this device, and tell the homeserver. */
+export const stopPush = (client: MatrixClient): Promise<void> => aim(false, client);
+
+/** Before signing out: the same, without waiting for long. Signing out ends pushes too. */
+export const stopPushToSignOut = (client: MatrixClient): Promise<void> => (isIOSApp ? Promise.race([stopPush(client), sleep(SIGN_OUT_WAIT_MS)]) : Promise.resolve());
+
+/** The session is over: stop pushes here. */
+export const forgetPush = (): Promise<void> => (isIOSApp ? Promise.race([aim(false, null), sleep(SIGN_OUT_WAIT_MS)]) : Promise.resolve());

@@ -14,9 +14,8 @@ import { settledRoomName } from "./roomName";
 import { isCallingYou, isCallNotice, ringsUntil } from "./calls";
 import { previewText, senderName, timelineKind } from "./events";
 import { threadsOn, viewingThread } from "./threads";
-import { pushing, startPush, stopPush } from "./push";
-import { clearPushes, isIOSApp, onNotificationTap, shownPushes, type NotifiedAbout } from "../native";
-import { isPermissionGranted } from "@tauri-apps/plugin-notification";
+import { isPushFor, pushing, startPush, stopPush } from "./push";
+import { clearPushes, isIOSApp, notificationsAllowed, onNotificationTap, onPushWhileOpen, shownPushes, type NotifiedAbout } from "../native";
 
 // Desktop notifications, as Element shows them: for new messages your push
 // rules say to notify about (DMs, mentions, keywords, rooms set to all
@@ -155,7 +154,25 @@ export function watchNotifications(
   // has been notified. (Not calls: they're worth saying more about.)
   let visibleSince = Date.now();
   const hidden = () => document.visibilityState !== "visible";
-  const pushed = (event: MatrixEvent) => pushing(client) && (hidden() || event.getTs() < visibleSince);
+  // That goes by the server's clock, and a push can be late: one that comes
+  // once the app is on screen isn't shown, so what it's about is notified here
+  // after all.
+  const pushedWhileOpen = new Set<string>();
+  const leftToPush = new Map<string, () => void>();
+  /** Whether push notifies about `event`. If it turns out not to, `instead` does. */
+  const pushed = (event: MatrixEvent, instead: () => void) => {
+    const id = event.getId()!;
+    if (!pushing(client) || pushedWhileOpen.has(id)) return false;
+    if (!hidden() && event.getTs() >= visibleSince) return false;
+    leftToPush.set(id, instead);
+    return true;
+  };
+  const onPushed = (eventId: string) => {
+    pushedWhileOpen.add(eventId);
+    const show = leftToPush.get(eventId);
+    leftToPush.delete(eventId);
+    show?.();
+  };
 
   /** Whether you've read `event`, here or on another device. An invite has no ID, and isn't read but answered. */
   const isRead = (event: MatrixEvent, room: Room) => {
@@ -168,7 +185,7 @@ export function watchNotifications(
     const id = event.getId();
     if (stopped || !id || seen.has(id) || !notificationsOn()) return;
     if (!shouldNotify(client, event, room) || isRead(event, room)) return;
-    if (viewing(room, threadId) || pushed(event)) return;
+    if (viewing(room, threadId) || pushed(event, () => show(event, room, threadId))) return;
     seen.add(id);
     const prev = latest.get(room.roomId);
     const mine = { n: arrival.get(event) ?? ++arrivals };
@@ -181,7 +198,7 @@ export function watchNotifications(
     if (typeof title === "string") return present(event, room, title, threadId);
     title
       .then((t) => {
-        if (stopped || !notificationsOn() || viewing(room, threadId) || pushed(event) || isRead(event, room)) return;
+        if (stopped || !notificationsOn() || viewing(room, threadId) || isRead(event, room)) return;
         // A newer message in the room was notified meanwhile.
         if (latest.get(room.roomId) !== mine) return;
         present(event, room, t, threadId);
@@ -384,9 +401,9 @@ export function watchNotifications(
       const room = client.getRoom(id);
       if (room) void showInvite(room).catch(report);
     }
-    if (checkPushes) {
+    if (isIOSApp && !hidden() && (++syncs <= 2 || checkPushes)) {
       checkPushes = false;
-      void clearReadPushes().catch(() => {});
+      void clearReadPushes(syncs >= 2).catch(() => {});
     }
   };
   const showInvite = async (room: Room) => {
@@ -399,7 +416,9 @@ export function watchNotifications(
     latest.set(room.roomId, mine);
     const title = await settledRoomName(client, room);
     // Asked again: it may have been answered, or something newer notified, while the name was looked up.
-    const invite = wanted();
+    // An invite doesn't say its ID, but no one is notified of anything else in a room they're invited to.
+    const left = pushing(client) && (await shownPushes().catch(() => [])).some((p) => p.roomId === room.roomId);
+    const invite = left ? null : wanted();
     if (invite && latest.get(room.roomId) === mine) present(invite, room, title);
   };
 
@@ -419,14 +438,21 @@ export function watchNotifications(
     checkPushes = isIOSApp;
   };
 
-  // The same for those pushed while the app wasn't open. Each is about one
-  // message, and stays while that isn't known here.
-  let checkPushes = isIOSApp;
-  const clearReadPushes = async () => {
-    const read = (await shownPushes()).filter(({ roomId, eventId }) => {
+  // The same for those pushed while the app wasn't on screen. None are shown
+  // while it is, so by the second sync since (the first may have been asked for
+  // earlier), a message that isn't known here came before those that are.
+  let checkPushes = false;
+  let syncs = 0;
+  const clearReadPushes = async (caughtUp: boolean) => {
+    const read = (await shownPushes()).filter(({ roomId, eventId, tag }) => {
+      if (!isPushFor(client, tag)) return pushing(client); // Someone's who was signed in here before.
       const room = client.getRoom(roomId);
       const event = eventId ? room?.findEventById(eventId) : undefined;
-      return room && event && isRead(event, room);
+      if (room && event) return isRead(event, room);
+      if (!caughtUp) return false;
+      if (!room || room.getMyMembership() !== KnownMembership.Join) return room?.getMyMembership() !== KnownMembership.Invite;
+      const last = room.getLiveTimeline().getEvents().at(-1);
+      return !!last && isRead(last, room) && !room.hasThreadUnreadNotification();
     });
     if (read.length && !stopped) await clearPushes(read.map((p) => p.id));
   };
@@ -435,20 +461,21 @@ export function watchNotifications(
   const updatePush = () => {
     if (!isIOSApp || stopped) return;
     if (!notificationsWanted()) return void stopPush(client);
-    // Not notificationsOn: when the app starts, that isn't known yet.
-    isPermissionGranted().then((granted) => {
-      if (granted && !stopped && notificationsWanted()) void startPush(client);
+    // Not notificationsOn: that's only as it was when the app started, and not known at once.
+    notificationsAllowed().then((allowed) => {
+      if (!stopped && notificationsWanted()) void (allowed ? startPush(client) : stopPush(client));
     }, report);
   };
   const onVisible = () => {
+    syncs = 0;
     if (hidden()) return;
     visibleSince = Date.now();
-    checkPushes = isIOSApp;
     updatePush();
   };
   // A push says only which message it's about. A thread's reply opens its
   // thread, if it's known to be one by now.
-  const onTap = ({ roomId, eventId }: NotifiedAbout["target"]) => {
+  const onTap = ({ roomId, eventId }: NotifiedAbout["target"], tag?: string | null) => {
+    if (isIOSApp && !isPushFor(client, tag)) return;
     const inThread = !isIOSApp || (eventId && client.getRoom(roomId)?.findEventById(eventId)?.threadRootId);
     onOpen(inThread ? { roomId, eventId } : { roomId });
   };
@@ -460,6 +487,7 @@ export function watchNotifications(
   client.on(ClientEvent.Event, onSync);
   document.addEventListener("visibilitychange", onVisible);
   settingWatchers.add(updatePush);
+  onPushWhileOpen(onPushed);
   updatePush();
   const stopTaps = onNotificationTap(client.getUserId(), onTap);
   return () => {
@@ -469,6 +497,7 @@ export function watchNotifications(
     stopTaps();
     document.removeEventListener("visibilitychange", onVisible);
     settingWatchers.delete(updatePush);
+    onPushWhileOpen(null);
     client.off(RoomEvent.Timeline, onTimeline);
     client.off(RoomEvent.Receipt, onReceipt);
     client.off(RoomEvent.MyMembership, onMembership);
