@@ -5,6 +5,7 @@ import { useDeviceTrust } from "../matrix/verification";
 import { securityFor, type Dialog } from "../matrix/security";
 import { useModal } from "./useModal";
 import { SetupBanner, SetupDialog, useSetupStatus } from "./Setup";
+import { NotificationOffer } from "./NotificationsPanel";
 
 // This device's place in the account's encryption: a banner while it isn't
 // verified, the dialog to verify it, and the key backup restore after. The
@@ -25,6 +26,14 @@ export function SecurityBanner({ client }: { client: MatrixClient }) {
   useEffect(() => security.setVerified(trust.kind === "verified"), [security, trust.kind]);
 
   const restore = state.restore;
+  const notice =
+    trust.kind === "checking" ||
+    trust.kind === "unverified" ||
+    // Its status takes a moment longer: until then, setup is going to be offered.
+    (!dismissed && (setup !== "none" || trust.kind === "no-identity")) ||
+    settingUp ||
+    !!restore ||
+    !!state.dialog;
   return (
     <>
       {trust.kind === "unverified" && (
@@ -67,6 +76,8 @@ export function SecurityBanner({ client }: { client: MatrixClient }) {
           )}
         </div>
       )}
+      {/* One thing at a time. */}
+      {!notice && <NotificationOffer />}
       {state.dialog &&
         createPortal(
           <VerifyDialog

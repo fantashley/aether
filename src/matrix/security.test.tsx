@@ -183,6 +183,26 @@ describe("verifying with another device", () => {
   });
 });
 
+it.each([
+  ["verified", true, 1],
+  ["not verified yet", false, 0],
+])("offers notifications only once encryption has nothing to say: %s", async (_, crossSigningVerified, offers) => {
+  vi.stubGlobal("Notification", Object.assign(vi.fn(), { permission: "default" }));
+  localStorage.removeItem("aether.notifications");
+  const { SecurityBanner } = await import("../components/Security");
+  const client = fakeClient();
+  Object.assign(client, { getDeviceId: () => "D", getSafeUserId: () => "@me:x", secretStorage: { getDefaultKeyId: async () => null } });
+  const crypto = (client.getCrypto as unknown as () => Record<string, unknown>)();
+  Object.assign(crypto, { userHasCrossSigningKeys: async () => true, getDeviceVerificationStatus: async () => ({ crossSigningVerified }) });
+  client.getCrypto = (() => crypto) as never;
+  const { queryAllByRole } = render(<SecurityBanner client={client} />);
+  expect(queryAllByRole("button", { name: "Turn on" })).toHaveLength(0);
+  await act(tick);
+  expect(queryAllByRole("button", { name: "Turn on" })).toHaveLength(offers);
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
 describe("recovering with the recovery key", () => {
   it("runs one at a time, and can't be dismissed while it runs", async () => {
     let finish!: (v: unknown) => void;

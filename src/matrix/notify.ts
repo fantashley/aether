@@ -43,6 +43,17 @@ export function notificationsOn(): boolean {
   return notificationsWanted() && notificationsSupported() && Notification.permission === "granted";
 }
 
+/** Whether to offer to turn notifications on: they could be, and the person hasn't said whether to here. */
+export function notificationsUndecided(): boolean {
+  return localStorage.getItem(SETTING) === null && notificationsSupported() && Notification.permission !== "denied";
+}
+
+/** Be told when notifications are turned on or off here, until the returned function is called. */
+export function onNotificationSetting(tell: () => void): () => void {
+  settingWatchers.add(tell);
+  return () => void settingWatchers.delete(tell);
+}
+
 /** Told when notifications are turned on or off here. */
 const settingWatchers = new Set<() => void>();
 function saveSetting(value: "on" | "off") {
