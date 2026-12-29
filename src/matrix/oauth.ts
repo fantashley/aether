@@ -164,7 +164,7 @@ export function httpsAccountUrl(raw: string | undefined): string | undefined {
   }
 }
 
-async function issuerKeyFor(issuer: string): Promise<string> {
+export async function issuerKeyFor(issuer: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(issuer));
   return [...new Uint8Array(digest).slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
@@ -185,13 +185,13 @@ function readClients(): Record<string, string> {
   }
 }
 
-function forgetClient(issuer: string, redirectUri: string) {
+export function forgetClient(issuer: string, redirectUri: string) {
   const clients = readClients();
   delete clients[clientCacheKey(issuer, redirectUri)];
   localStorage.setItem(CLIENTS_KEY, JSON.stringify(clients));
 }
 
-async function clientIdFor(m: ValidatedAuthMetadata, redirectUri: string, adapter: SignInAdapter): Promise<string> {
+export async function clientIdFor(m: ValidatedAuthMetadata, redirectUri: string, adapter: Pick<SignInAdapter, "registration">): Promise<string> {
   const key = clientCacheKey(m.issuer, redirectUri);
   const cached = readClients()[key];
   if (typeof cached === "string" && cached) return cached;
@@ -212,26 +212,37 @@ async function clientIdFor(m: ValidatedAuthMetadata, redirectUri: string, adapte
 // ---------------------------------------------------------------------------
 // Starting and finishing a sign-in
 
-interface Pending {
-  v: 1;
+/** What the issuer's answer to a request must match. */
+export interface Awaited {
   state: string;
   issuer: string;
+  redirectUri: string;
+  issParameterRequired: boolean;
+  createdAt: number;
+}
+
+interface Pending extends Awaited {
+  v: 1;
   issuerKey: string;
   baseUrl: string;
   clientId: string;
   deviceId: string;
   codeVerifier: string;
-  redirectUri: string;
   tokenEndpoint: string;
   revocationEndpoint: string;
   accountUrl?: string;
-  issParameterRequired: boolean;
-  createdAt: number;
 }
 
 /** Whether this browser can hold an OAuth session safely (Web Locks coordinate refreshes between tabs). */
 export function oauthSupported(): boolean {
   return typeof navigator !== "undefined" && !!navigator.locks && !!crypto.subtle;
+}
+
+/** Whether the issuer says it names itself in its answers: then one that doesn't is refused. */
+export function sendsIssuer(metadata: ValidatedAuthMetadata): boolean {
+  return (
+    (metadata as { authorization_response_iss_parameter_supported?: unknown }).authorization_response_iss_parameter_supported === true
+  );
 }
 
 export async function beginOAuthSignIn(
@@ -259,9 +270,7 @@ export async function beginOAuthSignIn(
     tokenEndpoint: metadata.token_endpoint,
     revocationEndpoint: metadata.revocation_endpoint,
     accountUrl: httpsAccountUrl(metadata.account_management_uri),
-    issParameterRequired:
-      (metadata as { authorization_response_iss_parameter_supported?: unknown })
-        .authorization_response_iss_parameter_supported === true,
+    issParameterRequired: sendsIssuer(metadata),
     createdAt: Date.now(),
   };
   // One attempt at a time.
@@ -345,7 +354,7 @@ function grantFrom(p: Pending, tokens: { refresh_token?: string; expires_in?: nu
 }
 
 /** Just enough metadata for OAuth2's token and revocation requests. */
-function metadataFor(g: Pick<OAuthGrant, "issuer" | "tokenEndpoint" | "revocationEndpoint">): ValidatedAuthMetadata {
+export function metadataFor(g: Pick<OAuthGrant, "issuer" | "tokenEndpoint" | "revocationEndpoint">): ValidatedAuthMetadata {
   return {
     issuer: g.issuer,
     token_endpoint: g.tokenEndpoint,
@@ -361,31 +370,40 @@ function metadataFor(g: Pick<OAuthGrant, "issuer" | "tokenEndpoint" | "revocatio
   };
 }
 
+/** The person, or the sign-in server, said no. */
+export class SignInRefused extends Error {}
+
+/** The code in the issuer's answer, checked to answer this very request. */
+export function codeFrom(callback: OAuthCallback, pending: Awaited, again = "Sign in again."): string {
+  if (Date.now() - pending.createdAt > PENDING_MAX_AGE_MS) throw new Error(`This sign-in took too long and expired. ${again}`);
+  if (callback.url !== pending.redirectUri) throw new Error(`This sign-in came back to the wrong address. ${again}`);
+
+  const p = callback.params;
+  for (const name of ["state", "code", "error", "error_description", "iss"]) {
+    if (p.getAll(name).length > 1) throw new Error(`The sign-in response was malformed. ${again}`);
+  }
+  if (p.get("state") !== pending.state) throw new Error(`The sign-in response didn't match this sign-in. ${again}`);
+  const iss = p.get("iss");
+  if (iss !== null ? iss !== pending.issuer : pending.issParameterRequired) {
+    throw new Error(`The sign-in response came from the wrong server. ${again}`);
+  }
+  if (p.has("code") && p.has("error")) throw new Error(`The sign-in response was malformed. ${again}`);
+  const error = p.get("error");
+  if (error) {
+    if (error === "access_denied") throw new SignInRefused("Sign-in was canceled.");
+    throw new SignInRefused(`The sign-in server refused: ${p.get("error_description") ?? error}`);
+  }
+  const code = p.get("code");
+  if (!code) throw new Error(`The sign-in response was malformed. ${again}`);
+  return code;
+}
+
 export async function completeOAuthSignIn(callback: OAuthCallback, native = isNative): Promise<Session> {
   const pending = readPending();
   // One use only, whatever happens next.
   pendingStore().removeItem(PENDING_KEY);
   if (!pending) throw new Error("This sign-in wasn't started in this tab, or has already been used. Sign in again.");
-  if (Date.now() - pending.createdAt > PENDING_MAX_AGE_MS) throw new Error("This sign-in took too long and expired. Sign in again.");
-  if (callback.url !== pending.redirectUri) throw new Error("This sign-in came back to the wrong address. Sign in again.");
-
-  const p = callback.params;
-  for (const name of ["state", "code", "error", "error_description", "iss"]) {
-    if (p.getAll(name).length > 1) throw new Error("The sign-in response was malformed. Sign in again.");
-  }
-  if (p.get("state") !== pending.state) throw new Error("The sign-in response didn't match this sign-in. Sign in again.");
-  const iss = p.get("iss");
-  if (iss !== null ? iss !== pending.issuer : pending.issParameterRequired) {
-    throw new Error("The sign-in response came from the wrong server. Sign in again.");
-  }
-  if (p.has("code") && p.has("error")) throw new Error("The sign-in response was malformed. Sign in again.");
-  const error = p.get("error");
-  if (error) {
-    if (error === "access_denied") throw new Error("Sign-in was canceled.");
-    throw new Error(`The sign-in server refused: ${p.get("error_description") ?? error}`);
-  }
-  const code = p.get("code");
-  if (!code) throw new Error("The sign-in response was malformed. Sign in again.");
+  const code = codeFrom(callback, pending);
 
   const oauth = new OAuth2(
     metadataFor(pending),
