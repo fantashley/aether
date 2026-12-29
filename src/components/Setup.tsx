@@ -9,26 +9,34 @@ import { isNative, saveFile } from "../native";
 // First-time encryption setup (setup.ts): the banner offering it, and the
 // dialog that has the user save a new recovery key before anything is sent.
 
-/** Where the account stands for setup, checked again whenever `trustKind` changes or on `refresh`. */
-export function useSetupStatus(client: MatrixClient, trustKind: string): [SetupStatus, () => void] {
+/**
+ * Where the account stands for setup, checked again whenever `trustKind`
+ * changes or on `refresh`; and whether that's known yet, which takes asking the server.
+ */
+export function useSetupStatus(client: MatrixClient, trustKind: string): [SetupStatus, () => void, boolean] {
   const [status, setStatus] = useState<SetupStatus>("none");
   const [round, setRound] = useState(0);
+  const asks = trustKind === "no-identity" || trustKind === "verified";
+  const question = `${trustKind} ${round}`;
+  const [answered, setAnswered] = useState<{ client: MatrixClient; question: string } | null>(null);
   const refresh = useCallback(() => setRound((r) => r + 1), []);
   useEffect(() => {
     let current = true;
-    if (trustKind !== "no-identity" && trustKind !== "verified") {
+    if (!asks) {
       setStatus("none");
       return;
     }
-    setupStatus(client).then(
-      (s) => current && setStatus(s),
-      () => current && setStatus("none"),
-    );
+    const answer = (s: SetupStatus) => {
+      if (!current) return;
+      setStatus(s);
+      setAnswered({ client, question });
+    };
+    setupStatus(client).then(answer, () => answer("none"));
     return () => {
       current = false;
     };
-  }, [client, trustKind, round]);
-  return [status, refresh];
+  }, [client, asks, question]);
+  return [status, refresh, !asks || (answered?.client === client && answered.question === question)];
 }
 
 export function SetupBanner({ status, onOpen, onDismiss }: { status: SetupStatus; onOpen(): void; onDismiss(): void }) {

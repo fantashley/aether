@@ -21,7 +21,7 @@ export function SecurityBanner({ client }: { client: MatrixClient }) {
   const trust = useDeviceTrust(client, onRecheck);
   const [dismissed, setDismissed] = useState(false);
   const [settingUp, setSettingUp] = useState(false);
-  const [setup, refreshSetup] = useSetupStatus(client, trust.kind);
+  const [setup, refreshSetup, setupKnown] = useSetupStatus(client, trust.kind);
 
   useEffect(() => security.setVerified(trust.kind === "verified"), [security, trust.kind]);
 
@@ -29,8 +29,8 @@ export function SecurityBanner({ client }: { client: MatrixClient }) {
   const notice =
     trust.kind === "checking" ||
     trust.kind === "unverified" ||
-    // Its status takes a moment longer: until then, setup is going to be offered.
-    (!dismissed && (setup !== "none" || trust.kind === "no-identity")) ||
+    !setupKnown ||
+    (!dismissed && setup !== "none") ||
     settingUp ||
     !!restore ||
     !!state.dialog;

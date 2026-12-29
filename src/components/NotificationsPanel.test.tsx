@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { NotificationOffer, NotificationsPanel } from "./NotificationsPanel";
 import { AppearancePanel } from "./AppearancePanel";
 import { AppearanceProvider } from "../theme/appearance";
@@ -45,6 +45,28 @@ describe("the offer to turn notifications on", () => {
     await waitFor(() => expect(offer()).toBeNull());
     expect(request).toHaveBeenCalledOnce();
     expect(localStorage.getItem("aether.notifications")).toBe("on");
+  });
+
+  it("asks once, and stays turned down if the browser's answer comes after Not now", async () => {
+    let answer!: (p: string) => void;
+    request.mockImplementationOnce(() => new Promise((r) => (answer = r)));
+    render(<NotificationOffer />);
+    fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+    fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    expect(request).toHaveBeenCalledOnce();
+    await act(async () => answer("granted"));
+    expect(localStorage.getItem("aether.notifications")).toBe("off");
+    expect(offer()).toBeNull();
+  });
+
+  it("isn't made in Chrome on Android, which can't show any from a page", async () => {
+    const agent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36");
+    vi.resetModules();
+    const fresh = await import("../matrix/notify");
+    expect(fresh.notificationsUndecided()).toBe(false);
+    agent.mockRestore();
+    vi.resetModules();
   });
 
   it("isn't made again once it's turned down", () => {

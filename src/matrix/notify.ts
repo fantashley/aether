@@ -16,7 +16,7 @@ import { isCallingYou, isCallNotice, ringsUntil } from "./calls";
 import { previewText, senderName, timelineKind } from "./events";
 import { threadsOn, viewingThread } from "./threads";
 import { isPushFor, pushing, startPush, stopPush } from "./push";
-import { clearPushes, isIOSApp, notificationsAllowed, onNotificationTap, shownPushes, type NotifiedAbout } from "../native";
+import { clearPushes, isIOSApp, isNative, notificationsAllowed, onNotificationTap, shownPushes, type NotifiedAbout } from "../native";
 
 // Desktop notifications, as Element shows them: for new messages your push
 // rules say to notify about (DMs, mentions, keywords, rooms set to all
@@ -29,9 +29,10 @@ export function notificationsWanted(): boolean {
   return localStorage.getItem(SETTING) === "on";
 }
 
-// Set once `new Notification()` throws: some browsers (Android's Chrome)
-// show notifications only from a service worker, which Aether doesn't have.
-let pageNotificationsBroken = false;
+// Chrome on Android, and the browsers made from it, show notifications only
+// from a service worker, which Aether doesn't have. Also set once
+// `new Notification()` throws, for any other that does the same.
+let pageNotificationsBroken = !isNative && /Android.*Chrome\//.test(navigator.userAgent);
 
 /** Whether this browser can show notifications from the page. */
 export function notificationsSupported(): boolean {
@@ -61,14 +62,24 @@ function saveSetting(value: "on" | "off") {
   for (const tell of settingWatchers) tell();
 }
 
+/** The browser's question while it's open, and a count of what the person chose here: the last choice stands. */
+let asking: Promise<NotificationPermission> | null = null;
+let choices = 0;
+
 /** Turn notifications on (asking the browser) or off; returns whether they're now on. */
 export async function setNotifications(on: boolean): Promise<boolean> {
+  const choice = ++choices;
   if (!on) {
     saveSetting("off");
     return false;
   }
   if (!notificationsSupported()) return false;
-  const permission = Notification.permission === "default" ? await Notification.requestPermission() : Notification.permission;
+  let permission = Notification.permission;
+  if (permission === "default") {
+    asking ??= Notification.requestPermission().finally(() => (asking = null));
+    permission = await asking;
+    if (choice !== choices) return notificationsOn();
+  }
   saveSetting(permission === "granted" ? "on" : "off");
   return permission === "granted";
 }

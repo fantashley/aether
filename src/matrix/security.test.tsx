@@ -183,6 +183,29 @@ describe("verifying with another device", () => {
   });
 });
 
+it("waits to know that setup is finished before it offers notifications", async () => {
+  vi.stubGlobal("Notification", Object.assign(vi.fn(), { permission: "default" }));
+  localStorage.removeItem("aether.notifications");
+  const setup = await import("./setup");
+  let answer!: (s: "none") => void;
+  const status = vi.spyOn(setup, "setupStatus").mockImplementation(() => new Promise((r) => (answer = r)));
+  const { SecurityBanner } = await import("../components/Security");
+  const client = fakeClient();
+  Object.assign(client, { getDeviceId: () => "D", getSafeUserId: () => "@me:x", secretStorage: { getDefaultKeyId: async () => null } });
+  const crypto = (client.getCrypto as unknown as () => Record<string, unknown>)();
+  Object.assign(crypto, { userHasCrossSigningKeys: async () => true, getDeviceVerificationStatus: async () => ({ crossSigningVerified: true }) });
+  client.getCrypto = (() => crypto) as never;
+  const { queryAllByRole } = render(<SecurityBanner client={client} />);
+  await act(tick);
+  expect(status).toHaveBeenCalled();
+  expect(queryAllByRole("button", { name: "Turn on" })).toHaveLength(0);
+  await act(async () => answer("none"));
+  expect(queryAllByRole("button", { name: "Turn on" })).toHaveLength(1);
+  status.mockRestore();
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
 it.each([
   ["verified", true, 1],
   ["not verified yet", false, 0],
