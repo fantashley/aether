@@ -60,8 +60,18 @@ describe("the offer to turn notifications on", () => {
     expect(offer()).toBeNull();
   });
 
-  it("isn't made in Chrome on Android, which can't show any from a page", async () => {
-    const agent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36");
+  it.each([
+    ["", "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36"],
+    [", also when it says it's a computer's", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"],
+  ])("isn't made in Chrome on Android, which can't show any from a page%s", async (_, ua) => {
+    const agent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue(ua);
+    class Refusing {
+      static permission = "default";
+      constructor() {
+        throw new TypeError("Illegal constructor. Use ServiceWorkerRegistration.showNotification() instead.");
+      }
+    }
+    vi.stubGlobal("Notification", Refusing);
     vi.resetModules();
     const fresh = await import("../matrix/notify");
     expect(fresh.notificationsUndecided()).toBe(false);

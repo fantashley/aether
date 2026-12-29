@@ -46,7 +46,25 @@ export function notificationsOn(): boolean {
 
 /** Whether to offer to turn notifications on: they could be, and the person hasn't said whether to here. */
 export function notificationsUndecided(): boolean {
-  return localStorage.getItem(SETTING) === null && notificationsSupported() && Notification.permission !== "denied";
+  return localStorage.getItem(SETTING) === null && notificationsSupported() && Notification.permission !== "denied" && canConstruct();
+}
+
+let tried = false;
+/**
+ * Whether `new Notification()` works, by making one while it isn't allowed:
+ * that shows nothing. Chrome on an Android tablet can say it's a computer's.
+ */
+function canConstruct(): boolean {
+  // The app's own shows it without asking about permission.
+  if (!tried && !isNative && Notification.permission === "default") {
+    tried = true;
+    try {
+      new Notification("Aether");
+    } catch {
+      pageNotificationsBroken = true;
+    }
+  }
+  return !pageNotificationsBroken;
 }
 
 /** Be told when notifications are turned on or off here, until the returned function is called. */

@@ -22,6 +22,8 @@ export function useSetupStatus(client: MatrixClient, trustKind: string): [SetupS
   const refresh = useCallback(() => setRound((r) => r + 1), []);
   useEffect(() => {
     let current = true;
+    // Not known again until this one's answer, also if it was asked before.
+    setAnswered(null);
     if (!asks) {
       setStatus("none");
       return;
