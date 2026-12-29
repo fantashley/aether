@@ -52,12 +52,27 @@ export function matchTheme(dark: boolean, background: string) {
   if (isMobileApp) invoke("plugin:aether|match_theme", { dark, background }).catch(() => {});
 }
 
+/** The count the app's icon has or is being given, and the one it's to have. It may have one from before the page was loaded again. */
+const badge = { shown: -1, wanted: 0 };
+let badging = false;
+
 /**
  * Put a count on the app's icon, or take it off at 0. Computers only: a phone's
  * would go out of date while the app isn't open. Windows doesn't show one.
  */
 export function badgeIcon(count: number) {
-  if (isNative && !isMobileApp) getCurrentWindow().setBadgeCount(count || undefined).catch(() => {});
+  badge.wanted = count;
+  if (isNative && !isMobileApp && !badging) void setBadge();
+}
+
+/** One at a time: Tauri may carry out two at once in either order. */
+async function setBadge() {
+  badging = true;
+  while (badge.shown !== badge.wanted) {
+    const count = (badge.shown = badge.wanted);
+    await getCurrentWindow().setBadgeCount(count || undefined).catch(() => {});
+  }
+  badging = false;
 }
 
 /** A tap to feel, on a phone. */

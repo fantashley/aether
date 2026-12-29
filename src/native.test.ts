@@ -74,10 +74,15 @@ describe("in the app", () => {
     await expect(saveFile(new Blob(["hi"]), "a.txt")).rejects.toMatch("disk full");
   });
 
-  it("counts on the app's icon, and clears it at none", () => {
+  it("counts on the app's icon, one change at a time, and ends at the last", async () => {
+    let done!: () => void;
+    tauri.badge.mockImplementationOnce(() => new Promise((r) => (done = r)));
     badgeIcon(3);
+    badgeIcon(4);
     badgeIcon(0);
-    expect(tauri.badge.mock.calls).toEqual([[3], [undefined]]);
+    expect(tauri.badge.mock.calls).toEqual([[3]]);
+    done();
+    await vi.waitFor(() => expect(tauri.badge.mock.calls).toEqual([[3], [undefined]]));
   });
 
   it("waits for the answer before going ahead", async () => {

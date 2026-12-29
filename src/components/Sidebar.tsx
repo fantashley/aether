@@ -46,9 +46,6 @@ interface Props {
   onChooseSpace(id: string | null): void;
 }
 
-/** Unread messages in all your rooms, as Home's badge counts them. */
-export const totalUnread = (rooms: RoomSummary[]) => rooms.reduce((n, r) => n + (r.group === "invites" ? 0 : r.unread), 0);
-
 export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onOpenProfile, onOpenNotifications, onSignOut, accountUrl, space: chosen, onChooseSpace }: Props) {
   const client = useClient();
   const [filter, setFilter] = useState("");
@@ -120,7 +117,7 @@ export function Sidebar({ rooms, selectedId, onSelect, onOpenAppearance, onOpenP
     while (steps-- > 0) moveSection(group, by);
   };
 
-  const homeUnread = totalUnread(rooms);
+  const homeUnread = rooms.reduce((n, r) => n + (r.group === "invites" ? 0 : r.unread), 0);
   const homeHighlight = rooms.reduce((n, r) => n + (r.group === "invites" ? 0 : r.highlight), 0);
 
   return (
