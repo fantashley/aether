@@ -183,6 +183,60 @@ describe("verifying with another device", () => {
   });
 });
 
+it("waits to know that setup is finished before it offers notifications", async () => {
+  vi.stubGlobal("Notification", Object.assign(vi.fn(), { permission: "default" }));
+  localStorage.removeItem("aether.notifications");
+  const setup = await import("./setup");
+  let answer!: (s: "none") => void;
+  let verified = true;
+  const status = vi.spyOn(setup, "setupStatus").mockImplementation(() => new Promise((r) => (answer = r)));
+  const { SecurityBanner } = await import("../components/Security");
+  const client = fakeClient();
+  Object.assign(client, { getDeviceId: () => "D", getSafeUserId: () => "@me:x", secretStorage: { getDefaultKeyId: async () => null } });
+  const crypto = (client.getCrypto as unknown as () => Record<string, unknown>)();
+  Object.assign(crypto, { userHasCrossSigningKeys: async () => true, getDeviceVerificationStatus: async () => ({ crossSigningVerified: verified }) });
+  client.getCrypto = (() => crypto) as never;
+  const { queryAllByRole } = render(<SecurityBanner client={client} />);
+  await act(tick);
+  expect(status).toHaveBeenCalled();
+  expect(queryAllByRole("button", { name: "Turn on" })).toHaveLength(0);
+  await act(async () => answer("none"));
+  expect(queryAllByRole("button", { name: "Turn on" })).toHaveLength(1);
+  // Unverified for a while, then verified again: it's asked again, and waited for.
+  for (const [now, offers] of [[false, 0], [true, 0]] as const) {
+    verified = now;
+    await act(async () => void client.emit(CryptoEvent.KeysChanged, {} as never));
+    await act(tick);
+    expect(queryAllByRole("button", { name: "Turn on" })).toHaveLength(offers);
+  }
+  expect(status).toHaveBeenCalledTimes(2);
+  await act(async () => answer("none"));
+  expect(queryAllByRole("button", { name: "Turn on" })).toHaveLength(1);
+  status.mockRestore();
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+it.each([
+  ["verified", true, 1],
+  ["not verified yet", false, 0],
+])("offers notifications only once encryption has nothing to say: %s", async (_, crossSigningVerified, offers) => {
+  vi.stubGlobal("Notification", Object.assign(vi.fn(), { permission: "default" }));
+  localStorage.removeItem("aether.notifications");
+  const { SecurityBanner } = await import("../components/Security");
+  const client = fakeClient();
+  Object.assign(client, { getDeviceId: () => "D", getSafeUserId: () => "@me:x", secretStorage: { getDefaultKeyId: async () => null } });
+  const crypto = (client.getCrypto as unknown as () => Record<string, unknown>)();
+  Object.assign(crypto, { userHasCrossSigningKeys: async () => true, getDeviceVerificationStatus: async () => ({ crossSigningVerified }) });
+  client.getCrypto = (() => crypto) as never;
+  const { queryAllByRole } = render(<SecurityBanner client={client} />);
+  expect(queryAllByRole("button", { name: "Turn on" })).toHaveLength(0);
+  await act(tick);
+  expect(queryAllByRole("button", { name: "Turn on" })).toHaveLength(offers);
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
 describe("recovering with the recovery key", () => {
   it("runs one at a time, and can't be dismissed while it runs", async () => {
     let finish!: (v: unknown) => void;
