@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { NotificationsPanel } from "./NotificationsPanel";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { NotificationOffer, NotificationsPanel } from "./NotificationsPanel";
 import { AppearancePanel } from "./AppearancePanel";
 import { AppearanceProvider } from "../theme/appearance";
 
@@ -24,5 +24,78 @@ describe("notification settings", () => {
     );
     expect(screen.getByRole("dialog", { name: "Appearance" })).toBeTruthy();
     expect(screen.queryByRole("group", { name: "Notifications" })).toBeNull();
+  });
+});
+
+describe("the offer to turn notifications on", () => {
+  const request = vi.fn(async () => "granted");
+  const browser = (permission: string) => vi.stubGlobal("Notification", Object.assign(vi.fn(), { permission, requestPermission: request }));
+  const offer = () => screen.queryByRole("status");
+  beforeEach(() => {
+    localStorage.clear();
+    request.mockClear();
+    browser("default");
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("asks the browser only once it's taken up, and then goes", async () => {
+    render(<NotificationOffer />);
+    expect(request).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+    await waitFor(() => expect(offer()).toBeNull());
+    expect(request).toHaveBeenCalledOnce();
+    expect(localStorage.getItem("aether.notifications")).toBe("on");
+  });
+
+  it("asks once, and stays turned down if the browser's answer comes after Not now", async () => {
+    let answer!: (p: string) => void;
+    request.mockImplementationOnce(() => new Promise((r) => (answer = r)));
+    render(<NotificationOffer />);
+    fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+    fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    expect(request).toHaveBeenCalledOnce();
+    await act(async () => answer("granted"));
+    expect(localStorage.getItem("aether.notifications")).toBe("off");
+    expect(offer()).toBeNull();
+  });
+
+  it.each([
+    ["", "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36"],
+    [", also when it says it's a computer's", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"],
+  ])("isn't made in Chrome on Android, which can't show any from a page%s", async (_, ua) => {
+    const agent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue(ua);
+    class Refusing {
+      static permission = "default";
+      constructor() {
+        throw new TypeError("Illegal constructor. Use ServiceWorkerRegistration.showNotification() instead.");
+      }
+    }
+    vi.stubGlobal("Notification", Refusing);
+    vi.resetModules();
+    const fresh = await import("../matrix/notify");
+    expect(fresh.notificationsUndecided()).toBe(false);
+    agent.mockRestore();
+    vi.resetModules();
+  });
+
+  it("isn't made again once it's turned down", () => {
+    const { unmount } = render(<NotificationOffer />);
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    expect(offer()).toBeNull();
+    expect(request).not.toHaveBeenCalled();
+    unmount();
+    render(<NotificationOffer />);
+    expect(offer()).toBeNull();
+  });
+
+  it("isn't made where the browser already refuses them, or can't show any", () => {
+    browser("denied");
+    const { unmount } = render(<NotificationOffer />);
+    expect(offer()).toBeNull();
+    unmount();
+    vi.stubGlobal("Notification", undefined);
+    render(<NotificationOffer />);
+    expect(offer()).toBeNull();
   });
 });

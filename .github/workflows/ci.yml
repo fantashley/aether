@@ -65,11 +65,12 @@ jobs:
       - name: See whether the apps' code changed
         id: changed
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          git fetch --depth=1 origin "$BASE" || true
-          # If it can't tell, build.
-          if git diff --quiet "$BASE" HEAD -- src-tauri .github/workflows; then
+          # On main, always build: the next push cancels this one's run, and
+          # wouldn't build what this one changed. If it can't tell, build too.
+          [ -z "$BASE" ] || git fetch --depth=1 origin "$BASE" || true
+          if [ -n "$BASE" ] && git diff --quiet "$BASE" HEAD -- src-tauri .cargo .github/workflows; then
             echo "The apps' code is as it was."
           else
             echo "build=yes" >> "$GITHUB_OUTPUT"

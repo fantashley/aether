@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
-import { notificationsOn, notificationsSupported, setNotifications } from "../matrix/notify";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { notificationsOn, notificationsSupported, notificationsUndecided, onNotificationSetting, setNotifications } from "../matrix/notify";
 import { usePushFailed } from "../matrix/push";
-import { isIOSApp, isMobileApp } from "../native";
+import { deviceName, isIOSApp, isMobileApp } from "../native";
 
 /** Notification settings, in their own drawer beside Appearance. */
 export function NotificationsPanel({ onClose }: { onClose(): void }) {
@@ -28,6 +28,27 @@ export function NotificationsPanel({ onClose }: { onClose(): void }) {
         <NotificationSetting />
       </aside>
     </>
+  );
+}
+
+/** Offers to turn notifications on, once in each browser or app: they're off until then. */
+export function NotificationOffer() {
+  const undecided = useSyncExternalStore(onNotificationSetting, notificationsUndecided);
+  if (!undecided) return null;
+  return (
+    <div className="banner banner-info" role="status">
+      {isMobileApp && !isIOSApp
+        ? "Get notified about direct messages, mentions and invites while Aether is open?"
+        : "Get notified about direct messages, mentions and invites?"}
+      <span className="banner-actions">
+        <button className="btn btn-primary btn-sm" onClick={() => void setNotifications(true)}>
+          Turn on
+        </button>
+        <button className="btn btn-sm" title="You can turn them on later under Notifications" onClick={() => void setNotifications(false)}>
+          Not now
+        </button>
+      </span>
+    </div>
   );
 }
 
@@ -67,6 +88,9 @@ export function NotificationSetting() {
             ? "Notifications can't be set up for when Aether isn't open. It tries again when you're back online or open Aether."
             : "While Aether isn't open, they only say there's a new message. In an encrypted group that's for every message, as your homeserver can't see who is mentioned. For fewer, choose “Notify for mentions only” in the group's menu: its mentions then notify you only while Aether is open."}
         </p>
+      )}
+      {on && deviceName() === "Aether (Mac)" && (
+        <p className="muted">If none appear, allow Aether in System Settings → Notifications, and check that no Focus is on.</p>
       )}
       {blocked && <p className="muted">Your browser blocks notifications for this site. Allow them in its site settings.</p>}
     </fieldset>
