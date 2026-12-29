@@ -14,6 +14,7 @@ import { NavigateContext, type Target } from "./navigate";
 import { AppearancePanel } from "./AppearancePanel";
 import { NotificationsPanel } from "./NotificationsPanel";
 import { ProfilePanel } from "./ProfilePanel";
+import { AdminPanel } from "./ServerAdmin";
 import { SecurityBanner } from "./Security";
 import { ConnectionNotice } from "./ConnectionNotice";
 import { useLive, useOpened } from "../matrix/freshness";
@@ -132,6 +133,7 @@ export function Shell({ onSignOut, oauth }: { onSignOut(): void; oauth?: { accou
       {drawer === "appearance" && <AppearancePanel onClose={closeDrawer} />}
       {drawer === "notifications" && <NotificationsPanel onClose={closeDrawer} />}
       {drawer === "profile" && <ProfilePanel onClose={closeDrawer} oauth={oauth} />}
+      <AdminPanel />
       {switching && <QuickSwitcher onOpen={(id) => navigate({ roomId: id })} onClose={() => setSwitching(false)} />}
     </div>
     </div>

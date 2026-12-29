@@ -13,6 +13,7 @@ import {
   type CryptoMode,
   type Session,
 } from "./matrix/session";
+import { keepAdminFor } from "./matrix/adminAccess";
 import { canOwnDevices, claimDevice, deleteCryptoStore, type DeviceLock } from "./matrix/crypto";
 import { STORAGE_KEY, readSession } from "./matrix/storage";
 import { Login } from "./components/Login";
@@ -122,6 +123,7 @@ export function App({ finishingSignIn }: { finishingSignIn: Promise<Session> | n
       });
     };
     const loggedOut = () => {
+      keepAdminFor(null);
       void end(false, "Your session has ended (signed out elsewhere, or the token expired). Sign in again.");
     };
     signOutRef.current = () => end(true, null);
@@ -203,9 +205,14 @@ export function App({ finishingSignIn }: { finishingSignIn: Promise<Session> | n
     };
   }, [session, attempt, claim]);
 
+  // Admin access goes with the session that asked for it, and with the view it's for.
+  const adminFor = session && !elsewhere ? session.id : null;
+  useEffect(() => keepAdminFor(adminFor), [adminFor]);
+
   // Sign out even when the homeserver can't be reached: the local session goes regardless.
   const signOutHere = async () => {
     setAsking(null);
+    keepAdminFor(null);
     const run = signOutRef.current;
     if (run) await run();
     else if (session) await signOut(client, session).catch(() => {});

@@ -18,6 +18,7 @@ import "./styles/app.css";
 import "./styles/layouts.css";
 import { AppearanceProvider } from "./theme/appearance";
 import { App } from "./App";
+import { captureAdminCallback, finishAdminAccess } from "./matrix/adminAccess";
 import { answersSignIn, captureOAuthCallback, completeOAuthSignIn } from "./matrix/oauth";
 import { purgeRetiredCryptoStores } from "./matrix/crypto";
 import { fitToKeyboard } from "./keyboard";
@@ -28,9 +29,11 @@ setUpNative(answersSignIn);
 // it exactly once, outside React (Strict Mode runs effects twice, and the
 // code can only be exchanged once).
 const callback = captureOAuthCallback();
+const adminCallback = captureAdminCallback();
 // Finish deleting crypto stores of devices signed out earlier (see crypto.ts).
 void purgeRetiredCryptoStores();
 const finishingSignIn = callback ? completeOAuthSignIn(callback) : null;
+if (adminCallback) void finishAdminAccess(adminCallback);
 // The room header stays on screen while the phone keyboard is open.
 fitToKeyboard();
 
