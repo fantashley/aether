@@ -1,6 +1,7 @@
 import Tauri
 import UIKit
 import UserNotifications
+import WebKit
 
 struct ExportArgs: Decodable {
   let path: String
@@ -14,6 +15,39 @@ class AetherPlugin: Plugin, UIDocumentPickerDelegate {
   private var exporting: Invoke?
   private var picker: UIDocumentPickerViewController?
   private let notificationGuard = NotificationGuard()
+
+  @objc public override func load(webview: WKWebView) {
+    // Once it's loaded, the page asks by itself what was tapped.
+    notificationGuard.onPushTap = { [weak webview] in
+      webview?.evaluateJavaScript("void window.aetherTapped?.()", completionHandler: nil)
+    }
+  }
+
+  /// Turn on pushes, and say where to send them.
+  @objc public func pushToken(_ invoke: Invoke) {
+    DispatchQueue.main.async { Push.shared.register(invoke) }
+  }
+
+  @objc public func stopPush(_ invoke: Invoke) {
+    DispatchQueue.main.async {
+      Push.shared.stop()
+      invoke.resolve()
+    }
+  }
+
+  @objc public func takeTapped(_ invoke: Invoke) {
+    DispatchQueue.main.async { Push.shared.takeTapped(invoke) }
+  }
+
+  /// The pushes that are up.
+  @objc public func pushed(_ invoke: Invoke) {
+    Push.delivered { invoke.resolve(PushedNotes(pushed: $0.compactMap(Push.note))) }
+  }
+
+  @objc public func clearPushed(_ invoke: Invoke) throws {
+    Push.clear(try invoke.parseArgs(ClearPushedArgs.self).ids)
+    invoke.resolve()
+  }
 
   /// Make the clock and icons over the page readable, and the system's dialogs
   /// match it, whichever way the phone is set.
@@ -93,12 +127,14 @@ class AetherPlugin: Plugin, UIDocumentPickerDelegate {
 }
 
 /// Tauri's notification plugin crashes when someone taps a notification that
-/// an earlier run of the app showed: it only knows this run's. Those are kept
-/// from it here (the tap still opens the app). Made after that plugin, whose
+/// an earlier run of the app showed, or that Apple's push service did: it only
+/// knows its own from this run. The others are kept from it here (a tap still
+/// opens the app, and what a push is about). Made after that plugin, whose
 /// place it takes as the one told about notifications.
 class NotificationGuard: NSObject, UNUserNotificationCenterDelegate {
   private let started = Date()
   private weak var plugin: UNUserNotificationCenterDelegate?
+  var onPushTap: (() -> Void)?
 
   override init() {
     super.init()
@@ -112,6 +148,8 @@ class NotificationGuard: NSObject, UNUserNotificationCenterDelegate {
     willPresent notification: UNNotification,
     withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
+    // While Aether is open, the page shows its own, which say more.
+    if Push.isPush(notification) { return done([]) }
     guard let show = plugin?.userNotificationCenter(_:willPresent:withCompletionHandler:) else { return done([]) }
     show(center, notification, done)
   }
@@ -121,6 +159,15 @@ class NotificationGuard: NSObject, UNUserNotificationCenterDelegate {
     didReceive response: UNNotificationResponse,
     withCompletionHandler done: @escaping () -> Void
   ) {
+    if Push.isPush(response.notification) {
+      if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+        DispatchQueue.main.async {
+          Push.shared.tap(response.notification)
+          self.onPushTap?()
+        }
+      }
+      return done()
+    }
     guard response.notification.date >= started,
       let receive = plugin?.userNotificationCenter(_:didReceive:withCompletionHandler:)
     else { return done() }

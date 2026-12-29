@@ -60,6 +60,9 @@ targets:
         CFBundleVersion: "0.1.0"
     entitlements:
       path: aether_iOS/aether_iOS.entitlements
+      properties:
+        # Xcode makes it production when it exports a build for TestFlight.
+        aps-environment: development
     scheme:
       environmentVariables:
         RUST_BACKTRACE: full

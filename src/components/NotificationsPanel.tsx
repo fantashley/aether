@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { notificationsOn, notificationsSupported, setNotifications } from "../matrix/notify";
-import { isMobileApp } from "../native";
+import { usePushFailed } from "../matrix/push";
+import { isIOSApp, isMobileApp } from "../native";
 
 /** Notification settings, in their own drawer beside Appearance. */
 export function NotificationsPanel({ onClose }: { onClose(): void }) {
@@ -36,6 +37,7 @@ const refused = () => typeof Notification !== "undefined" && Notification.permis
 export function NotificationSetting() {
   const supported = notificationsSupported();
   const [on, setOn] = useState(notificationsOn);
+  const pushFailed = usePushFailed();
   // Shown after a refused attempt, and again later while it stays refused.
   const [blocked, setBlocked] = useState(() => supported && refused() && localStorage.getItem("aether.notifications") !== null);
   return (
@@ -54,10 +56,17 @@ export function NotificationSetting() {
               setBlocked(wanted && !now && refused());
             }}
           />{" "}
-          {isMobileApp ? "Notifications, while Aether is open," : "Desktop notifications"} for messages your notification settings cover (direct messages and mentions, by default), and for invites
+          {isIOSApp ? "Notifications" : isMobileApp ? "Notifications, while Aether is open," : "Desktop notifications"} for messages your notification settings cover (direct messages and mentions, by default), and for invites
         </label>
       ) : (
         <p className="muted">This browser can't show notifications from Aether.</p>
+      )}
+      {isIOSApp && on && (
+        <p className="muted">
+          {pushFailed
+            ? "Notifications can't be set up for when Aether isn't open. It tries again when you're back online or open Aether."
+            : "While Aether isn't open, they only say there's a new message. In an encrypted group that's for every message, as your homeserver can't see who is mentioned. For fewer, choose “Notify for mentions only” in the group's menu: its mentions then notify you only while Aether is open."}
+        </p>
       )}
       {blocked && <p className="muted">Your browser blocks notifications for this site. Allow them in its site settings.</p>}
     </fieldset>

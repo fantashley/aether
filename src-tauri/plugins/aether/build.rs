@@ -5,6 +5,10 @@ fn main() {
         "take_tapped",
         "match_theme",
         "haptic",
+        "push_token",
+        "stop_push",
+        "pushed",
+        "clear_pushed",
     ])
     .android_path("android")
     .ios_path("ios")

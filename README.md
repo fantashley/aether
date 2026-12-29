@@ -28,7 +28,7 @@ If an update changes how the app looks on the Home Screen (its icon, or how it d
 
 ## Desktop and mobile apps
 
-`src-tauri` wraps the same code as an app with [Tauri 2](https://v2.tauri.app). What an app does differently from a browser tab is in `src/native.ts`: browser sign-in comes back through the app's own address (`com.fantashley.aether:/`), links open in the browser, downloads ask where to go, and notifications are the system's. `src-tauri/plugins/aether` is what it needs of the system that Tauri's own plugins don't do safely: saving files whole or not at all, and keeping iOS from crashing on a tap on an old notification. The app's ID, `com.fantashley.aether`, can't change once it's in a store.
+`src-tauri` wraps the same code as an app with [Tauri 2](https://v2.tauri.app). What an app does differently from a browser tab is in `src/native.ts`: browser sign-in comes back through the app's own address (`com.fantashley.aether:/`), links open in the browser, downloads ask where to go, and notifications are the system's. `src-tauri/plugins/aether` is what it needs of the system that Tauri's own plugins don't do safely: saving files whole or not at all, keeping iOS from crashing on a tap on an old notification, and Apple's push notifications. The app's ID, `com.fantashley.aether`, can't change once it's in a store.
 
 All of them need the latest stable [Rust](https://rustup.rs) (`rustup update stable`).
 
@@ -53,6 +53,18 @@ For a real iPhone or TestFlight, sign in to Xcode under Settings → Accounts an
 
 ```bash
 npm run tauri ios dev
+```
+
+#### Push notifications
+
+While the app isn't open, the homeserver sends notifications through a push gateway, [Sygnal](https://github.com/element-hq/sygnal) at `matrix.fantashley.com`, which has the key for Apple's push service. They say only "New message": the gateway and Apple get the room's and the message's IDs, and nothing of the message. A build under another bundle ID needs its own key and gateway (`src/matrix/push.ts`).
+
+Builds run from Xcode use Apple's sandbox server, and TestFlight's the production one, so the gateway knows them as two apps. Your team's App ID needs the Push Notifications capability.
+
+To see one in a simulator without the gateway, allow notifications in Aether, leave it, and send it one with a room's ID:
+
+```bash
+echo '{"aps":{"alert":{"body":"New message"}},"room_id":"!room:example.org","event_id":"$event"}' | xcrun simctl push booted com.fantashley.aether -
 ```
 
 #### TestFlight
@@ -163,7 +175,7 @@ CI runs the typecheck, tests and build on every pull request and on main.
   - Typing notices and read receipts
 - **Images:** a viewer that fits them to the screen, with zoom to actual size and dragging to move around
 - **Rooms:** starting a chat or a room, members, room settings, searching messages
-- **Notifications:** desktop notifications for new messages and invites
+- **Notifications:** for new messages, invites and calls. The iPhone and iPad app also gets them while it isn't open, without what they say
 - **Looks:** sanitized rich text, big emoji, authenticated media, five themes, three layouts
 
 ## Not yet
