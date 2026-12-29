@@ -3,6 +3,7 @@ import { deviceName } from "../native";
 import { AutoDiscovery, ClientEvent, HttpApiEvent, SyncState, createClient, type MatrixClient } from "matrix-js-sdk";
 import type { ValidatedAuthMetadata } from "matrix-js-sdk";
 import { disposeMedia } from "./media";
+import { forgetPush, stopPushToSignOut } from "./push";
 import { OAuthSetupError, OAuthTokens, dropPendingSignIn, keepPasswordsHome, discoverOAuth, haltClient, revokeOAuthSession } from "./oauth";
 import { cryptoCallbacksFor } from "./verification";
 import { cryptoKeyFor, cryptoPrefix, deviceCryptoBlocked, markStoreOpened, setEncryptionUnavailable } from "./crypto";
@@ -382,6 +383,7 @@ export async function endSessionLocally(client: MatrixClient | null, sessionId: 
     await stopClient(client);
     disposeMedia(client);
   }
+  await forgetPush();
   // Clearing marks the device retired; its store is deleted by the tab that
   // owns it (App), or at a later start.
   await withSessionLock(() => clearSession(sessionId));
@@ -394,6 +396,8 @@ export async function endSessionLocally(client: MatrixClient | null, sessionId: 
  */
 export async function signOut(client: MatrixClient | null, session: Session): Promise<void> {
   try {
+    // While the server still knows this device.
+    if (client) await stopPushToSignOut(client);
     if (session.oauth) {
       if (client) await stopClient(client);
       await revokeOAuthSession(session); // Clears the saved session too, under the same lock.

@@ -10,6 +10,32 @@
 <tr>
 <td>
 
+`aether:allow-clear-pushed`
+
+</td>
+<td>
+
+Enables the clear_pushed command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aether:deny-clear-pushed`
+
+</td>
+<td>
+
+Denies the clear_pushed command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `aether:allow-haptic`
 
 </td>
@@ -88,6 +114,58 @@ Denies the note_notified command without any pre-configured scope.
 <tr>
 <td>
 
+`aether:allow-push-token`
+
+</td>
+<td>
+
+Enables the push_token command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aether:deny-push-token`
+
+</td>
+<td>
+
+Denies the push_token command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aether:allow-pushed`
+
+</td>
+<td>
+
+Enables the pushed command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aether:deny-pushed`
+
+</td>
+<td>
+
+Denies the pushed command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `aether:allow-save-file`
 
 </td>
@@ -107,6 +185,32 @@ Enables the save_file command without any pre-configured scope.
 <td>
 
 Denies the save_file command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aether:allow-stop-push`
+
+</td>
+<td>
+
+Enables the stop_push command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aether:deny-stop-push`
+
+</td>
+<td>
+
+Denies the stop_push command without any pre-configured scope.
 
 </td>
 </tr>

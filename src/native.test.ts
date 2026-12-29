@@ -193,6 +193,38 @@ describe("in the app", () => {
   });
 });
 
+describe("a tap on a push on iOS", () => {
+  const start = () => {
+    window.Notification = PluginNotification;
+    nativeNotifications(true, false, true);
+  };
+  const tell = () => (window as unknown as { aetherTapped(): void }).aetherTapped();
+  const settle = () => new Promise((r) => setTimeout(r));
+  afterEach(() => tauri.invoke.mockImplementation(async () => true));
+
+  it("opens what it's about, once someone is signed in", async () => {
+    // As Push.swift keeps it, until it's asked for.
+    let about: string | null = JSON.stringify({ target: { roomId: "!r", eventId: "$e" }, tag: "t" });
+    tauri.invoke.mockImplementation(async () => {
+      const answer = { id: null, about };
+      about = null;
+      return answer;
+    });
+    start();
+    tell();
+    await settle();
+    expect(about).not.toBeNull();
+    const open = vi.fn();
+    const stop = onNotificationTap("@me:hs", open);
+    await settle();
+    expect(open).toHaveBeenCalledExactlyOnceWith({ roomId: "!r", eventId: "$e" }, "t");
+    tell();
+    await settle();
+    expect(open).toHaveBeenCalledOnce();
+    stop();
+  });
+});
+
 describe("goBack", () => {
   const show = (html: string) => void (document.body.innerHTML = html);
   const escapes = () => {

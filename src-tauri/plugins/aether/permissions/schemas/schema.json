@@ -295,6 +295,18 @@
       "type": "string",
       "oneOf": [
         {
+          "description": "Enables the clear_pushed command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-clear-pushed",
+          "markdownDescription": "Enables the clear_pushed command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the clear_pushed command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-clear-pushed",
+          "markdownDescription": "Denies the clear_pushed command without any pre-configured scope."
+        },
+        {
           "description": "Enables the haptic command without any pre-configured scope.",
           "type": "string",
           "const": "allow-haptic",
@@ -331,6 +343,30 @@
           "markdownDescription": "Denies the note_notified command without any pre-configured scope."
         },
         {
+          "description": "Enables the push_token command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-push-token",
+          "markdownDescription": "Enables the push_token command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the push_token command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-push-token",
+          "markdownDescription": "Denies the push_token command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the pushed command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-pushed",
+          "markdownDescription": "Enables the pushed command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the pushed command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-pushed",
+          "markdownDescription": "Denies the pushed command without any pre-configured scope."
+        },
+        {
           "description": "Enables the save_file command without any pre-configured scope.",
           "type": "string",
           "const": "allow-save-file",
@@ -341,6 +377,18 @@
           "type": "string",
           "const": "deny-save-file",
           "markdownDescription": "Denies the save_file command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the stop_push command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-stop-push",
+          "markdownDescription": "Enables the stop_push command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the stop_push command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-stop-push",
+          "markdownDescription": "Denies the stop_push command without any pre-configured scope."
         },
         {
           "description": "Enables the take_tapped command without any pre-configured scope.",

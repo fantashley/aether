@@ -27,7 +27,11 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             note_notified,
             take_tapped,
             match_theme,
-            haptic
+            haptic,
+            push_token,
+            stop_push,
+            pushed,
+            clear_pushed
         ])
         .setup(|app, _api| {
             app.manage(Saving::default());
@@ -161,26 +165,27 @@ struct Notified {
     about: Option<String>,
 }
 
-/// Ask the plugin's other half on Android, where these are kept: its
-/// notification plugin doesn't say which was tapped, and Android can close the
-/// app while its notifications stay up.
-async fn ask_notified<R: Runtime, T: serde::de::DeserializeOwned>(
+/// Ask the plugin's half in Swift or Kotlin. What notifications are about is
+/// kept there: Tauri's notification plugin doesn't say which was tapped on
+/// Android, nor know of an iPhone's pushes, and a phone can close the app while
+/// its notifications stay up.
+async fn ask_phone<R: Runtime, T: serde::de::DeserializeOwned>(
     _webview: Webview<R>,
     _command: &str,
-    _about: Notified,
+    _args: impl serde::Serialize,
 ) -> Result<T, String> {
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     return _webview
         .state::<Phone<R>>()
         .0
-        .run_mobile_plugin_async(_command, _about)
+        .run_mobile_plugin_async(_command, _args)
         .await
         .map_err(|err| err.to_string());
-    #[cfg(not(target_os = "android"))]
-    Err("only on Android".to_owned())
+    #[cfg(desktop)]
+    Err("only on a phone".to_owned())
 }
 
-/// Keep what a notification is about. Once this is done, it can be shown.
+/// Keep what a notification is about, on Android. Once this is done, it can be shown.
 #[tauri::command]
 async fn note_notified<R: Runtime>(
     webview: Webview<R>,
@@ -191,17 +196,66 @@ async fn note_notified<R: Runtime>(
         id: Some(id),
         about: Some(about),
     };
-    ask_notified(webview, "noteNotified", about).await
+    ask_phone(webview, "noteNotified", about).await
 }
 
-/// Which notification was tapped last, if it hasn't been asked before.
+/// Which notification was tapped last, if it hasn't been asked before. On iOS,
+/// only pushes, and what they're about.
 #[tauri::command]
 async fn take_tapped<R: Runtime>(webview: Webview<R>) -> Result<Notified, String> {
     let none = Notified {
         id: None,
         about: None,
     };
-    ask_notified(webview, "takeTapped", none).await
+    ask_phone(webview, "takeTapped", none).await
+}
+
+/// Where a push for this app goes, as Push.swift puts it.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct PushToken {
+    token: String,
+    sandbox: bool,
+}
+
+/// Turn on pushes, on iOS, and say where to send them. Apple may only answer
+/// once there's a connection.
+#[tauri::command]
+async fn push_token<R: Runtime>(webview: Webview<R>) -> Result<PushToken, String> {
+    ask_phone(webview, "pushToken", ()).await
+}
+
+/// Turn off pushes, and take down those that are up.
+#[tauri::command]
+async fn stop_push<R: Runtime>(webview: Webview<R>) -> Result<(), String> {
+    ask_phone(webview, "stopPush", ()).await
+}
+
+/// A push that's up, and the message it's about.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Pushed {
+    id: String,
+    room_id: String,
+    event_id: Option<String>,
+    /// The app's own, from src/matrix/push.ts.
+    tag: Option<String>,
+}
+
+/// The pushes that are up.
+#[tauri::command]
+async fn pushed<R: Runtime>(webview: Webview<R>) -> Result<Vec<Pushed>, String> {
+    #[derive(serde::Deserialize)]
+    struct Up {
+        pushed: Vec<Pushed>,
+    }
+    let up: Up = ask_phone(webview, "pushed", ()).await?;
+    Ok(up.pushed)
+}
+
+/// Take down pushes by their ids.
+#[tauri::command]
+async fn clear_pushed<R: Runtime>(webview: Webview<R>, ids: Vec<String>) -> Result<(), String> {
+    ask_phone(webview, "clearPushed", serde_json::json!({ "ids": ids })).await
 }
 
 /// Tell a phone how the page looks, for what the system draws over it.

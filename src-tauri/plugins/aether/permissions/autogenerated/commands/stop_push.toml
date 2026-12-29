@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-stop-push"
+description = "Enables the stop_push command without any pre-configured scope."
+commands.allow = ["stop_push"]
+
+[[permission]]
+identifier = "deny-stop-push"
+description = "Denies the stop_push command without any pre-configured scope."
+commands.deny = ["stop_push"]

@@ -10,8 +10,11 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 /** Whether this is the desktop or mobile app. */
 export const isNative = isTauri();
 
-/** Whether this is the app on a phone or tablet. Without a push service, it only hears of messages while it's open. */
+/** Whether this is the app on a phone or tablet. */
 export const isMobileApp = /\((Android|iPhone|iPad)\)$/.test(deviceName());
+
+/** Whether this is the app on an iPhone or iPad, which Apple's push service can reach while it isn't open. */
+export const isIOSApp = isMobileApp && deviceName() !== "Aether (Android)";
 
 /** The app's own address scheme: its identifier, as in tauri.conf.json. */
 export const APP_SCHEME = "com.fantashley.aether";
@@ -106,24 +109,41 @@ function returnFromSignIn(urls: string[] | null, expected: (url: string) => bool
 export interface NotifiedAbout {
   userId: string | null;
   target: { roomId: string; eventId?: string };
+  /** The push's, on iOS: see src/matrix/push.ts. */
+  tag?: string | null;
 }
 
 /** Who is signed in, and how to open what a tapped notification is about. */
-let opener: { userId: string | null; open(target: NotifiedAbout["target"]): void } | null = null;
-/** Open what the last tapped notification is about, on Android. */
+let opener: { userId: string | null; open(target: NotifiedAbout["target"], tag?: string | null): void } | null = null;
+/** Open what the last tapped notification is about: any on Android, a push on iOS. */
 let openTapped = async () => {};
 
 /**
  * Open what notifications from before the app last started are about, when
  * tapped, even if that's what started it. Until the returned function is called.
  */
-export function onNotificationTap(userId: string | null, open: (target: NotifiedAbout["target"]) => void): () => void {
+export function onNotificationTap(userId: string | null, open: (target: NotifiedAbout["target"], tag?: string | null) => void): () => void {
   const mine = (opener = { userId, open });
   openTapped().catch(() => {});
   return () => {
     if (opener === mine) opener = null;
   };
 }
+
+/** Turn on pushes, and say where to send them. `sandbox`: through Apple's server for development. Offline, it may wait for a connection. */
+export const pushToken = () => invoke<{ token: string; sandbox: boolean }>("plugin:aether|push_token");
+
+/** Turn off pushes, and take down those that are up. */
+export const stopPushes = () => invoke<void>("plugin:aether|stop_push");
+
+/** The pushes that are up, and which message each is about. */
+export const shownPushes = () => invoke<{ id: string; roomId: string; eventId: string | null; tag: string | null }[]>("plugin:aether|pushed");
+
+/** Whether the person allows notifications now, which they may have changed in the system's settings since the app started. */
+export const notificationsAllowed = async () => (await invoke<boolean | null>("plugin:notification|is_permission_granted")) === true;
+
+/** Take down pushes. */
+export const clearPushes = (ids: string[]) => invoke<void>("plugin:aether|clear_pushed", { ids });
 
 /** Computers can't replace a notification: each stays up, and can be clicked, until the person clears it. Forget the oldest beyond this many. */
 const MAX_SHOWN = 100;
@@ -138,7 +158,7 @@ const MAX_SHOWN = 100;
  * the Android project's own; and what each opens is kept by AetherPlugin.kt
  * before it's shown, as Android can close the app while it stays up.
  */
-export function nativeNotifications(replaces = isMobileApp, android = deviceName() === "Aether (Android)") {
+export function nativeNotifications(replaces = isMobileApp, android = deviceName() === "Aether (Android)", ios = isIOSApp) {
   const plugin = window.Notification as typeof Notification & (new (title: string, options: { id: number; body?: string; largeBody?: string; icon?: string; iconColor?: string }) => unknown);
   const shown = new Map<number, AppNotification>();
   // The newest for each tag, where a newer replaces it.
@@ -224,6 +244,18 @@ export function nativeNotifications(replaces = isMobileApp, android = deviceName
     };
     onAction(() => void openTapped().catch(() => {})).catch(() => {});
     return;
+  }
+  if (ios) {
+    openTapped = async () => {
+      const to = opener;
+      if (!to) return; // As above.
+      const { about } = await invoke<{ about: string | null }>("plugin:aether|take_tapped");
+      if (!about) return;
+      const { target, tag } = JSON.parse(about) as Omit<NotifiedAbout, "userId">;
+      to.open(target, tag ?? null);
+    };
+    // AetherPlugin.swift calls this when one is tapped.
+    Object.assign(window, { aetherTapped: () => void openTapped().catch(() => {}) });
   }
   onAction((n) => {
     const { actionId, notification } = n as { actionId?: string; notification?: { id?: number } };
