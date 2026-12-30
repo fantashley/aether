@@ -118,7 +118,7 @@ magick mogrify -alpha off -define png:color-type=2 src-tauri/gen/apple/Assets.xc
 
 ## Run it
 
-Needs Node 22.22.2+ or 24.15+ (the test tools require it; `.nvmrc` pins 26, so `nvm use` gets a recent enough one).
+Needs Node 22.22.2+ or 24.15+ (the test tools require it; `.nvmrc` pins one that's recent enough, for `nvm use`).
 
 ```bash
 nvm use
