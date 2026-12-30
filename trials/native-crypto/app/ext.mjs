@@ -12,8 +12,9 @@ const fresh = async (text) => { await b.getCrypto().forceDiscardSession(room); r
 
 // Aether suspended with its engine alive, as iOS leaves it: only syncing stops.
 const old = a; old.syncApi.stop(); await sleep(150);
+await old.getCrypto().forceDiscardSession(room); // So the burst makes and saves a new key.
 const burst = Array.from({ length: 5 }, (_, i) => send(old, room, "burst " + i).then((id) => id, () => null));
-await sleep(30); await n.suspend(); // Among the burst's storage calls.
+await burst[0]; await n.suspend(); // Among the burst's storage calls.
 const early = await old.getCrypto().olmMachine.roomKeyCounts().then(() => "answered", (e) => String(e));
 check(/NOT OWNER|STALE/.test(early), "once suspended, a live engine is refused", early.slice(0, 90));
 const e1 = await fresh("secret while closed");
@@ -23,11 +24,16 @@ const back = await n.resume();
 check(back.includes("STALE"), "on return, the live engine is told it is out of date", back.slice(0, 90));
 const writes = await Promise.allSettled([old.getCrypto().olmMachine.setRoomSettings(new (await import("@matrix-org/matrix-sdk-crypto-wasm")).RoomId(room), new (await import("@matrix-org/matrix-sdk-crypto-wasm")).RoomSettings()), old.getCrypto().olmMachine.roomKeyCounts()]);
 check(writes.every((w) => w.status === "rejected" && String(w.reason).includes("STALE")), "and it can neither write nor read", writes.map((w) => String(w.reason ?? w.status).slice(0, 60)));
-const sent = (await Promise.all(burst)).filter(Boolean); old.stopClient(); await n.close();
+const sent = (await Promise.all(burst)).filter(Boolean);
 let whole = 0; for (const id of sent) if (await read(b, room, id).catch(() => null)) whole++;
 check(whole === sent.length, `Bob reads all ${sent.length} of 5 messages that got out as it was suspended`);
 
-n = new Native(D); a = await start(sa, n);
+// A new engine on the same native side, with the old one still about.
+a = await start(sa, n);
+const late = await old.getCrypto().olmMachine.roomKeyCounts().then(() => "answered", (e) => String(e)); old.stopClient();
+check(late.includes("STALE"), "a late call from the old engine is refused, with a new one at work", late.slice(0, 90));
+let kept = 0; for (const id of sent) if (await read(a, room, id).catch(() => null)) kept++;
+check(sent.length > 0 && kept === sent.length, "and the new one has the key they were sent with");
 check((await read(a, room, e1)) === "secret while closed", "Aether, reopened, reads it too");
 const e2 = await send(b, room, "same key, later"); check((await read(a, room, e2)) === "same key, later", "and the next one with that key");
 const e3 = await send(a, room, "reply"); check((await read(b, room, e3)) === "reply", "and can reply");
@@ -51,6 +57,7 @@ check(r4.busy === true, "a push while Aether is open: the extension leaves the k
 check((await read(a, room, e4)) === "while open" && (await read(b, room, await send(a, room, "still fine"))) === "still fine", "and Aether carries on");
 
 // Aether's process frozen for longer than any lease, then let go.
+await a.getCrypto().forceDiscardSession(room);
 const busy = Array.from({ length: 6 }, (_, i) => send(a, room, "busy " + i)); await sleep(15); n.p.kill("SIGSTOP"); const frozen = send(a, room, "thawed"); await sleep(7000);
 const r7 = await notify(sa, D, room, e4); n.p.kill("SIGCONT");
 check(r7.busy === true && (await read(b, room, await frozen)) === "thawed" && (await Promise.all(busy.map(async (m, i) => (await read(b, room, await m)) === "busy " + i))).every(Boolean), "frozen 7 s at work on the keys: still its own, and its writes stand", r7);
@@ -60,6 +67,7 @@ n.p.kill("SIGKILL"); a.stopClient(); const e5 = await fresh("after a kill"); con
 check(r5.body === "after a kill", "killed holding the keys: the extension gets them at the first try", { ms: r5.totalMs });
 n = new Native(D); a = await start(sa, n);
 check((await read(a, room, e5)) === "after a kill" && (await read(b, room, await send(a, room, "alive"))) === "alive", "and so does Aether");
+check((await read(a, room, await frozen)) === "thawed", "with the key it was saving when frozen");
 // Push rules on the decrypted text: a mention.
 a.stopClient(); await n.close(); await b.getCrypto().forceDiscardSession(room);
 const m = await b.sendMessage(room, { msgtype: "m.text", body: "hey you", "m.mentions": { user_ids: [sa.userId] } });

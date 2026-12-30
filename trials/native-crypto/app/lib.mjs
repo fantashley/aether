@@ -13,7 +13,7 @@ export async function until(what, fn, ms = 15000) {
 }
 /** The app's native side: one process, one key file. */
 export class Native {
-  refused = false; before = null; calls = 0; bytes = 0; delay = 0; #q = []; #buf = Buffer.alloc(0);
+  engine = { refused: false }; gate = null; before = null; broken = false; calls = 0; bytes = 0; delay = 0; #q = []; #buf = Buffer.alloc(0);
   constructor(dir) {
     mkdirSync(dir, { recursive: true }); this.dir = dir;
     this.p = spawn(BIN, ["serve", dir], { stdio: ["pipe", "pipe", "inherit"] });
@@ -32,22 +32,33 @@ export class Native {
     if (this.dead) return Promise.reject(new Error("native exited"));
     return new Promise((ok, no) => { this.#q.push({ ok, no }); this.p.stdin.write(f); });
   }
-  call = async (req) => {
-    this.calls++; this.bytes += req.length;
-    if (this.delay) await sleep(this.delay);
-    if (this.before) { const f = this.before; this.before = null; await f(); }
-    const r = await this.#send(0, req); this.bytes += r.length;
-    if (r[2] === 69 && /^{"Err":"(NOT OWNER|STALE)/.test(Buffer.from(r.subarray(0, 24)).toString())) this.refused = true; // 69: E
-    return r;
+  get refused() { return this.engine.refused; }
+  /** A new engine takes over; calls from any earlier one are refused. */
+  begin = async () => {
+    const r = JSON.parse(Buffer.from(await this.#send(4)).toString()); if (r.Err) throw new Error("native store: " + r.Err);
+    const e = this.engine = { refused: false }, id = Buffer.alloc(4); id.writeUInt32LE(r.Ok);
+    e.call = async (req) => {
+      this.calls++; this.bytes += req.length;
+      if (this.delay) await sleep(this.delay);
+      if (this.before) { const f = this.before; this.before = null; await f(); }
+      if (this.gate) await this.gate;
+      // Any failure, not only a refusal: the SDK would sync on past a key it couldn't save.
+      const r = await this.#send(0, Buffer.concat([id, this.broken ? Buffer.from("?") : req])).catch((x) => { e.refused = true; throw x; });
+      if (r[2] === 69 && Buffer.from(r.subarray(0, 7)).toString() === '{"Err":') e.refused = true; // 69: E
+      this.bytes += r.length; return r;
+    };
   };
   suspend = () => this.#send(1);
+  /** As suspend and resume, but calls made meanwhile wait instead of being refused. */
+  pause = async () => { this.gate = new Promise((r) => (this.open = r)); await this.suspend(); };
+  unpause = async () => { const r = await this.resume(); this.gate = null; this.open(); return r; };
   /** Are the keys still ours? Takes nothing. */
-  owns = async () => !this.refused && !Buffer.from(await this.#send(3)).toString().includes('"Err"');
+  owns = async () => !this.refused && this.#send(3).then((r) => !Buffer.from(r).toString().includes('"Err"'), () => false);
   resume = async () => Buffer.from(await this.#send(2)).toString("latin1");
   close = () => new Promise((r) => { this.p.once("exit", r); this.p.stdin.end(); });
 }
 const natives = new Map();
-StoreHandle.openWithKey = async (prefix) => StoreHandle.openBridged(natives.get(prefix).call);
+StoreHandle.openWithKey = async (prefix) => StoreHandle.openBridged(natives.get(prefix));
 export async function register(name) {
   const r = await fetch(BASE + "/_matrix/client/v3/register", { method: "POST", body: JSON.stringify({ username: name, password: "pw-" + name, auth: { type: "m.login.dummy" } }) });
   const j = await r.json(); if (!j.access_token) throw new Error(JSON.stringify(j));
@@ -62,7 +73,7 @@ let n = 0;
 export async function start(s, native, cb = {}, opts = {}) {
   const c = sdk.createClient({ baseUrl: BASE, userId: s.userId, deviceId: s.deviceId, accessToken: s.accessToken, cryptoCallbacks: cb, verificationMethods: ["m.sas.v1"], ...opts });
   const prefix = "p" + n++;
-  if (native) { natives.set(prefix, native); await c.initRustCrypto({ cryptoDatabasePrefix: prefix, storageKey: new Uint8Array(32) }); }
+  if (native) { await native.begin(); natives.set(prefix, native.engine.call); await c.initRustCrypto({ cryptoDatabasePrefix: prefix, storageKey: new Uint8Array(32) }); }
   else await c.initRustCrypto({ useIndexedDB: false });
   await c.startClient({ initialSyncLimit: 50 });
   await until("first sync", () => c.isInitialSyncComplete());
@@ -82,7 +93,7 @@ export async function newRoom(a, others) {
 }
 /** Run the extension's stand-in. */
 export function notify(s, dir, room, event) {
-  const f = dir + "/session.json"; writeFileSync(f, JSON.stringify(s));
+  mkdirSync(dir, { recursive: true }); const f = dir + "/session.json"; writeFileSync(f, JSON.stringify(s));
   return new Promise((r) => execFile(BIN, ["notify", f, dir, room, event], { timeout: 40000 }, (e, out, err) => r(out ? JSON.parse(out) : { failed: (err || String(e)).slice(-400) })));
 }
 export { sdk };

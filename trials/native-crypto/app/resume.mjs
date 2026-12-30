@@ -1,10 +1,12 @@
 // Losing the keys around a sync, with the sync position saved as Aether does.
 // back: Aether returns after the extension used the keys, a response on its way.
 // mid: the keys are let go after a response was accepted, before it's stored.
+// fail: storing fails for another reason, as after an update of one side only.
+// quiet: Aether is away and back with no push between, its calls held meanwhile.
 // guard: a client that lost the keys accepts, asks for and saves no sync.
 import { Native, register, start, send, read, newRoom, until, sleep, notify, sdk } from "./lib.mjs";
 import { SyncAccumulator } from "matrix-js-sdk/lib/sync-accumulator.js";
-process.on("unhandledRejection", (e) => { if (!/NOT OWNER|STALE/.test(String(e))) { say("FAIL", e); process.exit(1); } });
+process.on("unhandledRejection", (e) => { if (!/NOT OWNER|STALE|bridge encoding/.test(String(e))) { say("FAIL", e); process.exit(1); } });
 class Saved extends sdk.MemoryStore {
   acc = new SyncAccumulator(); has = false;
   guard = () => true;
@@ -23,7 +25,7 @@ async function run(mode, guard) {
     const r = await fetch(u, o);
     if (frozen) await frozen;
     if (guard && !(await n.owns())) return never();
-    if (armed && (await r.clone().json()).to_device?.events?.length) { armed = false; n.before = () => n.suspend(); }
+    if (armed && (await r.clone().json()).to_device?.events?.length) { armed = false; if (mode === "fail") n.broken = true; else n.before = () => n.suspend(); }
     taken++; return r;
   };
   let a = await start(sa, n, {}, { store: saved, fetchFn }); const b = await start(sb, null);
@@ -33,20 +35,32 @@ async function run(mode, guard) {
     // iOS freezes Aether mid-poll. A push runs the extension; a later message has none.
     frozen = new Promise((r) => (thaw = r)); await n.suspend();
     await b.getCrypto().forceDiscardSession(room); e1 = await send(b, room, "pushed"); r1 = await notify(sa, D, room, e1);
+  } else if (mode === "quiet") {
+    const out = Array.from({ length: 4 }, (_, i) => send(a, room, "out " + i)); await sleep(15);
+    frozen = new Promise((r) => (thaw = r)); await n.pause(); const held = send(a, room, "held");
+    await b.getCrypto().forceDiscardSession(room); const e = await send(b, room, "while away"); await sleep(500);
+    const back = await n.unpause(); thaw();
+    const got = [back.includes('"Ok"'), await read(a, room, e, 4000).catch(() => null), await read(b, room, await held).catch(() => null)];
+    for (const [i, m] of out.entries()) got.push((await read(b, room, await m).catch(() => null)) === "out " + i);
+    a.stopClient(); b.stopClient(); await n.close(); return { got, refused: n.refused };
   } else armed = true;
   taken = 0; await b.getCrypto().forceDiscardSession(room); const e2 = await send(b, room, "not pushed");
   if (mode === "back") { await n.resume(); thaw(); }
   await sleep(1500); // Long enough for its next poll to confirm the last.
   a.stopClient(); await n.close();
-  const fresh = new Saved(); if (saved.has) fresh.acc = saved.acc, fresh.has = true;
-  n = new Native(D); a = await start(sa, n, {}, { store: fresh });
+  let again = 0; const fresh = new Saved(); if (saved.has) fresh.acc = saved.acc, fresh.has = true;
+  n = new Native(D); a = await start(sa, n, {}, { store: fresh, fetchFn: async (u, o) => {
+    const r = await fetch(u, o); if (String(u).includes("/sync")) again += (await r.clone().json()).to_device?.events?.length ?? 0; return r;
+  } });
   const got = [r1.body, e1 ? await read(a, room, e1, 4000).catch(() => null) : "pushed", await read(a, room, e2, 4000).catch(() => null)];
-  a.stopClient(); b.stopClient(); await n.close(); return { got, dropped, taken };
+  a.stopClient(); b.stopClient(); await n.close(); return { got, dropped, taken, again };
 }
-let bad = 0; const res = await Promise.all([run("back", false), run("back", true), run("mid", false), run("mid", true)]);
-for (const [i, what] of [[0, "coming back out of date"], [2, "losing the keys during a sync"]]) {
+let bad = 0; const res = await Promise.all([run("back", false), run("back", true), run("mid", false), run("mid", true), run("fail", false), run("fail", true), run("quiet", true)]);
+for (const [i, what] of [[0, "coming back out of date"], [2, "losing the keys during a sync"], [4, "storing fails for another reason"]]) {
   const [off, on] = [res[i], res[i + 1]]; say("INFO", what, JSON.stringify({ off, on }));
-  const ok1 = off.got[0] === "pushed" && off.got[2] === null && off.taken > 0, ok2 = on.got.join() === "pushed,pushed,not pushed" && on.dropped > 0; bad += !ok1 + !ok2;
-  say(ok1 ? "PASS" : "FAIL", what + ": unguarded, a key is lost for good"); say(ok2 ? "PASS" : "FAIL", what + ": guarded, nothing is lost");
+  const ok1 = off.got[0] === "pushed" && off.got[2] === null && off.taken > 0 && off.again === 0, ok2 = on.got.join() === "pushed,pushed,not pushed" && on.dropped > 0; bad += !ok1 + !ok2;
+  say(ok1 ? "PASS" : "FAIL", what + ": unguarded, a key is lost: the homeserver no longer has it"); say(ok2 ? "PASS" : "FAIL", what + ": guarded, nothing is lost");
 }
+const q = res[6], ok3 = q.got.join() === "true,while away,held,true,true,true,true" && !q.refused; bad += !ok3;
+say(ok3 ? "PASS" : "FAIL", "away and back with no push between: the same client carries on", JSON.stringify(q));
 process.exit(bad ? 1 : 0);

@@ -31,14 +31,15 @@ kill -0 "$hs" # Ours, and running.
 cd app; jobs=()
 (timeout 60 node basics.mjs >../basics.out 2>&1; echo "exit $?" >>../basics.out) & jobs+=($!)
 (timeout 115 node ext.mjs >../ext.out 2>&1; echo "exit $?" >>../ext.out) & jobs+=($!)
+(timeout 60 node owner.mjs >../owner.out 2>&1; echo "exit $?" >>../owner.out) & jobs+=($!)
 (timeout 60 node resume.mjs >../resume.out 2>&1; echo "exit $?" >>../resume.out) & jobs+=($!)
 for w in 1 2 3; do (MODE=ext W=$w N=15 timeout 110 node turns.mjs >"../turns$w.out" 2>&1; echo "exit $?" >>"../turns$w.out") & jobs+=($!); done
 (MODE=noext W=c N=15 timeout 110 node turns.mjs >../turnsc.out 2>&1; echo "exit $?" >>../turnsc.out) & jobs+=($!)
 wait "${jobs[@]}" "$suite"
 timeout 100 node perf.mjs >../perf.out 2>&1 || { echo 'FAILED: perf'; exit 1; } # Alone, so the times are clean.
-cd ..; grep -E "^(test result|exit)" suite.log; grep -hE "PASS|FAIL|passed|rounds fine|^exit|Error" basics.out ext.out resume.out turns?.out | cut -c1-240; cat perf.out
+cd ..; grep -E "^(test result|exit)" suite.log; grep -hE "PASS|FAIL|passed|rounds fine|^exit|Error" basics.out ext.out owner.out resume.out turns?.out | cut -c1-240; cat perf.out
 # Each part wrote its own exit code: all of them count.
-bad=$(grep -lE '^exit [^0]' suite.log native.log wasm.log basics.out ext.out resume.out turns?.out || true)
+bad=$(grep -lE '^exit [^0]' suite.log native.log wasm.log basics.out ext.out owner.out resume.out turns?.out || true)
 [ -z "$bad" ] || { echo "FAILED: $bad"; exit 1; }
-[ "$(grep -hc '^exit 0' suite.log basics.out ext.out resume.out turns?.out | paste -sd+ | bc)" = 8 ]
+[ "$(grep -hc '^exit 0' suite.log basics.out ext.out owner.out resume.out turns?.out | paste -sd+ | bc)" = 9 ]
 echo "All passed."

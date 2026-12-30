@@ -1,0 +1,21 @@
+// Who may use the keys, frame by frame. No homeserver.
+import { Native, notify } from "./lib.mjs";
+const D = new URL(`../data/${Date.now().toString(36)}o`, import.meta.url).pathname + "/a";
+let bad = 0; const check = (c, w, x) => { bad += !c; say(c ? "PASS" : "FAIL", w, c ? "" : JSON.stringify(x)); };
+const load = (e) => e.call(Buffer.from('"LoadAccount"')).then((r) => Buffer.from(r).toString().slice(0, 40), String);
+const s = { userId: "@a:trial.test", deviceId: "A", accessToken: "x", homeserver: "http://127.0.0.1:9" };
+const none = await notify(s, D, "!r:trial.test", "$e");
+check(/no keys here/.test(none.status), "the extension leaves a file without Aether's keys alone", none);
+const n = new Native(D); await n.begin(); const first = n.engine;
+let r = await load(first); check(r.startsWith('{"Ok"'), "an engine is answered", r);
+await n.suspend(); r = await n.resume(); check(r.includes('"Ok"') && (await load(first)).startsWith('{"Ok"'), "suspended and back, nobody between: it carries on", r);
+await n.begin(); const second = n.engine;
+r = [await load(first), await load(second)]; check(r[0].includes("STALE") && r[1].startsWith('{"Ok"'), "a newer engine: only that one is answered", r);
+const other = new Native(D); r = await other.begin().then(() => "began", String);
+check(r.includes("NOT OWNER"), "another process can't start while they're taken", r);
+await n.suspend(); await other.begin(); r = await n.resume();
+check(r.includes("NOT OWNER"), "back while another has them: not ours", r);
+await other.close(); r = await n.resume();
+check(r.includes("STALE") && !second.refused && !(await n.owns()), "and once they're free: out of date, with no call refused before", r);
+const third = new Native(D), t = Date.now(); await third.begin(); check(Date.now() - t < 1000, "an out-of-date engine doesn't keep them", Date.now() - t);
+await third.close(); await n.close(); process.exit(bad ? 1 : 0);
