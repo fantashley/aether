@@ -24,10 +24,12 @@ export class Native {
         this.#q.shift().ok(new Uint8Array(this.#buf.subarray(4, 4 + n))); this.#buf = this.#buf.subarray(4 + n);
       }
     });
-    this.p.on("exit", (c) => { for (const w of this.#q.splice(0)) w.no(new Error("native exited " + c)); });
+    this.p.stdin.on("error", () => {}); // It was killed: "exit" answers for it.
+    this.p.on("exit", (c) => { this.dead = true; for (const w of this.#q.splice(0)) w.no(new Error("native exited " + c)); });
   }
   #send(op, body = new Uint8Array()) {
     const f = Buffer.alloc(5 + body.length); f.writeUInt32LE(1 + body.length, 0); f[4] = op; f.set(body, 5);
+    if (this.dead) return Promise.reject(new Error("native exited"));
     return new Promise((ok, no) => { this.#q.push({ ok, no }); this.p.stdin.write(f); });
   }
   call = async (req) => {

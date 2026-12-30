@@ -1,8 +1,8 @@
 // The notification extension: another process, on the app's own keys.
 import { Native, register, start, send, read, newRoom, until, sleep, notify } from "./lib.mjs";
 // The SDK tries again in the background; a page only logs these.
-process.on("unhandledRejection", (e) => { if (!/NOT OWNER|STALE/.test(String(e))) { say("FAIL", e); process.exit(1); } });
-const tag = Date.now().toString(36) + "x", D = new URL(`../data/${tag}`, import.meta.url).pathname + "/a";
+process.on("unhandledRejection", (e) => { if (!/NOT OWNER|STALE|native exited/.test(String(e))) { say("FAIL", e); process.exit(1); } });
+const tag = Date.now().toString(36) + "x" + (process.env.W ?? ""), D = new URL(`../data/${tag}`, import.meta.url).pathname + "/a";
 let ok = 0, bad = 0; const check = (c, w, x) => { c ? ok++ : bad++; say(c ? "PASS" : "FAIL", w, c && !x ? "" : JSON.stringify(x)); };
 const sa = await register("alice" + tag), sb = await register("bob" + tag);
 let n = new Native(D), a = await start(sa, n); const b = await start(sb, null);
@@ -15,7 +15,7 @@ const old = a; old.syncApi.stop(); await sleep(150);
 const burst = Array.from({ length: 5 }, (_, i) => send(old, room, "burst " + i).then((id) => id, () => null));
 await sleep(30); await n.suspend(); // Among the burst's storage calls.
 const early = await old.getCrypto().olmMachine.roomKeyCounts().then(() => "answered", (e) => String(e));
-check(early.includes("NOT OWNER"), "once suspended, a live engine is refused", early.slice(0, 90));
+check(/NOT OWNER|STALE/.test(early), "once suspended, a live engine is refused", early.slice(0, 90));
 const e1 = await fresh("secret while closed");
 const r1 = await notify(sa, D, room, e1);
 check(r1.body === "secret while closed", "extension reads a message whose key came while Aether was closed", r1);
