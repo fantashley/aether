@@ -42,4 +42,5 @@ must((await a.getCrypto().getDeviceVerificationStatus(sa.userId, sa.deviceId)).c
 must(await read(a, room, e2) === "hello back", "reload: still reads old messages");
 const e3 = await send(a, room, "after reload"); must(await read(b, room, e3) === "after reload", "reload: still sends");
 const file = await a.getCrypto().exportRoomKeysAsJson(); must(JSON.parse(file).length > 1, "keys export to a file");
+must(![n1, n2, n1b].some((n) => n.refused), "and no storage call failed in all of that");
 say(`${ok} passed`); process.exit(0);

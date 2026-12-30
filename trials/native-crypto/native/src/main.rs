@@ -40,7 +40,7 @@ async fn next_turn(s: &SqliteCryptoStore) -> Result<u64> {
 
 /// Frames in: [len u32][op u8][body]. Ops: 0 a store call (body: the engine's
 /// number, u32, then the request), 1 suspend, 2 resume, 3 are the keys still
-/// ours?, 4 a new engine starts (the answer is its number). One at a time, so a
+/// that engine's? (body: its number), 4 a new engine starts (the answer is its number). One at a time, so a
 /// suspend waits for the calls before it. An engine that was refused once, that
 /// another process has come after, or that a newer engine has replaced, is
 /// refused for good.
@@ -79,7 +79,7 @@ async fn serve(dir: &str) -> Result<()> {
         let ok = || wire::enc(&Ok::<u32, String>(engine)).map_err(|e| anyhow!("{e}"));
         let reply = match (op, &store) {
             (1, _) => ok()?,
-            (0, _) if body.get(..4) != Some(&engine.to_le_bytes()[..]) => wire::refuse("STALE: a newer engine has the keys"),
+            (0 | 3, _) if body.get(..4) != Some(&engine.to_le_bytes()[..]) => wire::refuse("STALE: a newer engine has the keys"),
             (4, _) if owner.is_none() => wire::refuse("NOT OWNER: another process has the keys"),
             _ if stale => wire::refuse("STALE: another process has used the keys, or this engine was refused"),
             (op, Some(s)) if owner.is_some() => if *op == 0 { wire::serve(s, &body[4..]).await } else { ok()? },

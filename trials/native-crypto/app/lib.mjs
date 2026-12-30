@@ -37,14 +37,17 @@ export class Native {
   begin = async () => {
     const r = JSON.parse(Buffer.from(await this.#send(4)).toString()); if (r.Err) throw new Error("native store: " + r.Err);
     const e = this.engine = { refused: false }, id = Buffer.alloc(4); id.writeUInt32LE(r.Ok);
+    /** Are the keys still this engine's? Takes nothing. */
+    e.owns = async () => !e.refused && this.#send(3, id).then((r) => !Buffer.from(r).toString().includes('"Err"'), () => false);
     e.call = async (req) => {
+      // Any failure on either side, not only a refusal: the SDK would sync on past a key it couldn't save.
+      if (!req) { e.refused = true; return; }
       this.calls++; this.bytes += req.length;
       if (this.delay) await sleep(this.delay);
       if (this.before) { const f = this.before; this.before = null; await f(); }
       if (this.gate) await this.gate;
-      // Any failure, not only a refusal: the SDK would sync on past a key it couldn't save.
-      const r = await this.#send(0, Buffer.concat([id, this.broken ? Buffer.from("?") : req])).catch((x) => { e.refused = true; throw x; });
-      if (r[2] === 69 && Buffer.from(r.subarray(0, 7)).toString() === '{"Err":') e.refused = true; // 69: E
+      if (this.broken === "reply" && Buffer.from(req.subarray(0, 14)).toString() === '{"GetSessions"') return new Uint8Array(Buffer.from('{"Ok":"?"}'));
+      const r = await this.#send(0, Buffer.concat([id, this.broken === "request" ? Buffer.from("?") : req]));
       this.bytes += r.length; return r;
     };
   };
@@ -52,8 +55,6 @@ export class Native {
   /** As suspend and resume, but calls made meanwhile wait instead of being refused. */
   pause = async () => { this.gate = new Promise((r) => (this.open = r)); await this.suspend(); };
   unpause = async () => { const r = await this.resume(); this.gate = null; this.open(); return r; };
-  /** Are the keys still ours? Takes nothing. */
-  owns = async () => !this.refused && this.#send(3).then((r) => !Buffer.from(r).toString().includes('"Err"'), () => false);
   resume = async () => Buffer.from(await this.#send(2)).toString("latin1");
   close = () => new Promise((r) => { this.p.once("exit", r); this.p.stdin.end(); });
 }

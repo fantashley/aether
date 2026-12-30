@@ -1,7 +1,8 @@
 // Losing the keys around a sync, with the sync position saved as Aether does.
 // back: Aether returns after the extension used the keys, a response on its way.
 // mid: the keys are let go after a response was accepted, before it's stored.
-// fail: storing fails for another reason, as after an update of one side only.
+// fail, reply: native can't read the requests, or the page an answer, as after
+// an update of one side only. The engine hides the second kind from the SDK.
 // quiet: Aether is away and back with no push between, its calls held meanwhile.
 // guard: a client that lost the keys accepts, asks for and saves no sync.
 import { Native, register, start, send, read, newRoom, until, sleep, notify, sdk } from "./lib.mjs";
@@ -16,20 +17,27 @@ class Saved extends sdk.MemoryStore {
 }
 async function run(mode, guard) {
   const tag = Date.now().toString(36) + mode + (guard ? "g" : "n"), D = new URL(`../data/${tag}`, import.meta.url).pathname + "/a";
-  const sa = await register("alice" + tag), sb = await register("bob" + tag), saved = new Saved();
+  const sa = await register("alice" + tag), sb = await register("bob" + tag); let saved = new Saved();
   let n = new Native(D), frozen = null, thaw, dropped = 0, taken = 0, armed = false; const never = () => (dropped++, new Promise(() => {}));
-  if (guard) saved.guard = () => !n.refused;
+  let mine; // This client's engine, whatever starts later.
+  if (guard) saved.guard = () => !mine?.refused;
   const fetchFn = async (u, o) => {
     if (!String(u).includes("/sync")) return fetch(u, o);
-    if (guard && n.refused) return never(); // Asking again would confirm the last.
+    mine ??= n.engine;
+    if (guard && mine.refused) return never(); // Asking again would confirm the last.
     const r = await fetch(u, o);
     if (frozen) await frozen;
-    if (guard && !(await n.owns())) return never();
-    if (armed && (await r.clone().json()).to_device?.events?.length) { armed = false; if (mode === "fail") n.broken = true; else n.before = () => n.suspend(); }
+    if (guard && !(await mine.owns())) return never();
+    if (armed && (await r.clone().json()).to_device?.events?.length) { armed = false; if (mode === "fail") n.broken = "request"; else if (mode === "reply") n.broken = "reply"; else n.before = () => n.suspend(); }
     taken++; return r;
   };
   let a = await start(sa, n, {}, { store: saved, fetchFn }); const b = await start(sb, null);
   const room = await newRoom(a, [b]); await read(a, room, await send(b, room, "before"));
+  if (mode === "reply") { // Reopened, so the engine has to ask for what it had in memory.
+    a.stopClient(); await sleep(100); await n.close();
+    const s = new Saved(); s.acc = saved.acc; s.has = true; s.guard = saved.guard; saved = s;
+    n = new Native(D); mine = undefined; a = await start(sa, n, {}, { store: saved, fetchFn });
+  }
   let e1 = null, r1 = { body: "pushed" };
   if (mode === "back") {
     // iOS freezes Aether mid-poll. A push runs the extension; a later message has none.
@@ -55,12 +63,12 @@ async function run(mode, guard) {
   const got = [r1.body, e1 ? await read(a, room, e1, 4000).catch(() => null) : "pushed", await read(a, room, e2, 4000).catch(() => null)];
   a.stopClient(); b.stopClient(); await n.close(); return { got, dropped, taken, again };
 }
-let bad = 0; const res = await Promise.all([run("back", false), run("back", true), run("mid", false), run("mid", true), run("fail", false), run("fail", true), run("quiet", true)]);
-for (const [i, what] of [[0, "coming back out of date"], [2, "losing the keys during a sync"], [4, "storing fails for another reason"]]) {
+let bad = 0; const res = await Promise.all([run("back", false), run("back", true), run("mid", false), run("mid", true), run("fail", false), run("fail", true), run("reply", false), run("reply", true), run("quiet", true)]);
+for (const [i, what] of [[0, "coming back out of date"], [2, "losing the keys during a sync"], [4, "storing fails for another reason"], [6, "an answer the page can't read"]]) {
   const [off, on] = [res[i], res[i + 1]]; say("INFO", what, JSON.stringify({ off, on }));
   const ok1 = off.got[0] === "pushed" && off.got[2] === null && off.taken > 0 && off.again === 0, ok2 = on.got.join() === "pushed,pushed,not pushed" && on.dropped > 0; bad += !ok1 + !ok2;
   say(ok1 ? "PASS" : "FAIL", what + ": unguarded, a key is lost: the homeserver no longer has it"); say(ok2 ? "PASS" : "FAIL", what + ": guarded, nothing is lost");
 }
-const q = res[6], ok3 = q.got.join() === "true,while away,held,true,true,true,true" && !q.refused; bad += !ok3;
+const q = res[8], ok3 = q.got.join() === "true,while away,held,true,true,true,true" && !q.refused; bad += !ok3;
 say(ok3 ? "PASS" : "FAIL", "away and back with no push between: the same client carries on", JSON.stringify(q));
 process.exit(bad ? 1 : 0);

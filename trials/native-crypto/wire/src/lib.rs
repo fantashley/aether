@@ -58,6 +58,8 @@ fn codec(e: impl fmt::Display) -> BridgeError {
 #[cfg_attr(not(target_family = "wasm"), async_trait)]
 pub trait Transport: AsyncTraitDeps {
     async fn call(&self, req: Vec<u8>) -> Result<Vec<u8>, String>;
+    /// A storage call failed, on either side.
+    fn failed(&self) {}
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -176,6 +178,7 @@ async fn pickle_inbound(v: Vec<InboundGroupSession>) -> Vec<PickledInboundGroupS
     }
     out
 }
+
 fn unpickle_inbound(v: Vec<PickledInboundGroupSession>) -> Result<Vec<InboundGroupSession>> {
     v.into_iter().map(|p| InboundGroupSession::from_pickle(p).map_err(codec)).collect()
 }
@@ -197,15 +200,27 @@ impl<T: Transport> BridgeStore<T> {
         Self { t, account: RwLock::new(None), save: Default::default() }
     }
     async fn ask<R: DeserializeOwned>(&self, r: Req) -> Result<R> {
-        let reply = self.t.call(enc(&r)?).await.map_err(BridgeError::Transport)?;
-        dec::<std::result::Result<R, String>>(&reply)?.map_err(BridgeError::Remote)
+        let ask = async {
+            let reply = self.t.call(enc(&r)?).await.map_err(BridgeError::Transport)?;
+            dec::<std::result::Result<R, String>>(&reply)?.map_err(BridgeError::Remote)
+        };
+        ask.await.map_err(|e| self.bad(e))
+    }
+    /// Every failure on this side passes here: the engine doesn't always pass
+    /// one on, and syncing on past it can lose a key.
+    fn bad(&self, e: BridgeError) -> BridgeError {
+        self.t.failed();
+        e
+    }
+    fn unpickle_inbound(&self, v: Vec<PickledInboundGroupSession>) -> Result<Vec<InboundGroupSession>> {
+        unpickle_inbound(v).map_err(|e| self.bad(e))
     }
     /// What the SDK's own storage tests ask a store for.
     pub fn get_static_account(&self) -> Option<StaticAccountData> {
         self.account.read().unwrap().clone()
     }
     fn account_data(&self) -> Result<StaticAccountData> {
-        self.account.read().unwrap().clone().ok_or(BridgeError::Store(CryptoStoreError::AccountUnset))
+        self.account.read().unwrap().clone().ok_or_else(|| self.bad(BridgeError::Store(CryptoStoreError::AccountUnset)))
     }
     /// The device keys sessions are unpickled with: as the IndexedDB store
     /// does, those of our own stored device.
@@ -221,14 +236,14 @@ impl<T: Transport> CryptoStore for BridgeStore<T> {
 
     async fn load_account(&self) -> Result<Option<Account>> {
         let Some(p) = self.ask::<Option<PickledAccount>>(Req::LoadAccount).await? else { return Ok(None) };
-        let a = Account::from_pickle(p).map_err(codec)?;
+        let a = Account::from_pickle(p).map_err(|e| self.bad(codec(e)))?;
         *self.account.write().unwrap() = Some(a.static_data().clone());
         Ok(Some(a))
     }
     async fn load_identity(&self) -> Result<Option<PrivateCrossSigningIdentity>> {
         self.ask::<Option<PickledCrossSigningIdentity>>(Req::LoadIdentity)
             .await?
-            .map(|p| PrivateCrossSigningIdentity::from_pickle(p).map_err(codec))
+            .map(|p| PrivateCrossSigningIdentity::from_pickle(p).map_err(|e| self.bad(codec(e))))
             .transpose()
     }
     async fn save_changes(&self, c: Changes) -> Result<()> {
@@ -280,14 +295,14 @@ impl<T: Transport> CryptoStore for BridgeStore<T> {
         };
         let keys = self.device_keys().await?;
         v.into_iter()
-            .map(|p| Session::from_pickle(keys.clone(), p).map_err(codec))
+            .map(|p| Session::from_pickle(keys.clone(), p).map_err(|e| self.bad(codec(e))))
             .collect::<Result<Vec<_>>>()
             .map(Some)
     }
     async fn get_inbound_group_session(&self, r: &RoomId, s: &str) -> Result<Option<InboundGroupSession>> {
         self.ask::<Option<PickledInboundGroupSession>>(Req::GetInbound(r.into(), s.into()))
             .await?
-            .map(|p| InboundGroupSession::from_pickle(p).map_err(codec))
+            .map(|p| InboundGroupSession::from_pickle(p).map_err(|e| self.bad(codec(e))))
             .transpose()
     }
     async fn get_withheld_info(&self, r: &RoomId, s: &str) -> Result<Option<RoomKeyWithheldEntry>> {
@@ -297,14 +312,14 @@ impl<T: Transport> CryptoStore for BridgeStore<T> {
         self.ask(Req::GetWithheldByRoom(r.into())).await
     }
     async fn get_inbound_group_sessions(&self) -> Result<Vec<InboundGroupSession>> {
-        unpickle_inbound(self.ask(Req::AllInbound).await?)
+        self.unpickle_inbound(self.ask(Req::AllInbound).await?)
     }
     async fn inbound_group_session_counts(&self, v: Option<&str>) -> Result<RoomKeyCounts> {
         let (total, backed_up) = self.ask(Req::InboundCounts(v.map(Into::into))).await?;
         Ok(RoomKeyCounts { total, backed_up })
     }
     async fn get_inbound_group_sessions_by_room_id(&self, r: &RoomId) -> Result<Vec<InboundGroupSession>> {
-        unpickle_inbound(self.ask(Req::InboundByRoom(r.into())).await?)
+        self.unpickle_inbound(self.ask(Req::InboundByRoom(r.into())).await?)
     }
     async fn get_inbound_group_sessions_for_device_batch(
         &self,
@@ -313,10 +328,10 @@ impl<T: Transport> CryptoStore for BridgeStore<T> {
         after: Option<String>,
         limit: usize,
     ) -> Result<Vec<InboundGroupSession>> {
-        unpickle_inbound(self.ask(Req::InboundForDevice(k, t as u8, after, limit)).await?)
+        self.unpickle_inbound(self.ask(Req::InboundForDevice(k, t as u8, after, limit)).await?)
     }
     async fn inbound_group_sessions_for_backup(&self, v: &str, n: usize) -> Result<Vec<InboundGroupSession>> {
-        unpickle_inbound(self.ask(Req::InboundForBackup(v.into(), n)).await?)
+        self.unpickle_inbound(self.ask(Req::InboundForBackup(v.into(), n)).await?)
     }
     async fn mark_inbound_group_sessions_as_backed_up(&self, v: &str, ids: &[(&RoomId, &str)]) -> Result<()> {
         let ids = ids.iter().map(|(r, s)| ((*r).to_owned(), (*s).to_owned())).collect();
@@ -339,7 +354,7 @@ impl<T: Transport> CryptoStore for BridgeStore<T> {
         let a = self.account_data()?;
         self.ask::<Option<PickledOutboundGroupSession>>(Req::GetOutbound(r.into()))
             .await?
-            .map(|p| OutboundGroupSession::from_pickle(a.device_id, a.identity_keys, p).map_err(codec))
+            .map(|p| OutboundGroupSession::from_pickle(a.device_id, a.identity_keys, p).map_err(|e| self.bad(codec(e))))
             .transpose()
     }
     async fn load_tracked_users(&self) -> Result<Vec<TrackedUser>> {

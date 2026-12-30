@@ -21,7 +21,7 @@ const e1 = await fresh("secret while closed");
 const r1 = await notify(sa, D, room, e1);
 check(r1.body === "secret while closed", "extension reads a message whose key came while Aether was closed", r1);
 const back = await n.resume();
-check(back.includes("STALE"), "on return, the live engine is told it is out of date", back.slice(0, 90));
+check(back.includes("STALE"), "on return, the live engine stays refused", back.slice(0, 90));
 const writes = await Promise.allSettled([old.getCrypto().olmMachine.setRoomSettings(new (await import("@matrix-org/matrix-sdk-crypto-wasm")).RoomId(room), new (await import("@matrix-org/matrix-sdk-crypto-wasm")).RoomSettings()), old.getCrypto().olmMachine.roomKeyCounts()]);
 check(writes.every((w) => w.status === "rejected" && String(w.reason).includes("STALE")), "and it can neither write nor read", writes.map((w) => String(w.reason ?? w.status).slice(0, 60)));
 const sent = (await Promise.all(burst)).filter(Boolean);

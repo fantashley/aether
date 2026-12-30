@@ -54,7 +54,7 @@ index f70a2bb..07a7442 100644
  serde_json = "1.0.157"
  serde-wasm-bindgen = "0.6.5"
 diff --git a/src/store.rs b/src/store.rs
-index 2300982..a617c19 100644
+index 2300982..38f66ce 100644
 --- a/src/store.rs
 +++ b/src/store.rs
 @@ -8,7 +8,7 @@ use matrix_sdk_crypto::{
@@ -66,7 +66,7 @@ index 2300982..a617c19 100644
  use zeroize::{Zeroize, Zeroizing};
  
  use crate::{
-@@ -149,6 +149,34 @@ impl StoreHandle {
+@@ -149,6 +149,37 @@ impl StoreHandle {
      }
  }
  
@@ -86,12 +86,15 @@ index 2300982..a617c19 100644
 +        let r = wasm_bindgen_futures::JsFuture::from(p).await.map_err(text)?;
 +        Ok(js_sys::Uint8Array::new(&r).to_vec())
 +    }
++    fn failed(&self) {
++        let _ = self.0.call0(&JsValue::NULL);
++    }
 +}
 +
 +#[wasm_bindgen]
 +impl StoreHandle {
 +    /// Open a store kept outside the page: `call` takes one request's bytes
-+    /// and resolves to its answer's.
++    /// and resolves to its answer's. Called with nothing, a storage call failed.
 +    #[wasm_bindgen(js_name = "openBridged")]
 +    pub fn open_bridged(call: js_sys::Function) -> StoreHandle {
 +        StoreHandle { store: wire::BridgeStore::new(JsTransport(call)).into_crypto_store() }
