@@ -379,6 +379,18 @@
           "markdownDescription": "Denies the save_file command without any pre-configured scope."
         },
         {
+          "description": "Enables the save_room_names command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-save-room-names",
+          "markdownDescription": "Enables the save_room_names command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the save_room_names command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-save-room-names",
+          "markdownDescription": "Denies the save_room_names command without any pre-configured scope."
+        },
+        {
           "description": "Enables the stop_push command without any pre-configured scope.",
           "type": "string",
           "const": "allow-stop-push",

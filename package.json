@@ -10,6 +10,7 @@
     "typecheck": "tsc -b",
     "test": "vitest run",
     "test:watch": "vitest",
+    "pretauri": "node scripts/appleTeam.ts",
     "tauri": "tauri",
     "testflight": "node scripts/testflight.ts",
     "release": "node scripts/release.ts start",

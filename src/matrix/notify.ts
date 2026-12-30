@@ -11,11 +11,11 @@ import {
   type MatrixEvent,
   type Room,
 } from "matrix-js-sdk";
-import { settledRoomName } from "./roomName";
+import { roomDisplayName, settledRoomName } from "./roomName";
 import { isCallingYou, isCallNotice, ringsUntil } from "./calls";
 import { previewText, senderName, timelineKind } from "./events";
 import { threadsOn, viewingThread } from "./threads";
-import { isPushFor, pushing, startPush, stopPush } from "./push";
+import { isPushFor, namePushes, pushing, startPush, stopPush } from "./push";
 import { clearPushes, isIOSApp, isNative, notificationsAllowed, onNotificationTap, shownPushes, type NotifiedAbout } from "../native";
 
 // Desktop notifications, as Element shows them: for new messages your push
@@ -105,6 +105,9 @@ export async function setNotifications(on: boolean): Promise<boolean> {
 /** How long a call waits for what you or the caller sent to become readable: it may say the call is over for you. */
 const UNREAD_WAIT_MS = 3000;
 const UNREAD_CHECK_MS = 50;
+
+/** How long after a sync the rooms' names are saved for pushes. */
+const NAMES_WAIT_MS = 2000;
 
 /** Live messages older than this (delayed, or caught up after being offline) don't notify. */
 const MAX_AGE_MS = 5 * 60_000;
@@ -434,6 +437,7 @@ export function watchNotifications(
       const room = client.getRoom(id);
       if (room) void showInvite(room).catch(report);
     }
+    saveNamesSoon();
     if (checkPushes && !hidden()) {
       checkPushes = false;
       void clearReadPushes().catch(() => {});
@@ -507,17 +511,30 @@ export function watchNotifications(
     });
   };
 
+  // A push says only a room's ID: keep the names where the app can add them.
+  const roomNames = function* (): Generator<[string, string]> {
+    for (const room of client.getRooms()) if (room.getMyMembership() === KnownMembership.Join) yield [room.roomId, roomDisplayName(client, room)];
+  };
+  const saveNames = () => void namePushes(client, roomNames).catch(report);
+  let savingNames: ReturnType<typeof setTimeout> | undefined;
+  /** Not after every one of many syncs in a row, unless iOS may suspend the app first. */
+  const saveNamesSoon = () => {
+    if (!isIOSApp || stopped) return;
+    if (hidden()) saveNames();
+    else savingNames ??= setTimeout(() => ((savingNames = undefined), saveNames()), NAMES_WAIT_MS);
+  };
+
   // Pushes are on while notifications are.
   const updatePush = () => {
     if (!isIOSApp || stopped) return;
     if (!notificationsWanted()) return void stopPush(client);
     // Not notificationsOn: that's only as it was when the app started, and not known at once.
     notificationsAllowed().then((allowed) => {
-      if (!stopped && notificationsWanted()) void (allowed ? startPush(client) : stopPush(client));
+      if (!stopped && notificationsWanted()) void (allowed ? startPush(client).then(saveNamesSoon) : stopPush(client));
     }, report);
   };
   const onVisible = () => {
-    if (hidden()) return;
+    if (hidden()) return void (isIOSApp && saveNames()); // Now, or iOS may suspend the app first.
     checkPushes = isIOSApp;
     const left = [...leftToPush.values()];
     leftToPush.clear();
@@ -545,6 +562,7 @@ export function watchNotifications(
     stopped = true;
     unsynced = [];
     unplaced.clear();
+    clearTimeout(savingNames);
     stopTaps();
     document.removeEventListener("visibilitychange", onVisible);
     settingWatchers.delete(updatePush);

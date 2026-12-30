@@ -49,6 +49,19 @@ class AetherPlugin: Plugin, UIDocumentPickerDelegate {
     invoke.resolve()
   }
 
+  /// Keep what rooms are called, for pushes to say.
+  @objc public func saveRoomNames(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(SaveRoomNamesArgs.self)
+    DispatchQueue.main.async {
+      do {
+        try Push.shared.save(args)
+        invoke.resolve()
+      } catch {
+        invoke.reject(error.localizedDescription)
+      }
+    }
+  }
+
   /// Make the clock and icons over the page readable, and the system's dialogs
   /// match it, whichever way the phone is set.
   @objc public func matchTheme(_ invoke: Invoke) throws {

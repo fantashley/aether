@@ -12,6 +12,9 @@ const ROOT = join(import.meta.dirname, "..");
 /** Left in a draft of the notes, so that one can't be released before it's been edited. */
 export const DRAFT = "<!-- Draft: edit these into notes for the people who use Aether, then delete this line. -->";
 
+/** An Info.plist's versions. */
+const PLIST = [/(<key>CFBundleShortVersionString<\/key>\s*<string>)([^<]+)(<)/, /(<key>CFBundleVersion<\/key>\s*<string>)([^<]+)(<)/];
+
 /**
  * Where else package.json's version is written. Tauri reads package.json
  * itself, and writes it into Info.plist when it builds: kept the same here, a
@@ -26,15 +29,19 @@ export const COPIES: { file: string; patterns: RegExp[] }[] = [
   { file: "src-tauri/Cargo.lock", patterns: [/(\nname = "aether"\nversion = ")([^"]+)(")/] },
   {
     file: "src-tauri/gen/apple/project.yml",
-    patterns: [/(CFBundleShortVersionString: )(\S+)()/, /(CFBundleVersion: ")([^"]+)(")/],
+    // The app's, then its notification extension's.
+    patterns: [
+      /(CFBundleShortVersionString: )(\S+)()/,
+      /(CFBundleVersion: ")([^"]+)(")/,
+      /(\n  NotificationText:\n[^]*?CFBundleShortVersionString: )(\S+)()/,
+      /(\n  NotificationText:\n[^]*?CFBundleVersion: ")([^"]+)(")/,
+    ],
   },
   {
     file: "src-tauri/gen/apple/aether_iOS/Info.plist",
-    patterns: [
-      /(<key>CFBundleShortVersionString<\/key>\s*<string>)([^<]+)(<)/,
-      /(<key>CFBundleVersion<\/key>\s*<string>)([^<]+)(<)/,
-    ],
+    patterns: PLIST,
   },
+  { file: "src-tauri/gen/apple/NotificationText/Info.plist", patterns: PLIST },
 ];
 const PACKAGE: (typeof COPIES)[number] = { file: "package.json", patterns: [/("version": ")([^"]+)(")/] };
 

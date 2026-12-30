@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-save-room-names"
+description = "Enables the save_room_names command without any pre-configured scope."
+commands.allow = ["save_room_names"]
+
+[[permission]]
+identifier = "deny-save-room-names"
+description = "Denies the save_room_names command without any pre-configured scope."
+commands.deny = ["save_room_names"]

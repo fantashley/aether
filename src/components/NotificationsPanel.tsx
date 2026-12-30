@@ -86,7 +86,7 @@ export function NotificationSetting() {
         <p className="muted">
           {pushFailed
             ? "Notifications can't be set up for when Aether isn't open. It tries again when you're back online or open Aether."
-            : "While Aether isn't open, they only say there's a new message. In an encrypted group that's for every message, as your homeserver can't see who is mentioned. For fewer, choose “Notify for mentions only” in the group's menu: its mentions then notify you only while Aether is open."}
+            : "While Aether isn't open, they only say which room there's a new message in. In an encrypted group that's for every message, as your homeserver can't see who is mentioned. For fewer, choose “Notify for mentions only” in the group's menu: its mentions then notify you only while Aether is open."}
         </p>
       )}
       {on && deviceName() === "Aether (Mac)" && (

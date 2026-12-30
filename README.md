@@ -57,14 +57,16 @@ npm run tauri ios dev
 
 #### Push notifications
 
-While the app isn't open, the homeserver sends notifications through a push gateway, [Sygnal](https://github.com/element-hq/sygnal) at `matrix.fantashley.com`, which has the key for Apple's push service. They say only "New message": the gateway and Apple get the room's and the message's IDs, and nothing of the message. A build under another bundle ID needs its own key and gateway (`src/matrix/push.ts`).
+While the app isn't open, the homeserver sends notifications through a push gateway, [Sygnal](https://github.com/element-hq/sygnal) at `matrix.fantashley.com`, which has the key for Apple's push service. The gateway and Apple get the room's and the message's IDs, and nothing of the message. A build under another bundle ID needs its own key and gateway (`src/matrix/push.ts`), and its own app group (`RoomNames.swift` and `project.yml`).
 
-Builds run from Xcode use Apple's sandbox server, and TestFlight's the production one, so the gateway knows them as two apps. Your team's App ID needs the Push Notifications capability.
+A notification says "New message", and which room it's from. iOS starts a small extension for each one (`src-tauri/gen/apple/NotificationText`), which looks the room's name up in a list that Aether saves on the device while it's open. A room it doesn't have yet is left out.
 
-To see one in a simulator without the gateway, turn on notifications in Aether, leave it, and send it one with a room's ID. `tag` is the one in `aether.push` in the page's local storage, which Safari's Develop menu shows; a tap on one with another tag only opens Aether.
+Builds run from Xcode use Apple's sandbox server, and TestFlight's the production one, so the gateway knows them as two apps. Your team's App ID needs the Push Notifications capability. Xcode adds the rest by itself when it signs: the extension's own App ID, and the app group `group.com.fantashley.aether` that both share.
+
+To see one in a simulator without the gateway, turn on notifications in Aether, leave it, and send it one with a room's ID. `tag` is the one in `aether.push` in the page's local storage, which Safari's Develop menu shows; one with another tag doesn't name the room, and a tap on it only opens Aether.
 
 ```bash
-echo '{"aps":{"alert":{"body":"New message"}},"room_id":"!room:example.org","event_id":"$event","tag":"..."}' | xcrun simctl push booted com.fantashley.aether -
+echo '{"aps":{"alert":{"body":"New message"},"mutable-content":1},"room_id":"!room:example.org","event_id":"$event","tag":"..."}' | xcrun simctl push booted com.fantashley.aether -
 ```
 
 #### TestFlight
@@ -177,7 +179,7 @@ CI runs the typecheck, tests and build on every pull request and on main.
   - Typing notices and read receipts
 - **Images:** a viewer that fits them to the screen, with zoom to actual size and dragging to move around
 - **Rooms:** starting a chat or a room, members, room settings, searching messages
-- **Notifications:** for new messages, invites and calls. The iPhone and iPad app also gets them while it isn't open, without what they say
+- **Notifications:** for new messages, invites and calls. The iPhone and iPad app also gets them while it isn't open: those say which room, but not the message
 - **Looks:** sanitized rich text, big emoji, authenticated media, five themes, three layouts
 
 ## Not yet

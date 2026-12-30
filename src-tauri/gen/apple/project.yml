@@ -66,6 +66,8 @@ targets:
       properties:
         # Xcode makes it production when it exports a build for TestFlight.
         aps-environment: development
+        # What the app keeps for its extension: see RoomNames.swift.
+        com.apple.security.application-groups: [group.com.fantashley.aether]
     scheme:
       environmentVariables:
         RUST_BACKTRACE: full
@@ -83,6 +85,7 @@ targets:
     dependencies:
       - framework: libapp.a
         embed: false
+      - target: NotificationText
       - sdk: CoreGraphics.framework
       - sdk: Metal.framework
       - sdk: MetalKit.framework
@@ -98,3 +101,42 @@ targets:
         outputFiles:
           - $(SRCROOT)/Externals/x86_64/${CONFIGURATION}/libapp.a
           - $(SRCROOT)/Externals/arm64/${CONFIGURATION}/libapp.a
+  # What iOS starts for each push, to say which room it's from. Tauri finds the app's
+  # target by the "_iOS" in its name, so this one's can't have that.
+  NotificationText:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: NotificationText
+        excludes: [Team.xcconfig] # Not in the repository: see Signing.xcconfig.
+      - path: ../../plugins/aether/ios/Sources/RoomNames.swift
+        group: NotificationText
+    configFiles:
+      debug: NotificationText/Signing.xcconfig
+      release: NotificationText/Signing.xcconfig
+    info:
+      path: NotificationText/Info.plist
+      properties:
+        CFBundleDisplayName: Aether
+        # Apple wants the app's own.
+        CFBundleShortVersionString: 0.2.0
+        CFBundleVersion: "0.2.0"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+    entitlements:
+      path: NotificationText/NotificationText.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.fantashley.aether]
+    settings:
+      base:
+        PRODUCT_NAME: NotificationText
+        PRODUCT_BUNDLE_IDENTIFIER: com.fantashley.aether.notifications
+        CODE_SIGN_IDENTITY: iPhone Developer
+        TARGETED_DEVICE_FAMILY: "1,2"
+        APPLICATION_EXTENSION_API_ONLY: true
+        # Inside the app only: an archive with it beside the app can't be exported.
+        SKIP_INSTALL: true
+        ARCHS: [arm64]
+        VALID_ARCHS: arm64
+        EXCLUDED_ARCHS[sdk=iphoneos*]: x86_64

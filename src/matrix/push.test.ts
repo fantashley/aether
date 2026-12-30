@@ -4,8 +4,9 @@ import type { MatrixClient } from "matrix-js-sdk";
 const native = vi.hoisted(() => ({
   isIOSApp: true,
   deviceName: () => "Aether (iPhone)",
-  pushToken: vi.fn(async () => ({ token: "dG9rZW4=", sandbox: false })),
+  pushToken: vi.fn(async () => ({ token: "dG9rZW4=", sandbox: false, turn: 1 })),
   stopPushes: vi.fn(async () => {}),
+  saveRoomNames: vi.fn(async (_: { turn: number; order: number; tag: string; names: Record<string, string> }) => {}),
 }));
 vi.mock("../native", () => native);
 
@@ -29,6 +30,15 @@ beforeEach(async () => {
 });
 
 describe("push notifications", () => {
+  /** Hold back the server's next answer to `call`, and what it does, until the returned function is called. */
+  const hold = <A extends unknown[]>(call: { mockImplementationOnce(f: (...args: A) => Promise<undefined>): unknown; getMockImplementation(): ((...args: A) => Promise<unknown>) | undefined }) => {
+    const usual = call.getMockImplementation()!;
+    let go!: () => void;
+    const held = new Promise<void>((r) => (go = r));
+    call.mockImplementationOnce(async (...args) => void (await held, await usual(...args)));
+    return go;
+  };
+
   it("asks the homeserver to push to this device, saying nothing of the message", async () => {
     const { client } = server();
     expect(push.pushing(client)).toBe(false);
@@ -44,7 +54,7 @@ describe("push notifications", () => {
       data: {
         url: "https://matrix.fantashley.com/_matrix/push/v1/notify",
         format: "event_id_only",
-        default_payload: { aps: { alert: { body: "New message" }, sound: "default" }, tag: expect.any(String) },
+        default_payload: { aps: { alert: { body: "New message" }, sound: "default", "mutable-content": 1 }, tag: expect.any(String) },
       },
     });
     expect(push.pushing(client)).toBe(true);
@@ -57,8 +67,59 @@ describe("push notifications", () => {
     expect(client.setPusher).toHaveBeenCalledOnce();
   });
 
+  describe("rooms' names", () => {
+    const tag = () => JSON.parse(localStorage.getItem("aether.push")!).tag as string;
+    const names = (...all: [string, string][]) => () => all;
+
+    it("are kept for its pushes while it's on, and saved only when they change", async () => {
+      const { client } = server();
+      const ask = vi.fn(names(["!a", "Alice"], ["!b", "  Lounge\n\ud800 "], ["!c", " "], ["!d", "👋".repeat(200)]));
+      await push.namePushes(client, ask);
+      expect(ask).not.toHaveBeenCalled();
+      await push.startPush(client);
+      await push.namePushes(client, ask);
+      await push.namePushes(client, ask);
+      expect(native.saveRoomNames).toHaveBeenCalledExactlyOnceWith({ turn: 1, order: 1, tag: tag(), names: { "!a": "Alice", "!b": "Lounge \ufffd", "!d": "👋".repeat(100) } });
+      await push.namePushes(client, names(["!a", "Alicia"]));
+      expect(native.saveRoomNames).toHaveBeenLastCalledWith({ turn: 1, order: 2, tag: tag(), names: { "!a": "Alicia" } });
+    });
+
+    it("are saved again after a failure, and after being off", async () => {
+      const { client } = server();
+      const all = names(["!a", "Alice"]);
+      await push.startPush(client);
+      native.saveRoomNames.mockRejectedValueOnce("full");
+      await push.namePushes(client, all);
+      await push.namePushes(client, all);
+      expect(native.saveRoomNames).toHaveBeenCalledTimes(2);
+      client.removePusher.mockRejectedValueOnce(new Error("offline")); // So that the tag stays.
+      await push.stopPush(client);
+      await push.startPush(client);
+      await push.namePushes(client, all);
+      expect(native.saveRoomNames).toHaveBeenCalledTimes(3);
+    });
+
+    it("are sent at once while others are being saved, and say which time push was turned on", async () => {
+      const { client } = server();
+      await push.startPush(client);
+      const go = hold(native.saveRoomNames);
+      const first = push.namePushes(client, names(["!a", "Alice"]));
+      await push.namePushes(client, names(["!a", "Alicia"]));
+      expect(native.saveRoomNames.mock.calls.map(([n]) => [n.turn, n.order, n.names["!a"]])).toEqual([[1, 1, "Alice"], [1, 2, "Alicia"]]);
+      await push.stopPush(client);
+      go();
+      await first;
+      await push.namePushes(client, names(["!a", "Alicia"]));
+      expect(native.saveRoomNames).toHaveBeenCalledTimes(2);
+      native.pushToken.mockResolvedValueOnce({ token: "dG9rZW4=", sandbox: false, turn: 3 });
+      await push.startPush(client);
+      await push.namePushes(client, names(["!a", "Alicia"]));
+      expect(native.saveRoomNames.mock.lastCall![0]).toMatchObject({ turn: 3, order: 3 });
+    });
+  });
+
   it("goes through Apple's development server for a build signed for it", async () => {
-    native.pushToken.mockResolvedValueOnce({ token: "dG9rZW4=", sandbox: true });
+    native.pushToken.mockResolvedValueOnce({ token: "dG9rZW4=", sandbox: true, turn: 1 });
     const { client } = server();
     await push.startPush(client);
     expect(client.setPusher.mock.calls[0][0].app_id).toBe("com.fantashley.aether.ios.dev");
@@ -69,7 +130,7 @@ describe("push notifications", () => {
     await push.startPush(client);
     vi.resetModules();
     push = await import("./push"); // As the app starts again.
-    native.pushToken.mockResolvedValueOnce({ token: "bmV3", sandbox: false });
+    native.pushToken.mockResolvedValueOnce({ token: "bmV3", sandbox: false, turn: 1 });
     await push.startPush(client);
     expect([...pushers.keys()]).toEqual(["com.fantashley.aether.ios bmV3"]);
   });
@@ -114,15 +175,6 @@ describe("push notifications", () => {
     await push.stopPush(server().client);
     expect(native.stopPushes).toHaveBeenCalledOnce();
   });
-
-  /** Hold back the server's next answer to `call`, and what it does, until the returned function is called. */
-  const hold = <A extends unknown[]>(call: { mockImplementationOnce(f: (...args: A) => Promise<undefined>): unknown; getMockImplementation(): ((...args: A) => Promise<unknown>) | undefined }) => {
-    const usual = call.getMockImplementation()!;
-    let go!: () => void;
-    const held = new Promise<void>((r) => (go = r));
-    call.mockImplementationOnce(async (...args) => void (await held, await usual(...args)));
-    return go;
-  };
 
   it.each([[["off"]], [["off", "on"]], [["off", "on", "off"]]])("ends up as last asked, while being turned on: %j", async (asked) => {
     const { client, pushers } = server();

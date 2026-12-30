@@ -31,7 +31,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             push_token,
             stop_push,
             pushed,
-            clear_pushed
+            clear_pushed,
+            save_room_names
         ])
         .setup(|app, _api| {
             app.manage(Saving::default());
@@ -215,6 +216,7 @@ async fn take_tapped<R: Runtime>(webview: Webview<R>) -> Result<Notified, String
 struct PushToken {
     token: String,
     sandbox: bool,
+    turn: i64,
 }
 
 /// Turn on pushes, on iOS, and say where to send them. Apple may only answer
@@ -224,7 +226,7 @@ async fn push_token<R: Runtime>(webview: Webview<R>) -> Result<PushToken, String
     ask_phone(webview, "pushToken", ()).await
 }
 
-/// Turn off pushes, and take down those that are up.
+/// Turn off pushes, take down those that are up, and forget what rooms are called.
 #[tauri::command]
 async fn stop_push<R: Runtime>(webview: Webview<R>) -> Result<(), String> {
     ask_phone(webview, "stopPush", ()).await
@@ -256,6 +258,21 @@ async fn pushed<R: Runtime>(webview: Webview<R>) -> Result<Vec<Pushed>, String> 
 #[tauri::command]
 async fn clear_pushed<R: Runtime>(webview: Webview<R>, ids: Vec<String>) -> Result<(), String> {
     ask_phone(webview, "clearPushed", serde_json::json!({ "ids": ids })).await
+}
+
+/// Keep what rooms are called, for the pushes with this tag to say, on iOS.
+/// `turn` is as `push_token` said, and `order` goes up with each call: see
+/// Push.swift, which refuses what comes too late.
+#[tauri::command]
+async fn save_room_names<R: Runtime>(
+    webview: Webview<R>,
+    turn: i64,
+    order: i64,
+    tag: String,
+    names: std::collections::HashMap<String, String>,
+) -> Result<(), String> {
+    let args = serde_json::json!({ "turn": turn, "order": order, "tag": tag, "names": names });
+    ask_phone(webview, "saveRoomNames", args).await
 }
 
 /// Tell a phone how the page looks, for what the system draws over it.

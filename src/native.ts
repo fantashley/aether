@@ -130,10 +130,17 @@ export function onNotificationTap(userId: string | null, open: (target: Notified
   };
 }
 
-/** Turn on pushes, and say where to send them. `sandbox`: through Apple's server for development. Offline, it may wait for a connection. */
-export const pushToken = () => invoke<{ token: string; sandbox: boolean }>("plugin:aether|push_token");
+/** Turn on pushes, and say where to send them. `sandbox`: through Apple's server for development. `turn`: for saveRoomNames. Offline, it may wait for a connection. */
+export const pushToken = () => invoke<{ token: string; sandbox: boolean; turn: number }>("plugin:aether|push_token");
 
-/** Turn off pushes, and take down those that are up. */
+/**
+ * Keep what rooms are called, by ID, for the pushes with this tag to say.
+ * Refused once pushes have been turned off since `turn`, or after one with a
+ * higher `order`: calls may be carried out in any order.
+ */
+export const saveRoomNames = (names: { turn: number; order: number; tag: string; names: Record<string, string> }) => invoke<void>("plugin:aether|save_room_names", names);
+
+/** Turn off pushes, take down those that are up, and forget what rooms are called. */
 export const stopPushes = () => invoke<void>("plugin:aether|stop_push");
 
 /** The pushes that are up, and which message each is about. */

@@ -1,0 +1,3 @@
+// Tauri sets the team on the app only. scripts/appleTeam.ts writes this one
+// from APPLE_DEVELOPMENT_TEAM, before every `npm run tauri`.
+#include? "Team.xcconfig"
