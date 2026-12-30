@@ -185,7 +185,6 @@ fn unpickle_inbound(v: Vec<PickledInboundGroupSession>) -> Result<Vec<InboundGro
 pub struct BridgeStore<T> {
     t: T,
     account: RwLock<Option<StaticAccountData>>,
-    own_keys: RwLock<Option<DeviceKeys>>,
     save: tokio::sync::Mutex<()>,
 }
 impl<T> fmt::Debug for BridgeStore<T> {
@@ -195,7 +194,7 @@ impl<T> fmt::Debug for BridgeStore<T> {
 }
 impl<T: Transport> BridgeStore<T> {
     pub fn new(t: T) -> Self {
-        Self { t, account: RwLock::new(None), own_keys: RwLock::new(None), save: Default::default() }
+        Self { t, account: RwLock::new(None), save: Default::default() }
     }
     async fn ask<R: DeserializeOwned>(&self, r: Req) -> Result<R> {
         let reply = self.t.call(enc(&r)?).await.map_err(BridgeError::Transport)?;
@@ -263,7 +262,6 @@ impl<T: Transport> CryptoStore for BridgeStore<T> {
         for s in &c.outbound_group_sessions {
             w.outbound_group_sessions.push(s.pickle().await);
         }
-        *self.own_keys.write().unwrap() = None;
         self.ask(Req::SaveChanges(Box::new(w))).await
     }
     async fn save_pending_changes(&self, c: PendingChanges) -> Result<()> {

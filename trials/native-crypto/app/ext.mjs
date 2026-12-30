@@ -51,9 +51,9 @@ check(r4.busy === true, "a push while Aether is open: the extension leaves the k
 check((await read(a, room, e4)) === "while open" && (await read(b, room, await send(a, room, "still fine"))) === "still fine", "and Aether carries on");
 
 // Aether's process frozen for longer than any lease, then let go.
-n.p.kill("SIGSTOP"); const frozen = send(a, room, "thawed"); await sleep(7000);
+const busy = Array.from({ length: 6 }, (_, i) => send(a, room, "busy " + i)); await sleep(15); n.p.kill("SIGSTOP"); const frozen = send(a, room, "thawed"); await sleep(7000);
 const r7 = await notify(sa, D, room, e4); n.p.kill("SIGCONT");
-check(r7.busy === true && (await read(b, room, await frozen)) === "thawed", "frozen 7 s holding the keys: still its own, and its writes stand", r7);
+check(r7.busy === true && (await read(b, room, await frozen)) === "thawed" && (await Promise.all(busy.map(async (m, i) => (await read(b, room, await m)) === "busy " + i))).every(Boolean), "frozen 7 s at work on the keys: still its own, and its writes stand", r7);
 
 // iOS kills the app without warning, holding the keys.
 n.p.kill("SIGKILL"); a.stopClient(); const e5 = await fresh("after a kill"); const r5 = await notify(sa, D, room, e5);

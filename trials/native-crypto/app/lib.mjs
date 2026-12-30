@@ -13,7 +13,7 @@ export async function until(what, fn, ms = 15000) {
 }
 /** The app's native side: one process, one key file. */
 export class Native {
-  calls = 0; bytes = 0; delay = 0; #q = []; #buf = Buffer.alloc(0);
+  refused = false; before = null; calls = 0; bytes = 0; delay = 0; #q = []; #buf = Buffer.alloc(0);
   constructor(dir) {
     mkdirSync(dir, { recursive: true }); this.dir = dir;
     this.p = spawn(BIN, ["serve", dir], { stdio: ["pipe", "pipe", "inherit"] });
@@ -33,9 +33,14 @@ export class Native {
   call = async (req) => {
     this.calls++; this.bytes += req.length;
     if (this.delay) await sleep(this.delay);
-    const r = await this.#send(0, req); this.bytes += r.length; return r;
+    if (this.before) { const f = this.before; this.before = null; await f(); }
+    const r = await this.#send(0, req); this.bytes += r.length;
+    if (r[2] === 69 && /^{"Err":"(NOT OWNER|STALE)/.test(Buffer.from(r.subarray(0, 24)).toString())) this.refused = true; // 69: E
+    return r;
   };
   suspend = () => this.#send(1);
+  /** Are the keys still ours? Takes nothing. */
+  owns = async () => !this.refused && !Buffer.from(await this.#send(3)).toString().includes('"Err"');
   resume = async () => Buffer.from(await this.#send(2)).toString("latin1");
   close = () => new Promise((r) => { this.p.once("exit", r); this.p.stdin.end(); });
 }
