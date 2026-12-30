@@ -9,6 +9,8 @@ import UserNotifications
 struct PushToken: Encodable {
   let token: String
   let sandbox: Bool
+  /// Which time they were turned on: see `Push.save`.
+  let turn: Int
 }
 
 /// A push that's up, and the message it's about.
@@ -22,6 +24,13 @@ struct PushedNote: Encodable {
 
 struct PushedNotes: Encodable {
   let pushed: [PushedNote]
+}
+
+struct SaveRoomNamesArgs: Decodable {
+  let turn: Int
+  let order: Int
+  let tag: String
+  let names: [String: String]
 }
 
 struct ClearPushedArgs: Decodable {
@@ -49,6 +58,10 @@ class Push {
   static let shared = Push()
 
   private var waiting: [Invoke] = []
+  /// Goes up whenever pushes are turned on or off.
+  private var turn = 0
+  /// Of the names last saved this turn.
+  private var order = 0
   private var tapped: UNNotification?
   /// Held because UIKit doesn't once it's set again: see `listen`.
   private var delegate: UIApplicationDelegate?
@@ -61,6 +74,7 @@ class Push {
   func register(_ invoke: Invoke) {
     guard listen() else { return invoke.reject("Aether can't be told its push token.") }
     answer { $0.reject("Asked again.") }
+    nextTurn()
     waiting = [invoke]
     UIApplication.shared.registerForRemoteNotifications()
   }
@@ -68,10 +82,25 @@ class Push {
   /// Have Apple refuse whatever is still sent, take down what's up, and forget what rooms are called.
   func stop() {
     UIApplication.shared.unregisterForRemoteNotifications()
+    nextTurn()
     RoomNames.forget()
     tapped = nil
     answer { $0.reject("Turned off.") }
     Push.delivered { Push.clear($0.map(\.request.identifier)) }
+  }
+
+  private func nextTurn() {
+    turn += 1
+    order = 0
+  }
+
+  /// Keep what rooms are called. What the page asks for can get here in another
+  /// order: names from before pushes were last turned off, or older than those
+  /// already here, are refused.
+  func save(_ args: SaveRoomNamesArgs) throws {
+    guard args.turn == turn, args.order > order else { throw CocoaError(.userCancelled) }
+    try RoomNames(tag: args.tag, names: args.names).save()
+    order = args.order
   }
 
   func tap(_ notification: UNNotification) {
@@ -115,7 +144,7 @@ class Push {
     guard let current = app.delegate, let type = object_getClass(current) else { return false }
 
     let registered: @convention(block) (AnyObject, UIApplication, Data) -> Void = { _, _, token in
-      Push.shared.answer { $0.resolve(PushToken(token: token.base64EncodedString(), sandbox: Push.sandbox)) }
+      Push.shared.answer { $0.resolve(PushToken(token: token.base64EncodedString(), sandbox: Push.sandbox, turn: Push.shared.turn)) }
     }
     let failed: @convention(block) (AnyObject, UIApplication, NSError) -> Void = { _, _, error in
       Push.shared.answer { $0.reject(error.localizedDescription) }

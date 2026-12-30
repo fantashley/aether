@@ -4,9 +4,9 @@ import type { MatrixClient } from "matrix-js-sdk";
 const native = vi.hoisted(() => ({
   isIOSApp: true,
   deviceName: () => "Aether (iPhone)",
-  pushToken: vi.fn(async () => ({ token: "dG9rZW4=", sandbox: false })),
+  pushToken: vi.fn(async () => ({ token: "dG9rZW4=", sandbox: false, turn: 1 })),
   stopPushes: vi.fn(async () => {}),
-  saveRoomNames: vi.fn(async (_tag: string, _names: Record<string, string>) => {}),
+  saveRoomNames: vi.fn(async (_: { turn: number; order: number; tag: string; names: Record<string, string> }) => {}),
 }));
 vi.mock("../native", () => native);
 
@@ -79,9 +79,9 @@ describe("push notifications", () => {
       await push.startPush(client);
       await push.namePushes(client, ask);
       await push.namePushes(client, ask);
-      expect(native.saveRoomNames).toHaveBeenCalledExactlyOnceWith(tag(), { "!a": "Alice", "!b": "Lounge \ufffd", "!d": "👋".repeat(100) });
+      expect(native.saveRoomNames).toHaveBeenCalledExactlyOnceWith({ turn: 1, order: 1, tag: tag(), names: { "!a": "Alice", "!b": "Lounge \ufffd", "!d": "👋".repeat(100) } });
       await push.namePushes(client, names(["!a", "Alicia"]));
-      expect(native.saveRoomNames).toHaveBeenLastCalledWith(tag(), { "!a": "Alicia" });
+      expect(native.saveRoomNames).toHaveBeenLastCalledWith({ turn: 1, order: 2, tag: tag(), names: { "!a": "Alicia" } });
     });
 
     it("are saved again after a failure, and after being off", async () => {
@@ -99,20 +99,27 @@ describe("push notifications", () => {
       expect(native.saveRoomNames).toHaveBeenCalledTimes(3);
     });
 
-    it("don't outlast it when it's turned off while they're being saved", async () => {
+    it("are sent at once while others are being saved, and say which time push was turned on", async () => {
       const { client } = server();
       await push.startPush(client);
       const go = hold(native.saveRoomNames);
-      const saving = push.namePushes(client, names(["!a", "Alice"]));
+      const first = push.namePushes(client, names(["!a", "Alice"]));
+      await push.namePushes(client, names(["!a", "Alicia"]));
+      expect(native.saveRoomNames.mock.calls.map(([n]) => [n.turn, n.order, n.names["!a"]])).toEqual([[1, 1, "Alice"], [1, 2, "Alicia"]]);
       await push.stopPush(client);
       go();
-      await saving;
-      expect(native.saveRoomNames).toHaveBeenLastCalledWith("", {});
+      await first;
+      await push.namePushes(client, names(["!a", "Alicia"]));
+      expect(native.saveRoomNames).toHaveBeenCalledTimes(2);
+      native.pushToken.mockResolvedValueOnce({ token: "dG9rZW4=", sandbox: false, turn: 3 });
+      await push.startPush(client);
+      await push.namePushes(client, names(["!a", "Alicia"]));
+      expect(native.saveRoomNames.mock.lastCall![0]).toMatchObject({ turn: 3, order: 3 });
     });
   });
 
   it("goes through Apple's development server for a build signed for it", async () => {
-    native.pushToken.mockResolvedValueOnce({ token: "dG9rZW4=", sandbox: true });
+    native.pushToken.mockResolvedValueOnce({ token: "dG9rZW4=", sandbox: true, turn: 1 });
     const { client } = server();
     await push.startPush(client);
     expect(client.setPusher.mock.calls[0][0].app_id).toBe("com.fantashley.aether.ios.dev");
@@ -123,7 +130,7 @@ describe("push notifications", () => {
     await push.startPush(client);
     vi.resetModules();
     push = await import("./push"); // As the app starts again.
-    native.pushToken.mockResolvedValueOnce({ token: "bmV3", sandbox: false });
+    native.pushToken.mockResolvedValueOnce({ token: "bmV3", sandbox: false, turn: 1 });
     await push.startPush(client);
     expect([...pushers.keys()]).toEqual(["com.fantashley.aether.ios bmV3"]);
   });

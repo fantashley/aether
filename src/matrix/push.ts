@@ -91,31 +91,31 @@ const MAX_NAME = 100;
 /** Without what would keep all of them from being saved: half of a character. */
 const plain = (name: string) => [...name.replace(/\p{Surrogate}/gu, "\uFFFD").replace(/\s+/g, " ").trim()].slice(0, MAX_NAME).join("");
 
-/** The names last saved here, with their tag, and the saving under way. */
+/** The names last saved, with their tag. */
 let named = "";
-let naming: Promise<void> | null = null;
+/** Which time pushes were turned on, and how often names have been saved: see saveRoomNames. */
+let turn = 0;
+let order = 0;
 
 /**
  * Have pushes for this account say which room they're from. `names` is asked
- * for only while there are pushes, and what it says kept on this device only.
+ * for only while there are pushes, and what it says is kept on this device only.
  */
-export function namePushes(client: MatrixClient, names: () => Iterable<[roomId: string, name: string]>): Promise<void> {
-  if (naming) return naming; // Asked again after the next sync.
+export async function namePushes(client: MatrixClient, names: () => Iterable<[roomId: string, name: string]>): Promise<void> {
   const tag = saved()?.tag;
-  if (!pushing(client) || !tag) return Promise.resolve();
+  if (!pushing(client) || !tag) return;
   const all = Object.fromEntries([...names()].map(([id, name]) => [id, plain(name)] as const).filter(([, name]) => name));
   const now = JSON.stringify([tag, all]);
-  if (now === named) return Promise.resolve();
+  if (now === named) return;
   named = now;
-  naming = saveRoomNames(tag, all)
-    .catch((err) => {
-      named = "";
-      console.warn("Couldn't save the rooms' names for notifications", err);
-    })
-    // Turned off meanwhile: that may have been done first, and these are to be forgotten too.
-    .then(() => (pushing(client) ? undefined : saveRoomNames("", {}).catch(() => {})))
-    .finally(() => (naming = null));
-  return naming;
+  try {
+    // At once, even while others are being saved: iOS may be about to suspend the app.
+    await saveRoomNames({ turn, order: ++order, tag, names: all });
+  } catch (err) {
+    if (named !== now) return; // Newer ones, or turned off.
+    named = "";
+    console.warn("Couldn't save the rooms' names for notifications", err);
+  }
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -144,8 +144,9 @@ async function bounded<T>(what: Promise<T>, whenLate?: () => void): Promise<T> {
 async function turnOn(client: MatrixClient, over: () => boolean) {
   await bounded(stopping.catch(() => {}));
   if (over()) return;
-  const { token, sandbox } = await bounded(pushToken());
+  const { token, sandbox, turn: now } = await bounded(pushToken());
   if (over()) return;
+  turn = now;
   const userId = client.getUserId();
   const before = saved();
   const mine = before?.userId === userId ? before : null;

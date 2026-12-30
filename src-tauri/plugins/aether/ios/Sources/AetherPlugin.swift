@@ -51,11 +51,10 @@ class AetherPlugin: Plugin, UIDocumentPickerDelegate {
 
   /// Keep what rooms are called, for pushes to say.
   @objc public func saveRoomNames(_ invoke: Invoke) throws {
-    let names = try invoke.parseArgs(RoomNames.self)
-    // In turn with stopPush, which forgets them.
+    let args = try invoke.parseArgs(SaveRoomNamesArgs.self)
     DispatchQueue.main.async {
       do {
-        try names.save()
+        try Push.shared.save(args)
         invoke.resolve()
       } catch {
         invoke.reject(error.localizedDescription)

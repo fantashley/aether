@@ -216,6 +216,7 @@ async fn take_tapped<R: Runtime>(webview: Webview<R>) -> Result<Notified, String
 struct PushToken {
     token: String,
     sandbox: bool,
+    turn: i64,
 }
 
 /// Turn on pushes, on iOS, and say where to send them. Apple may only answer
@@ -260,14 +261,18 @@ async fn clear_pushed<R: Runtime>(webview: Webview<R>, ids: Vec<String>) -> Resu
 }
 
 /// Keep what rooms are called, for the pushes with this tag to say, on iOS.
+/// `turn` is as `push_token` said, and `order` goes up with each call: see
+/// Push.swift, which refuses what comes too late.
 #[tauri::command]
 async fn save_room_names<R: Runtime>(
     webview: Webview<R>,
+    turn: i64,
+    order: i64,
     tag: String,
     names: std::collections::HashMap<String, String>,
 ) -> Result<(), String> {
-    let names = serde_json::json!({ "tag": tag, "names": names });
-    ask_phone(webview, "saveRoomNames", names).await
+    let args = serde_json::json!({ "turn": turn, "order": order, "tag": tag, "names": names });
+    ask_phone(webview, "saveRoomNames", args).await
 }
 
 /// Tell a phone how the page looks, for what the system draws over it.
