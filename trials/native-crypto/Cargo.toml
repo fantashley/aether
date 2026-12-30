@@ -1,0 +1,4 @@
+[workspace]
+members = ["wire", "native", "suite"]
+resolver = "2"
+exclude = ["cwasm"]
