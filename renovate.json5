@@ -8,6 +8,11 @@
   extends: ['config:recommended'],
   timezone: 'America/Chicago',
   schedule: ['before 9am on monday'],
+  // Left out, so updated by hand:
+  //   - Gradle (src-tauri/gen/android): CI never builds the Android app, so an
+  //     update would merge untested. Tauri's own template sets most of these.
+  //   - Swift (src-tauri/plugins/aether/ios/Package.resolved): SwiftRs is
+  //     Tauri's dependency, not ours. Its version follows Tauri's.
   enabledManagers: ['npm', 'cargo', 'github-actions', 'nix', 'nvm', 'custom.regex'],
 
   // Renovate's nix manager is opt-in (beta). flake.lock is refreshed as a
