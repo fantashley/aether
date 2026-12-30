@@ -5,7 +5,7 @@ let
 in pkgs.mkShell {
   packages = [
     (pkgs.rust-bin.stable.latest.default.override { targets = [ "wasm32-unknown-unknown" ]; })
-    pkgs.wasm-bindgen-cli pkgs.binaryen pkgs.pkg-config pkgs.openssl pkgs.sqlite pkgs.git pkgs.nodejs pkgs.curl pkgs.matrix-synapse
+    pkgs.wasm-bindgen-cli pkgs.binaryen pkgs.pkg-config pkgs.openssl pkgs.sqlite pkgs.git pkgs.nodejs pkgs.curl pkgs.bc pkgs.matrix-synapse
   ];
   CC_wasm32_unknown_unknown = "${pkgs.llvmPackages.clang-unwrapped}/bin/clang";
   AR_wasm32_unknown_unknown = "${pkgs.llvmPackages.llvm}/bin/llvm-ar";

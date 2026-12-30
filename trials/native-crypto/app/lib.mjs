@@ -52,8 +52,8 @@ export async function login(name) {
 }
 let n = 0;
 /** native: a Native for bridged storage, or null for the engine's own memory store. */
-export async function start(s, native, cb = {}) {
-  const c = sdk.createClient({ baseUrl: BASE, userId: s.userId, deviceId: s.deviceId, accessToken: s.accessToken, cryptoCallbacks: cb, verificationMethods: ["m.sas.v1"] });
+export async function start(s, native, cb = {}, opts = {}) {
+  const c = sdk.createClient({ baseUrl: BASE, userId: s.userId, deviceId: s.deviceId, accessToken: s.accessToken, cryptoCallbacks: cb, verificationMethods: ["m.sas.v1"], ...opts });
   const prefix = "p" + n++;
   if (native) { natives.set(prefix, native); await c.initRustCrypto({ cryptoDatabasePrefix: prefix, storageKey: new Uint8Array(32) }); }
   else await c.initRustCrypto({ useIndexedDB: false });

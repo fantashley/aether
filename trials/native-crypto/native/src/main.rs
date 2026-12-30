@@ -1,7 +1,7 @@
 //! Trial stand-ins for the two native parts of an iPhone build.
 //!   native serve  <dir>                 the app's side of the bridge (stdio)
 //!   native notify <session.json> <dir> <room> <event>   the notification extension
-use std::{io::Write, time::Instant};
+use std::{fs::{File, TryLockError}, io::Write, time::{Duration, Instant}};
 use anyhow::{anyhow, Context, Result};
 use matrix_sdk::{
     authentication::matrix::MatrixSession, config::StoreConfig,
@@ -13,62 +13,60 @@ use matrix_sdk_ui::notification_client::{NotificationClient, NotificationProcess
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const KEY: [u8; 32] = [7; 32]; // Trial only: a real one comes from the keychain.
-const LOCK: &str = "cross_process_lock";
-const GENERATION: &str = "generation-counter";
-const HOLDER: &str = "aether-app";
-const LEASE_MS: u32 = 5_000;
+const TURN: &str = "aether-owner";
 
-async fn generation(s: &SqliteCryptoStore) -> Result<Option<u64>> {
-    Ok(s.get_custom_value(GENERATION).await?.map(|v| u64::from_le_bytes(v.try_into().unwrap_or_default())))
+/// The one process that may use the keys. The system holds the lock, so it
+/// can't run out during a write, and is let go the moment its process dies.
+/// Each new owner is counted in the key file, so the last one can tell.
+struct Owner { _lock: File, turn: u64 }
+async fn own(dir: &str, store: &SqliteCryptoStore, wait: Duration) -> Result<Option<Owner>> {
+    let lock = File::options().create(true).truncate(false).write(true).open(format!("{dir}/owner.lock"))?;
+    let t = Instant::now();
+    loop {
+        match lock.try_lock() {
+            Ok(()) => break,
+            Err(TryLockError::WouldBlock) if t.elapsed() < wait => tokio::time::sleep(Duration::from_millis(20)).await,
+            Err(TryLockError::WouldBlock) => return Ok(None),
+            Err(TryLockError::Error(e)) => return Err(e.into()),
+        }
+    }
+    let turn = turn(store).await? + 1;
+    store.set_custom_value(TURN, turn.to_le_bytes().to_vec()).await?;
+    Ok(Some(Owner { _lock: lock, turn }))
+}
+async fn turn(s: &SqliteCryptoStore) -> Result<u64> {
+    Ok(s.get_custom_value(TURN).await?.map_or(0, |v| u64::from_le_bytes(v.try_into().unwrap_or_default())))
 }
 
 /// Frames in: [len u32][op u8][body]. Ops: 0 a store call, 1 suspend, 2 resume.
-/// A page whose engine loaded before another process wrote is refused for good.
+/// One at a time, so a suspend waits for the calls before it. Calls are
+/// answered only while this process owns the keys, and never again once
+/// another has owned them: the page must then start a new engine.
 async fn serve(dir: &str) -> Result<()> {
     let store = SqliteCryptoStore::open_with_key(dir, Some(&KEY)).await?;
     let (mut i, mut o) = (tokio::io::stdin(), tokio::io::stdout());
-    let mut mine: Option<u64> = None;
-    let mut held = false;
+    let wait = Duration::from_secs(10);
+    let mut owner = own(dir, &store, wait).await?;
+    let mut last = owner.as_ref().map(|o| o.turn);
     let mut stale = false;
-    let mut leased = Instant::now();
     loop {
         let Ok(n) = i.read_u32_le().await else { break };
         let mut b = vec![0; n as usize];
         i.read_exact(&mut b).await?;
         let (op, body) = b.split_first().context("empty frame")?;
-        let mut why = None;
-        if *op == 1 {
-            if held { store.try_take_leased_lock(0, LOCK, HOLDER).await?; }
-            held = false;
-        } else {
-            if !held || leased.elapsed().as_millis() > (LEASE_MS / 2) as u128 {
-                // Another process may be finishing: its lease ends by itself.
-                let asked = Instant::now();
-                let mut got = store.try_take_leased_lock(LEASE_MS, LOCK, HOLDER).await?;
-                while got.is_none() && asked.elapsed().as_secs() < 10 {
-                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-                    got = store.try_take_leased_lock(LEASE_MS, LOCK, HOLDER).await?;
-                }
-                if asked.elapsed().as_millis() > 50 { eprintln!("app waited {} ms for the lock", asked.elapsed().as_millis()); }
-                if got.is_none() {
-                    why = Some("BUSY: another process has the keys");
-                } else {
-                    leased = Instant::now();
-                    let now = generation(&store).await?;
-                    match mine {
-                        None => {
-                            let g = now.map_or(0, |g| g.wrapping_add(1));
-                            store.set_custom_value(GENERATION, g.to_le_bytes().to_vec()).await?;
-                            mine = Some(g);
-                        }
-                        Some(g) if now != Some(g) => stale = true,
-                        _ => {}
-                    }
-                    held = true;
+        match op {
+            1 => owner = None,
+            2 if owner.is_none() => {
+                owner = own(dir, &store, wait).await?;
+                if let Some(o) = &owner {
+                    stale |= last.is_some_and(|l| o.turn != l + 1);
+                    last = Some(o.turn);
                 }
             }
-            if stale { why = Some("STALE: another process has written since this engine loaded"); }
+            _ => {}
         }
+        let why = if *op == 1 { None } else if stale { Some("STALE: another process has used the keys since this engine loaded") }
+            else if owner.is_none() { Some("NOT OWNER: this process doesn't have the keys") } else { None };
         let reply = match (why, op) {
             (Some(w), _) => wire::refuse(w),
             (None, 0) => wire::serve(&store, body).await,
@@ -78,7 +76,6 @@ async fn serve(dir: &str) -> Result<()> {
         o.write_all(&reply).await?;
         o.flush().await?;
     }
-    if held { store.try_take_leased_lock(0, LOCK, HOLDER).await?; }
     Ok(())
 }
 
@@ -87,8 +84,14 @@ async fn notify(session: &str, dir: &str, room: &str, event: &str) -> Result<ser
     let t = Instant::now();
     let get = |k: &str| s[k].as_str().map(str::to_owned).ok_or(anyhow!("no {k}"));
     let lock = CrossProcessLockConfig::multi_process("aether-extension");
+    // Held until this process ends, over every write the SDK makes, some of
+    // which its own lock leaves out. Without it, the keys aren't touched.
+    let store = SqliteCryptoStore::open_with_key(dir, Some(&KEY)).await?;
+    let Some(_owner) = own(dir, &store, Duration::from_millis(500)).await? else {
+        return Ok(serde_json::json!({ "busy": true, "totalMs": t.elapsed().as_millis() as u64 }));
+    };
     // Keys from the shared file; everything else in memory only.
-    let config = StoreConfig::new(lock).crypto_store(SqliteCryptoStore::open_with_key(dir, Some(&KEY)).await?);
+    let config = StoreConfig::new(lock).crypto_store(store);
     let client = Client::builder().homeserver_url(get("homeserver")?).store_config(config).build().await?;
     client.matrix_auth().restore_session(
         MatrixSession {
@@ -121,7 +124,7 @@ async fn main() -> Result<()> {
     let a: Vec<String> = std::env::args().collect();
     match a.get(1).map(String::as_str) {
         Some("serve") => serve(&a[2]).await,
-        Some("notify") => { writeln!(std::io::stdout(), "{}", notify(&a[2], &a[3], &a[4], &a[5]).await?)?; Ok(()) }
+        Some("notify") => { writeln!(std::io::stdout(), "{}", notify(&a[2], &a[3], &a[4], &a[5]).await?)?; std::process::exit(0) }
         _ => Err(anyhow!("usage")),
     }
 }

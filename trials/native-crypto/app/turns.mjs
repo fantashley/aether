@@ -16,14 +16,14 @@ const T = []; const f0 = globalThis.fetch; globalThis.fetch = async (u, o) => {
 for (let i = 0; i < N; i++) { T.push("--- round " + i);
   a.stopClient(); await sleep(100); await n.close();
   await b.getCrypto().forceDiscardSession(room); const x = await send(b, room, "x" + i);
-  if (MODE === "ext") await notify(sa, D, room, x);
+  const r = MODE === "ext" ? await notify(sa, D, room, x) : { body: "x" + i };
   n = new Native(D); a = await start(sa, n);
   if (MODE === "gap") await sleep(600);
   await b.getCrypto().forceDiscardSession(room);
   const y = await send(b, room, "y" + i), z = await send(a, room, "z" + i);
-  const g = [await read(a, room, x, 5000).catch(() => "XX"), await read(a, room, y, 5000).catch(() => "XX"), await read(b, room, z, 5000).catch(() => "XX")];
+  const g = [r.body ?? JSON.stringify(r), await read(a, room, x, 5000).catch(() => "XX"), await read(a, room, y, 5000).catch(() => "XX"), await read(b, room, z, 5000).catch(() => "XX")];
   const sid = b.getRoom(room).findEventById(z)?.getWireContent().session_id?.slice(0, 6);
-  if (g.includes("XX")) fails.push({ i, g: g.join(), newSession: sid !== last, sid, bob: b.getRoom(room).findEventById(z)?.decryptionFailureReason });
+  if (g.join() !== ["x", "x", "y", "z"].map((k) => k + i).join()) fails.push({ i, g: g.join(), newSession: sid !== last, sid, bob: b.getRoom(room).findEventById(z)?.decryptionFailureReason });
   last = sid;
 }
-say(MODE, W, `${N - fails.length}/${N} rounds fine`, JSON.stringify(fails)); if (fails.length) { const k = T.indexOf("--- round " + Math.max(0, fails[0].i - 2)); say(T.slice(k).join("\n")); } process.exit(0);
+say(MODE, W, `${N - fails.length}/${N} rounds fine`, JSON.stringify(fails)); if (fails.length) { const k = T.indexOf("--- round " + Math.max(0, fails[0].i - 2)); say(T.slice(k).join("\n")); } process.exit(fails.length ? 1 : 0);

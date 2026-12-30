@@ -1,5 +1,7 @@
 // The notification extension: another process, on the app's own keys.
 import { Native, register, start, send, read, newRoom, until, sleep, notify } from "./lib.mjs";
+// The SDK tries again in the background; a page only logs these.
+process.on("unhandledRejection", (e) => { if (!/NOT OWNER|STALE/.test(String(e))) { say("FAIL", e); process.exit(1); } });
 const tag = Date.now().toString(36) + "x", D = new URL(`../data/${tag}`, import.meta.url).pathname + "/a";
 let ok = 0, bad = 0; const check = (c, w, x) => { c ? ok++ : bad++; say(c ? "PASS" : "FAIL", w, c && !x ? "" : JSON.stringify(x)); };
 const sa = await register("alice" + tag), sb = await register("bob" + tag);
@@ -8,14 +10,22 @@ const room = await newRoom(a, [b]);
 await read(a, room, await send(b, room, "warm up")); await read(b, room, await send(a, room, "warm up too"));
 const fresh = async (text) => { await b.getCrypto().forceDiscardSession(room); return send(b, room, text); };
 
-// App suspended, still in memory. The key for this message is new.
-a.stopClient(); await sleep(150); await n.suspend();
+// Aether suspended with its engine alive, as iOS leaves it: only syncing stops.
+const old = a; old.syncApi.stop(); await sleep(150);
+const burst = Array.from({ length: 5 }, (_, i) => send(old, room, "burst " + i).then((id) => id, () => null));
+await sleep(30); await n.suspend(); // Among the burst's storage calls.
+const early = await old.getCrypto().olmMachine.roomKeyCounts().then(() => "answered", (e) => String(e));
+check(early.includes("NOT OWNER"), "once suspended, a live engine is refused", early.slice(0, 90));
 const e1 = await fresh("secret while closed");
 const r1 = await notify(sa, D, room, e1);
 check(r1.body === "secret while closed", "extension reads a message whose key came while Aether was closed", r1);
 const back = await n.resume();
-check(back.includes("STALE"), "the suspended engine is refused its old state on return", back.slice(0, 90));
-await n.close();
+check(back.includes("STALE"), "on return, the live engine is told it is out of date", back.slice(0, 90));
+const writes = await Promise.allSettled([old.getCrypto().olmMachine.setRoomSettings(new (await import("@matrix-org/matrix-sdk-crypto-wasm")).RoomId(room), new (await import("@matrix-org/matrix-sdk-crypto-wasm")).RoomSettings()), old.getCrypto().olmMachine.roomKeyCounts()]);
+check(writes.every((w) => w.status === "rejected" && String(w.reason).includes("STALE")), "and it can neither write nor read", writes.map((w) => String(w.reason ?? w.status).slice(0, 60)));
+const sent = (await Promise.all(burst)).filter(Boolean); old.stopClient(); await n.close();
+let whole = 0; for (const id of sent) if (await read(b, room, id).catch(() => null)) whole++;
+check(whole === sent.length, `Bob reads all ${sent.length} of 5 messages that got out as it was suspended`);
 
 n = new Native(D); a = await start(sa, n);
 check((await read(a, room, e1)) === "secret while closed", "Aether, reopened, reads it too");
@@ -37,13 +47,17 @@ check(good === ROUNDS, `${good} of ${ROUNDS} rounds of app and extension taking 
 
 // A push while Aether is open: the extension must leave the keys alone.
 const e4 = await fresh("while open"); const r4 = await notify(sa, D, room, e4);
-say("INFO extension while Aether is open:", JSON.stringify(r4));
-check((await read(a, room, e4)) === "while open" && (await read(b, room, await send(a, room, "still fine"))) === "still fine", "a push while Aether is open does it no harm");
+check(r4.busy === true, "a push while Aether is open: the extension leaves the keys alone", r4);
+check((await read(a, room, e4)) === "while open" && (await read(b, room, await send(a, room, "still fine"))) === "still fine", "and Aether carries on");
 
-// iOS kills the app without warning, holding the lock.
-n.p.kill("SIGKILL"); a.stopClient(); const e5 = await fresh("after a kill"); let r5, tries = 0;
-do { r5 = await notify(sa, D, room, e5); tries++; } while (r5.body !== "after a kill" && tries < 20);
-check(r5.body === "after a kill", "after the app is killed holding the lock, the extension recovers", { tries, ms: r5.totalMs });
+// Aether's process frozen for longer than any lease, then let go.
+n.p.kill("SIGSTOP"); const frozen = send(a, room, "thawed"); await sleep(7000);
+const r7 = await notify(sa, D, room, e4); n.p.kill("SIGCONT");
+check(r7.busy === true && (await read(b, room, await frozen)) === "thawed", "frozen 7 s holding the keys: still its own, and its writes stand", r7);
+
+// iOS kills the app without warning, holding the keys.
+n.p.kill("SIGKILL"); a.stopClient(); const e5 = await fresh("after a kill"); const r5 = await notify(sa, D, room, e5);
+check(r5.body === "after a kill", "killed holding the keys: the extension gets them at the first try", { ms: r5.totalMs });
 n = new Native(D); a = await start(sa, n);
 check((await read(a, room, e5)) === "after a kill" && (await read(b, room, await send(a, room, "alive"))) === "alive", "and so does Aether");
 // Push rules on the decrypted text: a mention.

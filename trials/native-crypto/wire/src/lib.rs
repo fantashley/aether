@@ -273,6 +273,7 @@ impl<T: Transport> CryptoStore for BridgeStore<T> {
         self.ask(Req::SaveAccount(a.pickle())).await
     }
     async fn save_inbound_group_sessions(&self, s: Vec<InboundGroupSession>, v: Option<&str>) -> Result<()> {
+        let _guard = self.save.lock().await;
         self.ask(Req::SaveInbound(pickle_inbound(s).await, v.map(Into::into))).await
     }
     async fn get_sessions(&self, k: &str) -> Result<Option<Vec<Session>>> {

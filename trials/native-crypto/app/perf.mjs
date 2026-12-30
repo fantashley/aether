@@ -17,5 +17,5 @@ async function run(label, delay) {
   a.stopClient(); b.stopClient(); if (n) await n.close();
   return { label, opened, firstSend: first, firstCalls, send: med(s), sendCalls: med(sc), decrypt200: dec, decCalls, decryptOne: +one.toFixed(1), oneCalls };
 }
-const out = await Promise.all([run("memory", null), run("bridge+0ms", 0), run("bridge+2ms", 2), run("bridge+5ms", 5)].map((p) => p));
+const out = []; for (const [l, d] of [["memory", null], ["bridge+0ms", 0], ["bridge+2ms", 2], ["bridge+5ms", 5]]) out.push(await run(l, d));
 for (const o of out) say(JSON.stringify(o)); process.exit(0);
