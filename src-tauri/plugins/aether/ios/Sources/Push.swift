@@ -65,9 +65,10 @@ class Push {
     UIApplication.shared.registerForRemoteNotifications()
   }
 
-  /// Have Apple refuse whatever is still sent, and take down what's up.
+  /// Have Apple refuse whatever is still sent, take down what's up, and forget what rooms are called.
   func stop() {
     UIApplication.shared.unregisterForRemoteNotifications()
+    RoomNames.forget()
     tapped = nil
     answer { $0.reject("Turned off.") }
     Push.delivered { Push.clear($0.map(\.request.identifier)) }

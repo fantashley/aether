@@ -12,7 +12,7 @@ const native = vi.hoisted(() => ({
   notificationsAllowed: vi.fn(async () => true),
   clearPushes: vi.fn(async (_: string[]) => {}),
 }));
-const push = vi.hoisted(() => ({ isPushFor: vi.fn((_: unknown, tag?: string | null) => tag !== "other"), pushing: vi.fn(() => true), startPush: vi.fn(async () => {}), stopPush: vi.fn(async () => {}) }));
+const push = vi.hoisted(() => ({ isPushFor: vi.fn((_: unknown, tag?: string | null) => tag !== "other"), pushing: vi.fn(() => true), startPush: vi.fn(async () => {}), stopPush: vi.fn(async () => {}), namePushes: vi.fn(async (_: unknown, __: () => Iterable<[string, string]>) => {}) }));
 vi.mock("../native", () => native);
 vi.mock("./push", () => push);
 
@@ -62,6 +62,7 @@ function watch(read: string[] = [], onOpen = vi.fn()) {
   const client = Object.assign(new EventEmitter(), {
     getUserId: () => "@me:hs",
     getSyncState: () => SyncState.Syncing,
+    getRooms: () => [room, { roomId: "!left", name: "Old", getMyMembership: (): string => "leave" }],
     getRoom: (id: string) => (id === "!r" ? room : null),
     http,
     fetchRoomEvent: async (_: string, id: string) => (id === "$invite" ? { type: "m.room.member", state_key: "@me:hs" } : { type: "m.room.message" }),
@@ -111,6 +112,24 @@ it("notifies after all, once the app is back, about what push didn't show", asyn
   see("visible");
   await settle();
   expect(shown).toHaveLength(1);
+});
+
+it("keeps the names of the rooms you're in for pushes to say, also just before the app is suspended", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const { synced } = watch();
+    await vi.advanceTimersByTimeAsync(2000); // Once push is on.
+    push.namePushes.mockClear();
+    synced();
+    synced();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(push.namePushes).toHaveBeenCalledOnce();
+    expect([...push.namePushes.mock.calls[0][1]()]).toEqual([["!r", "Lounge"]]);
+    see("hidden");
+    expect(push.namePushes).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("shows them itself while push isn't on", () => {

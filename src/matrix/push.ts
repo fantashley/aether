@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { IPusherRequest, MatrixClient } from "matrix-js-sdk";
 import { randomId } from "./storage";
-import { deviceName, isIOSApp, pushToken, stopPushes } from "../native";
+import { deviceName, isIOSApp, pushToken, saveRoomNames, stopPushes } from "../native";
 
 // Notifications while the app on an iPhone or iPad isn't open. The homeserver
 // tells a gateway about each message its push rules say to notify about, and
@@ -13,8 +13,12 @@ const GATEWAY = "https://matrix.fantashley.com/_matrix/push/v1/notify";
 /** What the gateway calls builds that use Apple's server for development, and all others. */
 const appId = (sandbox: boolean) => (sandbox ? "com.fantashley.aether.ios.dev" : "com.fantashley.aether.ios");
 
-/** The gateway sends this on to Apple, with the room's and event's IDs. Nothing of the message goes with it. */
-const payload = (tag: string) => ({ aps: { alert: { body: "New message" }, sound: "default" }, tag });
+/**
+ * The gateway sends this on to Apple, with the room's and event's IDs. Nothing
+ * of the message goes with it. `mutable-content` has iOS start the app's
+ * extension (NotificationService.swift), which adds the room's name.
+ */
+const payload = (tag: string) => ({ aps: { alert: { body: "New message" }, sound: "default", "mutable-content": 1 }, tag });
 
 /** How long to wait for Apple, which may answer only once there's a connection, or for the homeserver. */
 const WAIT_MS = 20_000;
@@ -80,6 +84,38 @@ export const pushing = (client: MatrixClient): boolean => active === client;
 export function isPushFor(client: MatrixClient, tag: string | null | undefined): boolean {
   const pusher = saved();
   return !!pusher && pusher.userId === client.getUserId() && pusher.tag === tag;
+}
+
+/** Longer than a notification shows. */
+const MAX_NAME = 100;
+/** Without what would keep all of them from being saved: half of a character. */
+const plain = (name: string) => [...name.replace(/\p{Surrogate}/gu, "\uFFFD").replace(/\s+/g, " ").trim()].slice(0, MAX_NAME).join("");
+
+/** The names last saved here, with their tag, and the saving under way. */
+let named = "";
+let naming: Promise<void> | null = null;
+
+/**
+ * Have pushes for this account say which room they're from. `names` is asked
+ * for only while there are pushes, and what it says kept on this device only.
+ */
+export function namePushes(client: MatrixClient, names: () => Iterable<[roomId: string, name: string]>): Promise<void> {
+  if (naming) return naming; // Asked again after the next sync.
+  const tag = saved()?.tag;
+  if (!pushing(client) || !tag) return Promise.resolve();
+  const all = Object.fromEntries([...names()].map(([id, name]) => [id, plain(name)] as const).filter(([, name]) => name));
+  const now = JSON.stringify([tag, all]);
+  if (now === named) return Promise.resolve();
+  named = now;
+  naming = saveRoomNames(tag, all)
+    .catch((err) => {
+      named = "";
+      console.warn("Couldn't save the rooms' names for notifications", err);
+    })
+    // Turned off meanwhile: that may have been done first, and these are to be forgotten too.
+    .then(() => (pushing(client) ? undefined : saveRoomNames("", {}).catch(() => {})))
+    .finally(() => (naming = null));
+  return naming;
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -197,6 +233,7 @@ function aim(on: boolean, client: MatrixClient | null): Promise<void> {
   }
   if (!on) {
     active = null;
+    named = ""; // They're forgotten with the pushes.
     if (failed) setFailed(false);
   }
   return settle();

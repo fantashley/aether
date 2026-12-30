@@ -56,8 +56,8 @@ jobs:
           fi
 
   ios:
-    # Compiles the app's own plugin for an iPhone, its Swift included, which
-    # only a Mac can. Not the whole app: that takes much longer.
+    # Compiles the app's own plugin for an iPhone, its Swift included, and its
+    # notification extension, which only a Mac can. Not the whole app: that takes much longer.
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -85,6 +85,12 @@ jobs:
           rustup default stable
           rustup target add aarch64-apple-ios
           cargo build --locked --manifest-path src-tauri/Cargo.toml -p tauri-plugin-aether --target aarch64-apple-ios
+      - name: Compile the iOS notification extension
+        if: steps.changed.outputs.build == 'yes'
+        run: |
+          xcodebuild -project src-tauri/gen/apple/aether.xcodeproj -target NotificationText \
+            -configuration release -sdk iphoneos CODE_SIGNING_ALLOWED=NO SYMROOT="$RUNNER_TEMP/extension" build
+          plutil -p "$RUNNER_TEMP/extension/release-iphoneos/NotificationText.appex/Info.plist"
 
   release:
     # A version that reaches main without a tag is a new one: tag it, and

@@ -31,7 +31,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             push_token,
             stop_push,
             pushed,
-            clear_pushed
+            clear_pushed,
+            save_room_names
         ])
         .setup(|app, _api| {
             app.manage(Saving::default());
@@ -224,7 +225,7 @@ async fn push_token<R: Runtime>(webview: Webview<R>) -> Result<PushToken, String
     ask_phone(webview, "pushToken", ()).await
 }
 
-/// Turn off pushes, and take down those that are up.
+/// Turn off pushes, take down those that are up, and forget what rooms are called.
 #[tauri::command]
 async fn stop_push<R: Runtime>(webview: Webview<R>) -> Result<(), String> {
     ask_phone(webview, "stopPush", ()).await
@@ -256,6 +257,17 @@ async fn pushed<R: Runtime>(webview: Webview<R>) -> Result<Vec<Pushed>, String> 
 #[tauri::command]
 async fn clear_pushed<R: Runtime>(webview: Webview<R>, ids: Vec<String>) -> Result<(), String> {
     ask_phone(webview, "clearPushed", serde_json::json!({ "ids": ids })).await
+}
+
+/// Keep what rooms are called, for the pushes with this tag to say, on iOS.
+#[tauri::command]
+async fn save_room_names<R: Runtime>(
+    webview: Webview<R>,
+    tag: String,
+    names: std::collections::HashMap<String, String>,
+) -> Result<(), String> {
+    let names = serde_json::json!({ "tag": tag, "names": names });
+    ask_phone(webview, "saveRoomNames", names).await
 }
 
 /// Tell a phone how the page looks, for what the system draws over it.

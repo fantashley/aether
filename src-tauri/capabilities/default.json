@@ -13,6 +13,7 @@
     "aether:allow-stop-push",
     "aether:allow-pushed",
     "aether:allow-clear-pushed",
+    "aether:allow-save-room-names",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "core:window:allow-set-badge-count",

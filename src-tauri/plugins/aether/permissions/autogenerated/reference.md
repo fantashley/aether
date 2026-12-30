@@ -192,6 +192,32 @@ Denies the save_file command without any pre-configured scope.
 <tr>
 <td>
 
+`aether:allow-save-room-names`
+
+</td>
+<td>
+
+Enables the save_room_names command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aether:deny-save-room-names`
+
+</td>
+<td>
+
+Denies the save_room_names command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `aether:allow-stop-push`
 
 </td>

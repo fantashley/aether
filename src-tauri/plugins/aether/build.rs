@@ -9,6 +9,7 @@ fn main() {
         "stop_push",
         "pushed",
         "clear_pushed",
+        "save_room_names",
     ])
     .android_path("android")
     .ios_path("ios")
