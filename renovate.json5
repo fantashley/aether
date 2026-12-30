@@ -8,12 +8,24 @@
   extends: ['config:recommended'],
   timezone: 'America/Chicago',
   schedule: ['before 9am on monday'],
-  enabledManagers: ['npm', 'cargo', 'github-actions', 'nix'],
+  enabledManagers: ['npm', 'cargo', 'github-actions', 'nix', 'nvm', 'custom.regex'],
 
   // Renovate's nix manager is opt-in (beta). flake.lock is refreshed as a
   // whole with `nix flake update`; per-input PRs are disabled below.
   nix: { enabled: true },
   lockFileMaintenance: { enabled: true },
+
+  customManagers: [
+    {
+      description: "The Node major in flake.nix. Like .nvmrc's, it moves once a major is LTS.",
+      customType: 'regex',
+      managerFilePatterns: ['/^flake\\.nix$/'],
+      matchStrings: ['pkgs\\.nodejs_(?<currentValue>\\d+)'],
+      depNameTemplate: 'node',
+      datasourceTemplate: 'node-version',
+      versioningTemplate: 'node',
+    },
+  ],
 
   packageRules: [
     {
@@ -21,6 +33,12 @@
       matchManagers: ['nix'],
       matchUpdateTypes: ['major', 'minor', 'patch', 'digest', 'pin', 'pinDigest'],
       enabled: false,
+    },
+    {
+      description: "The Node major, in .nvmrc and flake.nix together. If nixpkgs doesn't have it yet, the nix CI job fails and it isn't merged.",
+      matchManagers: ['nvm', 'custom.regex'],
+      matchDepNames: ['node'],
+      groupName: 'Node',
     },
     {
       matchManagers: ['github-actions'],

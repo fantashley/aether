@@ -2,7 +2,7 @@
   description = "Aether: a Matrix web client built around nicer appearance options";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
   };
 
   outputs =
