@@ -127,6 +127,8 @@ it("keeps the names of the rooms you're in for pushes to say, also just before t
     expect([...push.namePushes.mock.calls[0][1]()]).toEqual([["!r", "Lounge"]]);
     see("hidden");
     expect(push.namePushes).toHaveBeenCalledTimes(2);
+    synced();
+    expect(push.namePushes).toHaveBeenCalledTimes(3);
   } finally {
     vi.useRealTimers();
   }

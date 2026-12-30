@@ -517,9 +517,11 @@ export function watchNotifications(
   };
   const saveNames = () => void namePushes(client, roomNames).catch(report);
   let savingNames: ReturnType<typeof setTimeout> | undefined;
-  /** Not after every one of many syncs in a row. */
+  /** Not after every one of many syncs in a row, unless iOS may suspend the app first. */
   const saveNamesSoon = () => {
-    if (isIOSApp && !stopped) savingNames ??= setTimeout(() => ((savingNames = undefined), saveNames()), NAMES_WAIT_MS);
+    if (!isIOSApp || stopped) return;
+    if (hidden()) saveNames();
+    else savingNames ??= setTimeout(() => ((savingNames = undefined), saveNames()), NAMES_WAIT_MS);
   };
 
   // Pushes are on while notifications are.

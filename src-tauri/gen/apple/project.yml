@@ -108,6 +108,7 @@ targets:
     platform: iOS
     sources:
       - path: NotificationText
+        excludes: [Team.xcconfig] # Not in the repository: see Signing.xcconfig.
       - path: ../../plugins/aether/ios/Sources/RoomNames.swift
         group: NotificationText
     configFiles:

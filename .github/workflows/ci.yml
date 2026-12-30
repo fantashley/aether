@@ -88,9 +88,12 @@ jobs:
       - name: Compile the iOS notification extension
         if: steps.changed.outputs.build == 'yes'
         run: |
+          # Numbered as Tauri numbers a build: Apple refuses an app whose extension has another number.
+          (cd src-tauri/gen/apple && xcrun agvtool new-version -all 987)
           xcodebuild -project src-tauri/gen/apple/aether.xcodeproj -target NotificationText \
             -configuration release -sdk iphoneos CODE_SIGNING_ALLOWED=NO SYMROOT="$RUNNER_TEMP/extension" build
-          plutil -p "$RUNNER_TEMP/extension/release-iphoneos/NotificationText.appex/Info.plist"
+          number=$(plutil -extract CFBundleVersion raw "$RUNNER_TEMP/extension/release-iphoneos/NotificationText.appex/Info.plist")
+          [ "$number" = 987 ] || { echo "::error::The extension has build number $number, not the app's"; exit 1; }
 
   release:
     # A version that reaches main without a tag is a new one: tag it, and
