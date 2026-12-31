@@ -40,12 +40,12 @@ export function MediaPreviewSetting() {
           ))}
         </select>
       </label>
-      <label className="setting-check">
-        <input type="checkbox" checked={now.invite_avatars === "on"} onChange={(e) => void change({ invite_avatars: e.target.checked ? "on" : "off" })} />
+      <label className="setting-check setting-switch">
         <span>
           Show room pictures on invites
           <small className="muted">These settings are saved to your account, for your other apps too.</small>
         </span>
+        <input type="checkbox" role="switch" checked={now.invite_avatars === "on"} onChange={(e) => void change({ invite_avatars: e.target.checked ? "on" : "off" })} />
       </label>
       {error && (
         <p className="form-error" role="alert">

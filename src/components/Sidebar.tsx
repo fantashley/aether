@@ -14,10 +14,11 @@ import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { LeaveDialog } from "./LeaveDialog";
 import { useLongPress } from "./useLongPress";
 import { hapticTap } from "./haptics";
+import { isIOSApp } from "../native";
 import { SectionDivider, stepsPast, useSectionOrder, useSectionPrefs, type SectionPref } from "./RoomSections";
 import { canAddToSpace, isDirectChild, removeFromSpace, roomsInSpace, topLevelSpaces } from "../matrix/spaces";
 import { SpaceRail, type SpaceItem } from "./SpaceRail";
-import { FAVORITE, LOW_PRIORITY, byFavoriteOrder, favoriteOrder, favoriteOrderVersion, hasTag, isMarkedUnread, markRead, mentionsOnly, moveFavorite, roomLink, setMarkedUnread, setMentionsOnly, setSection, subscribeFavoriteOrder } from "../matrix/roomActions";
+import { FAVORITE, LOW_PRIORITY, byFavoriteOrder, favoriteOrder, favoriteOrderVersion, hasTag, isMarkedUnread, markRead, moveFavorite, roomLink, roomNotify, setMarkedUnread, setRoomNotify, setSection, subscribeFavoriteOrder } from "../matrix/roomActions";
 
 /** The space chosen in the rail, for the room rows' menus. */
 export const CurrentSpace = createContext<Room | null>(null);
@@ -504,7 +505,8 @@ function RoomRow({
     }
     const fav = hasTag(room, FAVORITE);
     const low = hasTag(room, LOW_PRIORITY);
-    const quiet = mentionsOnly(client, room);
+    const notify = roomNotify(client, room);
+    const notifyFor = (to: "all" | "mentions") => void run(() => setRoomNotify(client, room, to), "Couldn't change notifications. Try again.");
     const list: MenuItem[] = [
       { label: fav ? "Remove from favorites" : "Favorite", onSelect: () => void run(() => setSection(client, room, FAVORITE, !fav), "Couldn't change favorites. Try again.") },
       { label: low ? "Remove from low priority" : "Low priority", onSelect: () => void run(() => setSection(client, room, LOW_PRIORITY, !low), "Couldn't change low priority. Try again.") },
@@ -514,12 +516,19 @@ function RoomRow({
     if (!unread && !marked) list.push({ label: "Mark as unread", onSelect: () => void run(() => setMarkedUnread(client, room, true), "Couldn't mark it unread. Try again.") });
     else list.push({ label: "Mark as read", onSelect: () => void run(() => markRead(client, room), "Couldn't mark it read. Try again.") });
     list.push(
+      { label: "Notify for all messages", checked: notify === "all", separator: true, onSelect: () => notifyFor("all") },
       {
-        label: quiet ? "Notify for all messages" : "Notify for mentions only",
-        onSelect: () => void run(() => setMentionsOnly(client, room, !quiet), "Couldn't change notifications. Try again."),
+        label: "Notify for mentions only",
+        checked: notify === "mentions",
+        // The homeserver can't see mentions in encrypted messages, so it pushes none.
+        hint: isIOSApp && room.hasEncryptionStateEvent() ? "Mentions reach you only while Aether is open" : undefined,
+        onSelect: () => notifyFor("mentions"),
       },
+      // Muted in another app: say so, as neither of the above is so.
+      ...(notify === "nothing" ? [{ label: "Notify for nothing", checked: true, onSelect: () => {} }] : []),
       {
         label: "Copy link",
+        separator: true,
         onSelect: () => void run(() => navigator.clipboard.writeText(roomLink(room)), "Couldn't copy the link.", "Link copied."),
       },
     );

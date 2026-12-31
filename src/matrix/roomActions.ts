@@ -1,4 +1,4 @@
-import { EventType, PushRuleActionName, PushRuleKind, ReceiptType, type IPushRule, type MatrixClient, type MatrixEvent, type Room } from "matrix-js-sdk";
+import { ConditionKind, EventType, Method, PushRuleActionName, PushRuleKind, ReceiptType, type IPushRule, type IPushRules, type MatrixClient, type MatrixEvent, type Room } from "matrix-js-sdk";
 
 export const FAVORITE = "m.favourite";
 export const LOW_PRIORITY = "m.lowpriority";
@@ -50,42 +50,66 @@ export function setSection(client: MatrixClient, room: Room, tag: typeof FAVORIT
   return next;
 }
 
-function roomRule(client: MatrixClient, room: Room): IPushRule | undefined {
-  try {
-    return client.getRoomPushRule("global", room.roomId);
-  } catch {
-    return undefined; // Push rules not loaded yet.
-  }
-}
+/** The room's own rule: there can be only one, named after it. */
+const roomRule = (rules: IPushRules | undefined, id: string) => rules?.global?.room?.find((rule) => rule.rule_id === id);
 
 /** A room rule that's on and doesn't notify: only mentions and keywords (override rules) notify. */
 function isQuiet(rule: IPushRule | undefined): boolean {
   return !!rule && rule.enabled !== false && !rule.actions.includes(PushRuleActionName.Notify);
 }
 
-/** Whether the room notifies only for mentions and keywords. */
-export function mentionsOnly(client: MatrixClient, room: Room): boolean {
-  return isQuiet(roomRule(client, room));
+/** Rules that go before all others and silence just this room: another app's "mute". */
+function muteRules(rules: IPushRules | undefined, id: string): IPushRule[] {
+  return (rules?.global?.override ?? []).filter((rule) => {
+    const [only, ...more] = rule.conditions ?? [];
+    if (!isQuiet(rule) || more.length) return false;
+    return (
+      (only?.kind === ConditionKind.EventMatch && only.key === "room_id" && only.pattern === id) ||
+      (only?.kind === ConditionKind.EventPropertyIs && only.key === "room_id" && only.value === id)
+    );
+  });
 }
+
+export type RoomNotify = "all" | "mentions" | "nothing";
+
+function notifyBy(rules: IPushRules | undefined, id: string): RoomNotify {
+  if (muteRules(rules, id).length) return "nothing";
+  return isQuiet(roomRule(rules, id)) ? "mentions" : "all";
+}
+
+/** What the room's own rules have it notify about. ("nothing" is only ever chosen in another app.) */
+export const roomNotify = (client: MatrixClient, room: Room): RoomNotify => notifyBy(client.pushRules, room.roomId);
+
+const notifyQueue = new Map<string, Promise<unknown>>();
 
 /**
  * Notify for mentions only (an enabled room rule with no actions), or for
  * everything again (no quiet room rule). Handles rules in any state, not
- * only the ones Aether makes.
+ * only the ones Aether makes. As for sections, changes run one at a time per
+ * room and each reads the rules from the server first, so the last one wins.
  */
-export async function setMentionsOnly(client: MatrixClient, room: Room, on: boolean): Promise<void> {
-  const rule = roomRule(client, room);
+export function setRoomNotify(client: MatrixClient, room: Room, to: "all" | "mentions"): Promise<void> {
   const id = room.roomId;
-  if (!on) {
-    if (isQuiet(rule)) await client.deletePushRule("global", PushRuleKind.RoomSpecific, id);
-    return;
-  }
-  if (!rule) {
-    await client.addPushRule("global", PushRuleKind.RoomSpecific, id, { actions: [] });
-    return;
-  }
-  if (rule.actions.length) await client.setPushRuleActions("global", PushRuleKind.RoomSpecific, id, []);
-  if (rule.enabled === false) await client.setPushRuleEnabled("global", PushRuleKind.RoomSpecific, id, true);
+  const run = async () => {
+    // Not client.getPushRules, which keeps what it gets: it could be older than what sync brought meanwhile.
+    const rules = await client.http.authedRequest<IPushRules>(Method.Get, "/pushrules/");
+    if (notifyBy(rules, id) === to) return;
+    const rule = roomRule(rules, id);
+    if (to === "all") {
+      if (isQuiet(rule)) await client.deletePushRule("global", PushRuleKind.RoomSpecific, id);
+    } else if (!rule) {
+      await client.addPushRule("global", PushRuleKind.RoomSpecific, id, { actions: [] });
+    } else if (!isQuiet(rule)) {
+      if (rule.actions.length) await client.setPushRuleActions("global", PushRuleKind.RoomSpecific, id, []);
+      if (rule.enabled === false) await client.setPushRuleEnabled("global", PushRuleKind.RoomSpecific, id, true);
+    }
+    // Last, so that it stays muted until the rest is in place.
+    for (const mute of muteRules(rules, id)) await client.deletePushRule("global", PushRuleKind.Override, mute.rule_id);
+  };
+  const next = (notifyQueue.get(id) ?? Promise.resolve()).catch(() => {}).then(run);
+  notifyQueue.set(id, next);
+  void next.finally(() => notifyQueue.get(id) === next && notifyQueue.delete(id)).catch(() => {});
+  return next;
 }
 
 /**

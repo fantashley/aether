@@ -10,13 +10,13 @@ import {
   favoriteOrder,
   isMarkedUnread,
   markRead,
-  mentionsOnly,
   moveFavorite,
   planFavoriteOrder,
   roomLink,
+  roomNotify,
   setFavoriteOrder,
   setMarkedUnread,
-  setMentionsOnly,
+  setRoomNotify,
   setSection,
 } from "./roomActions";
 
@@ -113,42 +113,99 @@ describe("room sections", () => {
 });
 
 describe("notifications", () => {
-  it("reads a room rule that doesn't notify as mentions only", () => {
-    expect(mentionsOnly(client({ actions: ["dont_notify"], enabled: true }), room())).toBe(true);
-    expect(mentionsOnly(client({ actions: [], enabled: true }), room())).toBe(true);
-    expect(mentionsOnly(client({ actions: ["notify"], enabled: true }), room())).toBe(false);
-    expect(mentionsOnly(client({ actions: [], enabled: false }), room())).toBe(false);
-    expect(mentionsOnly(client(undefined), room())).toBe(false);
+  const ID = "!abc:hs.one";
+  type Rule = { rule_id: string; actions: string[]; enabled: boolean; conditions?: object[] };
+  /** A client whose own copy of the rules changes only when they're synced, as the SDK's does. */
+  function pushClient(rule?: Omit<Rule, "rule_id">, override: Rule[] = []) {
+    const server = { room: rule ? [{ rule_id: ID, ...rule }] : ([] as Rule[]), override };
+    const read = () => ({ global: structuredClone(server) });
+    const of = (kind: string) => server[kind as "room" | "override"];
+    const c = {
+      server,
+      pushRules: read(),
+      sync: () => void (c.pushRules = read()),
+      http: { authedRequest: vi.fn(async (_method: string, _path: string) => read()) },
+      addPushRule: vi.fn(async (_s: string, kind: string, id: string, body: { actions: string[] }) => void of(kind).push({ rule_id: id, enabled: true, ...body })),
+      deletePushRule: vi.fn(async (_s: string, kind: string, id: string) => void of(kind).splice(of(kind).findIndex((r) => r.rule_id === id), 1)),
+      setPushRuleActions: vi.fn(async (_s: string, kind: string, id: string, actions: string[]) => void (of(kind).find((r) => r.rule_id === id)!.actions = actions)),
+      setPushRuleEnabled: vi.fn(async (_s: string, kind: string, id: string, enabled: boolean) => void (of(kind).find((r) => r.rule_id === id)!.enabled = enabled)),
+    };
+    return c;
+  }
+  const as = (c: ReturnType<typeof pushClient>) => c as unknown as MatrixClient;
+  const mute = (over: Partial<Rule> = {}): Rule => ({ rule_id: "muted", actions: [], enabled: true, conditions: [{ kind: "event_match", key: "room_id", pattern: ID }], ...over });
+
+  it("reads what the room notifies about, whichever app chose it", () => {
+    const of = (...args: Parameters<typeof pushClient>) => roomNotify(as(pushClient(...args)), room());
+    expect(of({ actions: ["dont_notify"], enabled: true })).toBe("mentions");
+    expect(of({ actions: [], enabled: true })).toBe("mentions");
+    expect(of({ actions: ["notify"], enabled: true })).toBe("all");
+    expect(of({ actions: [], enabled: false })).toBe("all");
+    expect(of()).toBe("all");
+    expect(of(undefined, [mute()])).toBe("nothing");
+    expect(of({ actions: [], enabled: true }, [mute({ actions: ["dont_notify"] })])).toBe("nothing");
+    // Off, loud, for another room, or for only some of its messages: not muted.
+    const other = [{ kind: "event_match", key: "room_id", pattern: "!other" }];
+    for (const rule of [mute({ enabled: false }), mute({ actions: ["notify"] }), mute({ conditions: other }), mute({ conditions: [...mute().conditions!, { kind: "contains_display_name" }] }), mute({ conditions: [] })])
+      expect(of(undefined, [rule])).toBe("all");
+    expect(of(undefined, [mute({ conditions: [{ kind: "event_property_is", key: "room_id", value: ID }] })])).toBe("nothing");
+    // Before the rules are loaded.
+    expect(roomNotify({} as MatrixClient, room())).toBe("all");
   });
 
-  it("turns mentions only on from any rule state", async () => {
-    const none = client(undefined);
-    await setMentionsOnly(none, room(), true);
-    expect(none.addPushRule).toHaveBeenCalledWith("global", "room", "!abc:hs.one", { actions: [] });
-
-    const loud = client({ actions: ["notify"], enabled: true });
-    await setMentionsOnly(loud, room(), true);
-    expect(loud.setPushRuleActions).toHaveBeenCalledWith("global", "room", "!abc:hs.one", []);
-    expect(loud.setPushRuleEnabled).not.toHaveBeenCalled();
-
-    const off = client({ actions: ["dont_notify"], enabled: false });
-    await setMentionsOnly(off, room(), true);
-    expect(off.setPushRuleActions).toHaveBeenCalledWith("global", "room", "!abc:hs.one", []);
-    expect(off.setPushRuleEnabled).toHaveBeenCalledWith("global", "room", "!abc:hs.one", true);
+  it("gets to either choice from any state, and changes nothing that's so already", async () => {
+    const rules = [undefined, ...[[], ["dont_notify"], ["notify"]].flatMap((actions) => [true, false].map((enabled) => ({ actions, enabled })))];
+    for (const rule of rules)
+      for (const muted of [false, true])
+        for (const to of ["all", "mentions"] as const) {
+          const c = pushClient(rule, muted ? [mute()] : []);
+          const before = structuredClone(c.server);
+          const was = roomNotify(as(c), room());
+          await setRoomNotify(as(c), room(), to);
+          c.sync();
+          expect(roomNotify(as(c), room())).toBe(to);
+          if (was === to) expect(c.server).toEqual(before);
+        }
   });
 
-  it("turns mentions only off by removing a quiet rule, of either form", async () => {
-    for (const actions of [[], ["dont_notify"]]) {
-      const c = client({ actions, enabled: true });
-      await setMentionsOnly(c, room(), false);
-      expect(c.deletePushRule).toHaveBeenCalledWith("global", "room", "!abc:hs.one");
-    }
-    // A rule that notifies, or is off, is already "all messages".
-    for (const rule of [{ actions: ["notify"], enabled: true }, { actions: [], enabled: false }, undefined]) {
-      const c = client(rule);
-      await setMentionsOnly(c, room(), false);
-      expect(c.deletePushRule).not.toHaveBeenCalled();
-    }
+  it("leaves rules that aren't about this room alone", async () => {
+    const other = mute({ rule_id: "other", conditions: [{ kind: "event_match", key: "room_id", pattern: "!other" }] });
+    const c = pushClient(undefined, [other, mute()]);
+    await setRoomNotify(as(c), room(), "all");
+    expect(c.server.override).toEqual([other]);
+  });
+
+  it("ends on the last choice, made before the first is done", async () => {
+    const c = pushClient();
+    await Promise.all([setRoomNotify(as(c), room(), "mentions"), setRoomNotify(as(c), room(), "all")]);
+    expect(c.server.room).toEqual([]);
+    // Nor does it trust rules it has from before another app's change.
+    c.server.room.push({ rule_id: ID, actions: [], enabled: true });
+    await setRoomNotify(as(c), room(), "all");
+    expect(c.server.room).toEqual([]);
+  });
+
+  it("doesn't put an older answer over the rules sync brought meanwhile", async () => {
+    const c = pushClient();
+    const old = await c.http.authedRequest("GET", "/pushrules/");
+    let answer!: (rules: typeof old) => void;
+    c.http.authedRequest.mockReturnValueOnce(new Promise((r) => (answer = r)));
+    const change = setRoomNotify(as(c), room(), "mentions");
+    await Promise.resolve();
+    c.server.override.push(mute({ rule_id: "other", conditions: [{ kind: "event_match", key: "room_id", pattern: "!other" }] }));
+    c.sync();
+    answer(old);
+    await change;
+    expect(roomNotify(as(c), room({ roomId: "!other" }))).toBe("nothing");
+  });
+
+  it("says so when the rules can't be read, and the next change still runs", async () => {
+    const c = pushClient();
+    c.http.authedRequest.mockRejectedValueOnce(new Error("offline"));
+    await expect(setRoomNotify(as(c), room(), "mentions")).rejects.toThrow("offline");
+    await setRoomNotify(as(c), room(), "mentions");
+    c.sync();
+    expect(roomNotify(as(c), room())).toBe("mentions");
   });
 });
 
