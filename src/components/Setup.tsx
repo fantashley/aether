@@ -165,11 +165,14 @@ export function SetupDialog({
         )}
         {state.step === "intro" && status !== "finish-saved" && (
           <>
+            <p>A recovery key lets you read your encrypted messages on a new device, even with no other at hand.</p>
             <p>
-              This makes your account's encryption keys on this device and keeps them in your homeserver's secret
-              storage, locked with a recovery key that only you have.
+              Only you have it. If you lose it and every device you're signed in on, Aether can't get those messages back.
             </p>
-            <p>You'll need the recovery key to read your messages on a new device when no other is at hand.</p>
+            <p className="muted">
+              Your account's encryption keys are made on this device. Your homeserver stores them, locked with the
+              recovery key.
+            </p>
             <button className="btn btn-primary" onClick={() => void makeKey()}>
               Make my recovery key
             </button>

@@ -738,7 +738,7 @@ describe("the setting", () => {
       return "denied";
     });
     const { unmount } = render(<NotificationSetting />);
-    const box = screen.getByRole("checkbox");
+    const box = screen.getByRole("switch");
     fireEvent.click(box);
     await waitFor(() => expect(screen.getByText(/blocks notifications/)).toBeTruthy());
     expect((box as HTMLInputElement).checked).toBe(false);

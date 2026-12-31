@@ -61,38 +61,55 @@ export function NotificationSetting() {
   const pushFailed = usePushFailed();
   // Shown after a refused attempt, and again later while it stays refused.
   const [blocked, setBlocked] = useState(() => supported && refused() && localStorage.getItem("aether.notifications") !== null);
+  const mac = on && deviceName() === "Aether (Mac)";
   return (
-    <fieldset className="setting">
-      <legend>Notifications</legend>
-      {supported ? (
-        <label className="dialog-check">
-          <input
-            type="checkbox"
-            checked={on}
-            onChange={async (e) => {
-              // Read before awaiting: React puts a controlled checkbox back once this returns.
-              const wanted = e.target.checked;
-              const now = await setNotifications(wanted);
-              setOn(now);
-              setBlocked(wanted && !now && refused());
-            }}
-          />{" "}
-          {isIOSApp ? "Notifications" : isMobileApp ? "Notifications, while Aether is open," : "Desktop notifications"} for messages your notification settings cover (direct messages and mentions, by default), and for invites
-        </label>
-      ) : (
-        <p className="muted">This browser can't show notifications from Aether.</p>
-      )}
+    <>
+      <fieldset className="setting">
+        <legend>Notifications</legend>
+        {supported ? (
+          <label className="setting-check setting-switch">
+            <span>
+              {isIOSApp ? "Allow notifications" : isMobileApp ? "Notify me while Aether is open" : "Desktop notifications"}
+              <small className="muted">Direct messages, mentions and invites, unless you've chosen otherwise.</small>
+            </span>
+            <input
+              type="checkbox"
+              role="switch"
+              checked={on}
+              onChange={async (e) => {
+                // Read before awaiting: React puts a controlled checkbox back once this returns.
+                const wanted = e.target.checked;
+                const now = await setNotifications(wanted);
+                setOn(now);
+                setBlocked(wanted && !now && refused());
+              }}
+            />
+          </label>
+        ) : (
+          <p className="muted">This browser can't show notifications from Aether.</p>
+        )}
+        {mac && <p className="muted">If none appear, allow Aether in System Settings → Notifications, and check that no Focus is on.</p>}
+        {blocked && <p className="muted">Your browser blocks notifications for this site. Allow them in its site settings.</p>}
+      </fieldset>
       {isIOSApp && on && (
-        <p className="muted">
-          {pushFailed
-            ? "Notifications can't be set up for when Aether isn't open. It tries again when you're back online or open Aether."
-            : "While Aether isn't open, they only say which room there's a new message in. In an encrypted group that's for every message, as your homeserver can't see who is mentioned. For fewer, choose “Notify for mentions only” in the group's menu: its mentions then notify you only while Aether is open."}
-        </p>
+        <fieldset className="setting">
+          <legend>While Aether isn't open</legend>
+          <p className="muted">
+            {pushFailed
+              ? "Notifications can't be set up for this yet. Aether tries again when you're back online or open it."
+              : "Notifications say which room has a new message, but not what it says. Encrypted groups notify you of every message, as your homeserver can't see who is mentioned."}
+          </p>
+        </fieldset>
       )}
-      {on && deviceName() === "Aether (Mac)" && (
-        <p className="muted">If none appear, allow Aether in System Settings → Notifications, and check that no Focus is on.</p>
+      {on && (
+        <fieldset className="setting">
+          <legend>One room at a time</legend>
+          <p className="muted">
+            {isMobileApp ? "Press and hold a room in the list" : "Right-click a room in the list, or press and hold it on a touch screen,"} to choose between all its
+            messages and mentions only.
+          </p>
+        </fieldset>
       )}
-      {blocked && <p className="muted">Your browser blocks notifications for this site. Allow them in its site settings.</p>}
-    </fieldset>
+    </>
   );
 }

@@ -12,6 +12,8 @@ export interface MenuItem {
   separator?: boolean;
   /** One of a set of choices: whether it's the one chosen. */
   checked?: boolean;
+  /** A line under the label, for what choosing it means. */
+  hint?: string;
 }
 
 interface Props {
@@ -145,7 +147,14 @@ export function ContextMenu({ x, y, label, items, onClose, returnFocus, touch, k
           }}
         >
           {item.checked !== undefined && <span className="menu-check" aria-hidden>{item.checked ? "✓" : ""}</span>}
-          {item.label}
+          {item.hint ? (
+            <span className="menu-hinted">
+              {item.label}
+              <small>{item.hint}</small>
+            </span>
+          ) : (
+            item.label
+          )}
         </button>
       ))}
     </div>,

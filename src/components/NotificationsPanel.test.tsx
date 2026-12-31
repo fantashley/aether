@@ -16,6 +16,19 @@ describe("notification settings", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it("are a switch, which says at once how to change one room", async () => {
+    localStorage.clear();
+    vi.stubGlobal("Notification", Object.assign(vi.fn(), { permission: "granted", requestPermission: vi.fn(async () => "granted") }));
+    render(<NotificationsPanel onClose={() => {}} />);
+    const toggle = screen.getByRole<HTMLInputElement>("switch", { name: /^Desktop notifications/ });
+    expect(toggle.checked).toBe(false);
+    expect(screen.queryByText(/mentions only/)).toBeNull();
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle.checked).toBe(true));
+    expect(screen.getByText(/^Right-click a room.*mentions only/)).toBeTruthy();
+    vi.unstubAllGlobals();
+  });
+
   it("aren't in Appearance any more", () => {
     render(
       <AppearanceProvider>
