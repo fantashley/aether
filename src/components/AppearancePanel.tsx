@@ -136,12 +136,12 @@ export function AppearancePanel({ onClose }: { onClose(): void }) {
 
         <fieldset className="setting">
           <legend>Messages</legend>
-          <label className="setting-check">
-            <input type="checkbox" checked={linkPreviews} onChange={(e) => update({ linkPreviews: e.target.checked })} />
+          <label className="setting-check setting-switch">
             <span>
               Show link previews
               <small className="muted">In encrypted rooms, only those that come with the message: your server is never asked about links there.</small>
             </span>
+            <input type="checkbox" role="switch" checked={linkPreviews} onChange={(e) => update({ linkPreviews: e.target.checked })} />
           </label>
         </fieldset>
         {client && <MediaPreviewSetting />}
