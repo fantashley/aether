@@ -61,6 +61,8 @@ While the app isn't open, the homeserver sends notifications through a push gate
 
 A notification says "New message", and which room it's from. iOS starts a small extension for each one (`src-tauri/gen/apple/NotificationText`), which looks the room's name up in a list that Aether saves on the device while it's open. A room it doesn't have yet is left out.
 
+Once nothing is unread any more, say because you read it all on another device, the gateway sends a silent push and the app takes its notifications down (`Push.swift`). It needs the gateway's `tell_when_all_read`, from a patch to Sygnal that isn't upstream. iOS may put a silent push off, and doesn't start an app for one that was swiped away: then they go when Aether is next opened, as they do while something else is still unread.
+
 Builds run from Xcode use Apple's sandbox server, and TestFlight's the production one, so the gateway knows them as two apps. Your team's App ID needs the Push Notifications capability. Xcode adds the rest by itself when it signs: the extension's own App ID, and the app group `group.com.fantashley.aether` that both share.
 
 To see one in a simulator without the gateway, turn on notifications in Aether, leave it, and send it one with a room's ID. `tag` is the one in `aether.push` in the page's local storage, which Safari's Develop menu shows; one with another tag doesn't name the room, and a tap on it only opens Aether.

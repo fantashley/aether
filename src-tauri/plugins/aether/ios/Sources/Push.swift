@@ -122,6 +122,24 @@ class Push {
     }
   }
 
+  /// Nothing is unread any more, which a silent push says (it has iOS start the
+  /// app for a moment if it isn't running): take down that account's. Only
+  /// those the gateway sent before it, as this may arrive after a newer message.
+  private static func allRead(_ push: [AnyHashable: Any], _ done: @escaping (UIBackgroundFetchResult) -> Void) {
+    guard push["all_read"] as? Bool == true, let tag = push["tag"] as? String, let read = push["sent"] as? Int64
+    else { return done(.noData) }
+    delivered { all in
+      let over = all.map(\.request).filter {
+        let info = $0.content.userInfo
+        guard info["tag"] as? String == tag, let sent = info["sent"] as? Int64 else { return false }
+        return sent <= read
+      }
+      clear(over.map(\.identifier))
+      // iOS takes them down a little later, and may suspend the app at `done`.
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1) { done(over.isEmpty ? .noData : .newData) }
+    }
+  }
+
   static func clear(_ ids: [String]) {
     UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ids)
   }
@@ -135,10 +153,11 @@ class Push {
       tag: info["tag"] as? String)
   }
 
-  /// UIKit tells only the app's delegate the token, and that is Tauri's, which
-  /// has no methods for it: give it them. UIKit looks for a delegate's methods
-  /// when it's set, so set it again.
-  private func listen() -> Bool {
+  /// UIKit tells only the app's delegate the token and of silent pushes, and
+  /// that is Tauri's, which has no methods for them: give it them. UIKit looks
+  /// for a delegate's methods when it's set, so set it again.
+  @discardableResult
+  func listen() -> Bool {
     if delegate != nil { return true }
     let app = UIApplication.shared
     guard let current = app.delegate, let type = object_getClass(current) else { return false }
@@ -149,6 +168,11 @@ class Push {
     let failed: @convention(block) (AnyObject, UIApplication, NSError) -> Void = { _, _, error in
       Push.shared.answer { $0.reject(error.localizedDescription) }
     }
+    let silent:
+      @convention(block) (AnyObject, UIApplication, NSDictionary, @escaping @convention(block) (UIBackgroundFetchResult) -> Void) -> Void = {
+        _, _, push, done in
+        Push.allRead(push as? [AnyHashable: Any] ?? [:], done)
+      }
     let added =
       class_addMethod(
         type,
@@ -158,6 +182,10 @@ class Push {
         type,
         #selector(UIApplicationDelegate.application(_:didFailToRegisterForRemoteNotificationsWithError:)),
         imp_implementationWithBlock(unsafeBitCast(failed, to: AnyObject.self)), "v@:@@")
+      && class_addMethod(
+        type,
+        #selector(UIApplicationDelegate.application(_:didReceiveRemoteNotification:fetchCompletionHandler:)),
+        imp_implementationWithBlock(unsafeBitCast(silent, to: AnyObject.self)), "v@:@@@?")
     guard added else { return false }
 
     delegate = current
