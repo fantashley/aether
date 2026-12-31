@@ -11,9 +11,11 @@ export async function until(what, fn, ms = 15000) {
   const end = Date.now() + ms;
   for (;;) { const v = await fn(); if (v) return v; if (Date.now() > end) throw new Error("timed out: " + (what.call ? what() : what)); await sleep(25); }
 }
+/** A sync's first save for a sender new to us: the Olm session, with its first message (a room key) taken out but not saved yet. */
+const isNewSession = (req) => { const c = JSON.parse(Buffer.from(req).toString()).SaveChanges; return !!c?.sessions.length && !c.inbound_group_sessions.length; };
 /** The app's native side: one process, one key file. */
 export class Native {
-  engine = { refused: false }; gate = null; before = null; broken = false; calls = 0; bytes = 0; delay = 0; #q = []; #buf = Buffer.alloc(0);
+  engine = { refused: false }; gate = null; before = null; newSession = null; broken = false; calls = 0; bytes = 0; delay = 0; #q = []; #buf = Buffer.alloc(0);
   constructor(dir) {
     mkdirSync(dir, { recursive: true }); this.dir = dir;
     this.p = spawn(BIN, ["serve", dir], { stdio: ["pipe", "pipe", "inherit"] });
@@ -48,6 +50,7 @@ export class Native {
       if (this.gate) await this.gate;
       if (this.broken === "reply" && Buffer.from(req.subarray(0, 14)).toString() === '{"GetSessions"') return new Uint8Array(Buffer.from('{"Ok":"?"}'));
       const r = await this.#send(0, Buffer.concat([id, this.broken === "request" ? Buffer.from("?") : req]));
+      if (this.newSession && isNewSession(req)) { const f = this.newSession; this.newSession = null; await f(); }
       this.bytes += r.length; return r;
     };
   };

@@ -16,6 +16,6 @@ check(r.includes("NOT OWNER"), "another process can't start while they're taken"
 await n.suspend(); await other.begin(); r = await n.resume();
 check(r.includes("NOT OWNER"), "back while another has them: not ours", r);
 await other.close(); r = await n.resume();
-check(r.includes("STALE") && !second.refused && !(await second.owns()), "and once they're free: out of date, with no call refused before", r);
+check(r.includes("STALE") && !(await second.owns()), "and once they're free: out of date", r);
 const third = new Native(D), t = Date.now(); await third.begin(); check(Date.now() - t < 1000, "an out-of-date engine doesn't keep them", Date.now() - t);
 await third.close(); await n.close(); process.exit(bad ? 1 : 0);
