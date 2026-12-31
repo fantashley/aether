@@ -331,6 +331,78 @@
           "markdownDescription": "Denies the match_theme command without any pre-configured scope."
         },
         {
+          "description": "Enables the measure_call command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-measure-call",
+          "markdownDescription": "Enables the measure_call command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the measure_call command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-measure-call",
+          "markdownDescription": "Denies the measure_call command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the measure_close command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-measure-close",
+          "markdownDescription": "Enables the measure_close command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the measure_close command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-measure-close",
+          "markdownDescription": "Denies the measure_close command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the measure_forget command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-measure-forget",
+          "markdownDescription": "Enables the measure_forget command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the measure_forget command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-measure-forget",
+          "markdownDescription": "Denies the measure_forget command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the measure_log command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-measure-log",
+          "markdownDescription": "Enables the measure_log command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the measure_log command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-measure-log",
+          "markdownDescription": "Denies the measure_log command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the measure_open command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-measure-open",
+          "markdownDescription": "Enables the measure_open command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the measure_open command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-measure-open",
+          "markdownDescription": "Denies the measure_open command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the measure_set_up command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-measure-set-up",
+          "markdownDescription": "Enables the measure_set_up command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the measure_set_up command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-measure-set-up",
+          "markdownDescription": "Denies the measure_set_up command without any pre-configured scope."
+        },
+        {
           "description": "Enables the note_notified command without any pre-configured scope.",
           "type": "string",
           "const": "allow-note-notified",

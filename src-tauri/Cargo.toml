@@ -6,7 +6,7 @@ edition = "2024"
 rust-version = "1.101"
 
 [workspace]
-members = ["plugins/aether"]
+members = ["measure", "plugins/aether"]
 
 [lib]
 # Mobile builds load the app as a library; the suffix avoids a clash with the binary on Windows.

@@ -126,6 +126,16 @@ targets:
         NSExtension:
           NSExtensionPointIdentifier: com.apple.usernotifications.service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+    preBuildScripts:
+      # Not with Xcode's own settings, which are for the iPhone: Rust also builds things that run here.
+      - script: |
+          exec env -i HOME="$HOME" PATH="/usr/bin:$HOME/.cargo/bin:$PATH" ${DEVELOPER_DIR:+DEVELOPER_DIR="$DEVELOPER_DIR"} ${CARGO_HOME:+CARGO_HOME="$CARGO_HOME"} ${RUSTUP_HOME:+RUSTUP_HOME="$RUSTUP_HOME"} \
+            IPHONEOS_DEPLOYMENT_TARGET="$IPHONEOS_DEPLOYMENT_TARGET" CARGO_TARGET_DIR="$DERIVED_FILE_DIR/rust" \
+            cargo build --locked --release --manifest-path "$SRCROOT/../../Cargo.toml" -p aether-measure --target aarch64-apple-ios
+        name: Build the measuring code
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - $(DERIVED_FILE_DIR)/rust/aarch64-apple-ios/release/libaether_measure.a
     entitlements:
       path: NotificationText/NotificationText.entitlements
       properties:
@@ -139,6 +149,9 @@ targets:
         APPLICATION_EXTENSION_API_ONLY: true
         # Inside the app only: an archive with it beside the app can't be exported.
         SKIP_INSTALL: true
+        # For a test build only (#322): what reads a made-up message, in Rust.
+        SWIFT_OBJC_BRIDGING_HEADER: NotificationText/Measure.h
+        OTHER_LDFLAGS: $(inherited) $(DERIVED_FILE_DIR)/rust/aarch64-apple-ios/release/libaether_measure.a -framework Security -framework SystemConfiguration -framework CoreFoundation -liconv
         ARCHS: [arm64]
         VALID_ARCHS: arm64
         EXCLUDED_ARCHS[sdk=iphoneos*]: x86_64

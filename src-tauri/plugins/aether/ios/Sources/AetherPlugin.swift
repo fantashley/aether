@@ -7,6 +7,10 @@ struct ExportArgs: Decodable {
   let path: String
 }
 
+struct SharedFolder: Encodable {
+  let path: String
+}
+
 struct ThemeArgs: Decodable {
   let dark: Bool
 }
@@ -62,6 +66,14 @@ class AetherPlugin: Plugin, UIDocumentPickerDelegate {
         invoke.reject(error.localizedDescription)
       }
     }
+  }
+
+  /// For a test build only (#322): the folder that the notification extension can open too.
+  @objc public func sharedFolder(_ invoke: Invoke) {
+    guard let folder = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.com.fantashley.aether") else {
+      return invoke.reject("The app has no shared folder.")
+    }
+    invoke.resolve(SharedFolder(path: folder.path))
   }
 
   /// Make the clock and icons over the page readable, and the system's dialogs

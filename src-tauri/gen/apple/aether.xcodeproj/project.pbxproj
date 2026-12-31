@@ -18,6 +18,7 @@
 		808FE1310AFF6F1CA574240C /* libapp.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 12964DC561967D3A22E5A736 /* libapp.a */; };
 		828D0BD42FF0BC6588391FCA /* RoomNames.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EB570525EB3A033231523DF /* RoomNames.swift */; };
 		9CA3C11A8EDEF595E884E290 /* QuartzCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AB836DF1FAB7F357CDD87157 /* QuartzCore.framework */; };
+		A5CD2331B88240162AFB31F3 /* Measure.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80A0B948FF23595EEB5BACF6 /* Measure.swift */; };
 		C87B70DE213786B3C557F0F5 /* assets in Resources */ = {isa = PBXBuildFile; fileRef = 9604B8EE5BBD446E95F4F928 /* assets */; };
 		CAE82E2185C71D0C4FF55053 /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 5CAF3176E9DB8C62CB21B7CA /* Metal.framework */; };
 		D4D9059E12B77023A6FE0E69 /* main.mm in Sources */ = {isa = PBXBuildFile; fileRef = A44194DF331385423E1E2190 /* main.mm */; };
@@ -57,6 +58,7 @@
 		520EB04387ECFAF2BC4E414C /* aether_iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = aether_iOS.entitlements; sourceTree = "<group>"; };
 		5CAF3176E9DB8C62CB21B7CA /* Metal.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Metal.framework; path = System/Library/Frameworks/Metal.framework; sourceTree = SDKROOT; };
 		6C036CEA56CFE51F0D9474BB /* NotificationText.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = NotificationText.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		80A0B948FF23595EEB5BACF6 /* Measure.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Measure.swift; sourceTree = "<group>"; };
 		8950D8B8AD3E0BE98BE68CFC /* UIKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UIKit.framework; path = System/Library/Frameworks/UIKit.framework; sourceTree = SDKROOT; };
 		8B729E37D8134CF6AFE2854A /* bindings.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bindings.h; sourceTree = "<group>"; };
 		8E345B2A162E3EAEADA8956E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -72,6 +74,7 @@
 		D707470FCF33BF06AABAD124 /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
 		E1418BC4FD1A20C565E57AE7 /* MetalKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MetalKit.framework; path = System/Library/Frameworks/MetalKit.framework; sourceTree = SDKROOT; };
 		E39E29D3D7E8571BF7303227 /* main.rs */ = {isa = PBXFileReference; path = main.rs; sourceTree = "<group>"; };
+		E700E60FF4EF66FAA1FC5921 /* Measure.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = Measure.h; sourceTree = "<group>"; };
 		E800D4A6DB6302C6A42DDF5A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -181,6 +184,8 @@
 			isa = PBXGroup;
 			children = (
 				8E345B2A162E3EAEADA8956E /* Info.plist */,
+				E700E60FF4EF66FAA1FC5921 /* Measure.h */,
+				80A0B948FF23595EEB5BACF6 /* Measure.swift */,
 				9AE07CB92B81C3421DFE8B33 /* NotificationService.swift */,
 				A9232C19AF41214EA3D815C6 /* NotificationText.entitlements */,
 				2EB570525EB3A033231523DF /* RoomNames.swift */,
@@ -204,6 +209,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 5E82AD8907A4A5EFDF79148D /* Build configuration list for PBXNativeTarget "NotificationText" */;
 			buildPhases = (
+				7B93E77B8A708592DEA05809 /* Build the measuring code */,
 				5BF41FC0E9E668371FA8E16F /* Sources */,
 			);
 			buildRules = (
@@ -305,6 +311,26 @@
 			shellPath = /bin/sh;
 			shellScript = "npm run -- tauri ios xcode-script -v --platform \"${PLATFORM_DISPLAY_NAME:?}\" --sdk-root \"${SDKROOT:?}\" --framework-search-paths \"${FRAMEWORK_SEARCH_PATHS:?}\" --header-search-paths \"${HEADER_SEARCH_PATHS:?}\" --gcc-preprocessor-definitions \"${GCC_PREPROCESSOR_DEFINITIONS:-}\" --configuration \"${CONFIGURATION:?}\" ${ARCHS:?}\n";
 		};
+		7B93E77B8A708592DEA05809 /* Build the measuring code */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Build the measuring code";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/rust/aarch64-apple-ios/release/libaether_measure.a",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "exec env -i HOME=\"$HOME\" PATH=\"/usr/bin:$HOME/.cargo/bin:$PATH\" ${DEVELOPER_DIR:+DEVELOPER_DIR=\"$DEVELOPER_DIR\"} ${CARGO_HOME:+CARGO_HOME=\"$CARGO_HOME\"} ${RUSTUP_HOME:+RUSTUP_HOME=\"$RUSTUP_HOME\"} \\\n  IPHONEOS_DEPLOYMENT_TARGET=\"$IPHONEOS_DEPLOYMENT_TARGET\" CARGO_TARGET_DIR=\"$DERIVED_FILE_DIR/rust\" \\\n  cargo build --locked --release --manifest-path \"$SRCROOT/../../Cargo.toml\" -p aether-measure --target aarch64-apple-ios\n";
+		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -320,6 +346,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A5CD2331B88240162AFB31F3 /* Measure.swift in Sources */,
 				D701B518376143E93542CC0B /* NotificationService.swift in Sources */,
 				828D0BD42FF0BC6588391FCA /* RoomNames.swift in Sources */,
 			);
@@ -384,10 +411,12 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
+				OTHER_LDFLAGS = "$(inherited) $(DERIVED_FILE_DIR)/rust/aarch64-apple-ios/release/libaether_measure.a -framework Security -framework SystemConfiguration -framework CoreFoundation -liconv";
 				PRODUCT_BUNDLE_IDENTIFIER = com.fantashley.aether.notifications;
 				PRODUCT_NAME = NotificationText;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = NotificationText/Measure.h;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				VALID_ARCHS = arm64;
 			};
@@ -473,10 +502,12 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
+				OTHER_LDFLAGS = "$(inherited) $(DERIVED_FILE_DIR)/rust/aarch64-apple-ios/release/libaether_measure.a -framework Security -framework SystemConfiguration -framework CoreFoundation -liconv";
 				PRODUCT_BUNDLE_IDENTIFIER = com.fantashley.aether.notifications;
 				PRODUCT_NAME = NotificationText;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = NotificationText/Measure.h;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				VALID_ARCHS = arm64;
 			};

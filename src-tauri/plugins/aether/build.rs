@@ -10,6 +10,12 @@ fn main() {
         "pushed",
         "clear_pushed",
         "save_room_names",
+        "measure_set_up",
+        "measure_open",
+        "measure_call",
+        "measure_close",
+        "measure_log",
+        "measure_forget",
     ])
     .android_path("android")
     .ios_path("ios")

@@ -7,6 +7,8 @@ use tauri::{
     plugin::{Builder, TauriPlugin},
 };
 
+mod measure;
+
 #[cfg(target_os = "ios")]
 tauri::ios_plugin_binding!(init_plugin_aether);
 
@@ -32,10 +34,17 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             stop_push,
             pushed,
             clear_pushed,
-            save_room_names
+            save_room_names,
+            measure::measure_set_up,
+            measure::measure_open,
+            measure::measure_call,
+            measure::measure_close,
+            measure::measure_log,
+            measure::measure_forget
         ])
         .setup(|app, _api| {
             app.manage(Saving::default());
+            app.manage(measure::Measuring::default());
             #[cfg(target_os = "ios")]
             app.manage(Phone(_api.register_ios_plugin(init_plugin_aether)?));
             #[cfg(target_os = "android")]
