@@ -19,9 +19,12 @@ afterEach(() => {
   app.ios = false;
 });
 
-function openMenu({ quiet = false, encrypted = false } = {}) {
-  const rule = { rule_id: "!a", enabled: true, default: false, actions: [] } as unknown as IPushRule;
+function openMenu({ quiet = false, encrypted = false, muted = false, actions = [] as string[] } = {}) {
+  const rule = { rule_id: "!a", enabled: true, default: false, actions } as unknown as IPushRule;
+  const mute = { rule_id: "!a", enabled: true, actions: [], conditions: [{ kind: "event_match", key: "room_id", pattern: "!a" }] };
   const client = {
+    pushRules: { global: { override: muted ? [mute] : [] } },
+    getPushRules: vi.fn(async () => ({})),
     getRoomPushRule: () => (quiet ? rule : undefined),
     addPushRule: vi.fn(async () => ({})),
     deletePushRule: vi.fn(async () => ({})),
@@ -70,12 +73,23 @@ describe("what a room notifies about, in its menu", () => {
   });
 
   it("changes nothing when the one chosen is chosen again", async () => {
-    for (const [quiet, name] of [[false, /all messages/], [true, /mentions only/]] as const) {
-      const client = openMenu({ quiet });
+    for (const [quiet, actions, name] of [[false, [], /all messages/], [true, [], /mentions only/], [true, ["dont_notify"], /mentions only/]] as [boolean, string[], RegExp][]) {
+      const client = openMenu({ quiet, actions });
       await choose(name);
       for (const change of [client.addPushRule, client.deletePushRule, client.setPushRuleActions, client.setPushRuleEnabled]) expect(change).not.toHaveBeenCalled();
       cleanup();
     }
+  });
+
+  it("says when another app muted the room, and can undo it", async () => {
+    openMenu();
+    expect(screen.queryByRole("menuitemradio", { name: /nothing/ })).toBeNull();
+    cleanup();
+    const client = openMenu({ muted: true });
+    expect(choice(/nothing/).getAttribute("aria-checked")).toBe("true");
+    for (const name of [/all messages/, /mentions only/]) expect(choice(name).getAttribute("aria-checked")).toBe("false");
+    await choose(/all messages/);
+    expect(client.deletePushRule).toHaveBeenCalledWith("global", "override", "!a");
   });
 
   it("says in the iPhone app what mentions only means for an encrypted room", () => {

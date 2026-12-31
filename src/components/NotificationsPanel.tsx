@@ -70,7 +70,7 @@ export function NotificationSetting() {
           <label className="setting-check setting-switch">
             <span>
               {isIOSApp ? "Allow notifications" : isMobileApp ? "Notify me while Aether is open" : "Desktop notifications"}
-              <small className="muted">Direct messages, mentions and invites, unless you've chosen otherwise.</small>
+              <small className="muted">Messages and invites, from every room unless you've chosen otherwise.</small>
             </span>
             <input
               type="checkbox"
@@ -97,7 +97,7 @@ export function NotificationSetting() {
           <p className="muted">
             {pushFailed
               ? "Notifications can't be set up for this yet. Aether tries again when you're back online or open it."
-              : "Notifications say which room has a new message, but not what it says. Encrypted groups notify you of every message, as your homeserver can't see who is mentioned."}
+              : "Notifications say which room has a new message, but not what it says. An encrypted group set to mentions only can't notify you then, as your homeserver can't see who is mentioned."}
           </p>
         </fieldset>
       )}

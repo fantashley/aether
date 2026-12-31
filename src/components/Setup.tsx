@@ -165,7 +165,7 @@ export function SetupDialog({
         )}
         {state.step === "intro" && status !== "finish-saved" && (
           <>
-            <p>A recovery key lets you read your encrypted messages on a new device, even with no other at hand.</p>
+            <p>With a recovery key you can read your backed-up encrypted messages on a new device, even with no other at hand.</p>
             <p>
               Only you have it. If you lose it and every device you're signed in on, Aether can't get those messages back.
             </p>
