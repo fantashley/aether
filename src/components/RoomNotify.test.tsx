@@ -22,10 +22,10 @@ afterEach(() => {
 function openMenu({ quiet = false, encrypted = false, muted = false, actions = [] as string[] } = {}) {
   const rule = { rule_id: "!a", enabled: true, default: false, actions } as unknown as IPushRule;
   const mute = { rule_id: "!a", enabled: true, actions: [], conditions: [{ kind: "event_match", key: "room_id", pattern: "!a" }] };
+  const pushRules = { global: { override: muted ? [mute] : [], room: quiet ? [rule] : [] } };
   const client = {
-    pushRules: { global: { override: muted ? [mute] : [] } },
-    getPushRules: vi.fn(async () => ({})),
-    getRoomPushRule: () => (quiet ? rule : undefined),
+    pushRules,
+    http: { authedRequest: async () => pushRules },
     addPushRule: vi.fn(async () => ({})),
     deletePushRule: vi.fn(async () => ({})),
     setPushRuleActions: vi.fn(async () => ({})),

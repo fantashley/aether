@@ -115,7 +115,7 @@ describe("room sections", () => {
 describe("notifications", () => {
   const ID = "!abc:hs.one";
   type Rule = { rule_id: string; actions: string[]; enabled: boolean; conditions?: object[] };
-  /** A client whose cached rules change only when it asks the server for them, as the SDK's do. */
+  /** A client whose own copy of the rules changes only when they're synced, as the SDK's does. */
   function pushClient(rule?: Omit<Rule, "rule_id">, override: Rule[] = []) {
     const server = { room: rule ? [{ rule_id: ID, ...rule }] : ([] as Rule[]), override };
     const read = () => ({ global: structuredClone(server) });
@@ -123,8 +123,8 @@ describe("notifications", () => {
     const c = {
       server,
       pushRules: read(),
-      getPushRules: vi.fn(async () => (c.pushRules = read())),
-      getRoomPushRule: () => c.pushRules.global.room.find((r) => r.rule_id === ID),
+      sync: () => void (c.pushRules = read()),
+      http: { authedRequest: vi.fn(async (_method: string, _path: string) => read()) },
       addPushRule: vi.fn(async (_s: string, kind: string, id: string, body: { actions: string[] }) => void of(kind).push({ rule_id: id, enabled: true, ...body })),
       deletePushRule: vi.fn(async (_s: string, kind: string, id: string) => void of(kind).splice(of(kind).findIndex((r) => r.rule_id === id), 1)),
       setPushRuleActions: vi.fn(async (_s: string, kind: string, id: string, actions: string[]) => void (of(kind).find((r) => r.rule_id === id)!.actions = actions)),
@@ -148,8 +148,9 @@ describe("notifications", () => {
     const other = [{ kind: "event_match", key: "room_id", pattern: "!other" }];
     for (const rule of [mute({ enabled: false }), mute({ actions: ["notify"] }), mute({ conditions: other }), mute({ conditions: [...mute().conditions!, { kind: "contains_display_name" }] }), mute({ conditions: [] })])
       expect(of(undefined, [rule])).toBe("all");
+    expect(of(undefined, [mute({ conditions: [{ kind: "event_property_is", key: "room_id", value: ID }] })])).toBe("nothing");
     // Before the rules are loaded.
-    expect(roomNotify({ getRoomPushRule: () => { throw new Error("not yet"); } } as unknown as MatrixClient, room())).toBe("all");
+    expect(roomNotify({} as MatrixClient, room())).toBe("all");
   });
 
   it("gets to either choice from any state, and changes nothing that's so already", async () => {
@@ -161,6 +162,7 @@ describe("notifications", () => {
           const before = structuredClone(c.server);
           const was = roomNotify(as(c), room());
           await setRoomNotify(as(c), room(), to);
+          c.sync();
           expect(roomNotify(as(c), room())).toBe(to);
           if (was === to) expect(c.server).toEqual(before);
         }
@@ -183,11 +185,26 @@ describe("notifications", () => {
     expect(c.server.room).toEqual([]);
   });
 
+  it("doesn't put an older answer over the rules sync brought meanwhile", async () => {
+    const c = pushClient();
+    const old = await c.http.authedRequest("GET", "/pushrules/");
+    let answer!: (rules: typeof old) => void;
+    c.http.authedRequest.mockReturnValueOnce(new Promise((r) => (answer = r)));
+    const change = setRoomNotify(as(c), room(), "mentions");
+    await Promise.resolve();
+    c.server.override.push(mute({ rule_id: "other", conditions: [{ kind: "event_match", key: "room_id", pattern: "!other" }] }));
+    c.sync();
+    answer(old);
+    await change;
+    expect(roomNotify(as(c), room({ roomId: "!other" }))).toBe("nothing");
+  });
+
   it("says so when the rules can't be read, and the next change still runs", async () => {
     const c = pushClient();
-    c.getPushRules.mockRejectedValueOnce(new Error("offline"));
+    c.http.authedRequest.mockRejectedValueOnce(new Error("offline"));
     await expect(setRoomNotify(as(c), room(), "mentions")).rejects.toThrow("offline");
     await setRoomNotify(as(c), room(), "mentions");
+    c.sync();
     expect(roomNotify(as(c), room())).toBe("mentions");
   });
 });
