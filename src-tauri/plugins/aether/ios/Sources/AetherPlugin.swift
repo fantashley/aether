@@ -17,6 +17,8 @@ class AetherPlugin: Plugin, UIDocumentPickerDelegate {
   private let notificationGuard = NotificationGuard()
 
   @objc public override func load(webview: WKWebView) {
+    // Now, while the app starts: a silent push may be what started it.
+    Push.shared.listen()
     // Once it's loaded, the page asks by itself what was tapped.
     notificationGuard.onPushTap = { [weak webview] in
       webview?.evaluateJavaScript("void window.aetherTapped?.()", completionHandler: nil)

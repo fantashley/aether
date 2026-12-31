@@ -61,6 +61,8 @@ targets:
         # Answers App Store Connect's encryption questions for every build: only standard
         # algorithms, which need no documents unless it's on the App Store in France.
         ITSAppUsesNonExemptEncryption: false
+        # A silent push says when everything has been read on another device: see Push.swift.
+        UIBackgroundModes: [remote-notification]
     entitlements:
       path: aether_iOS/aether_iOS.entitlements
       properties:
