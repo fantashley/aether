@@ -179,6 +179,9 @@ export function markStoreOpened(sessionId: string) {
   localStorage.setItem(STORE_MARK + sessionId, "1");
 }
 
+/** Whether encryption has ever run for this session here. Until it has, its device has published no keys, so nobody can have sent it any. */
+export const hasOpenedStore = (sessionId: string) => localStorage.getItem(STORE_MARK + sessionId) === "1";
+
 async function hasLocalStore(sessionId: string): Promise<boolean> {
   if (typeof indexedDB !== "undefined" && typeof indexedDB.databases === "function") {
     try {
@@ -188,7 +191,7 @@ async function hasLocalStore(sessionId: string): Promise<boolean> {
       // Fall back to the marker.
     }
   }
-  return localStorage.getItem(STORE_MARK + sessionId) === "1";
+  return hasOpenedStore(sessionId);
 }
 
 /**

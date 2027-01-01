@@ -1,6 +1,7 @@
 import { ClientEvent, SyncState, type MatrixClient, type MatrixEvent, type Room, type SyncStateData } from "matrix-js-sdk";
 import { SyncApi } from "matrix-js-sdk/lib/sync";
 import { useSyncExternalStore } from "react";
+import { onSyncsHeld, syncsHeld } from "./syncHold";
 
 // Whether what's on screen can be acted on. The app opens on rooms saved
 // earlier (savedRooms.ts), and keeps showing rooms when sync fails: fine to
@@ -109,7 +110,7 @@ export function isIncomplete(client: MatrixClient, roomId?: string): boolean {
   return incomplete === "all" || (!!roomId && !!incomplete?.has(roomId));
 }
 /** Whether rooms, or the one given, are current enough to act on. (A client that isn't followed, in a test, is.) */
-export const isFresh = (client: MatrixClient, roomId?: string) => (states.get(client)?.fresh ?? true) && !isIncomplete(client, roomId);
+export const isFresh = (client: MatrixClient, roomId?: string) => (states.get(client)?.fresh ?? true) && !syncsHeld(client) && !isIncomplete(client, roomId);
 
 /** `isFresh`, kept up to date. */
 export const useFresh = (client: MatrixClient, roomId?: string) => useFreshness(client, (c) => isFresh(c, roomId));
@@ -125,7 +126,11 @@ function useFreshness(client: MatrixClient, read: (client: MatrixClient) => bool
     (onChange) => {
       if (!states.has(client)) return () => {};
       client.on(ClientEvent.Sync, onChange);
-      return () => void client.off(ClientEvent.Sync, onChange);
+      const unhold = onSyncsHeld(onChange);
+      return () => {
+        client.off(ClientEvent.Sync, onChange);
+        unhold();
+      };
     },
     () => read(client),
   );

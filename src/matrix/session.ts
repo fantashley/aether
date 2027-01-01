@@ -1,4 +1,4 @@
-import { endTurns, takeTurns } from "./keyWrites";
+import { endTurns, takeTurns, type OnSyncKeys } from "./keyWrites";
 import { deviceName } from "../native";
 import { AutoDiscovery, ClientEvent, HttpApiEvent, SyncState, createClient, type MatrixClient } from "matrix-js-sdk";
 import type { ValidatedAuthMetadata } from "matrix-js-sdk";
@@ -7,7 +7,7 @@ import { forgetPush, stopPushToSignOut } from "./push";
 import { OAuthSetupError, OAuthTokens, dropPendingSignIn, keepPasswordsHome, discoverOAuth, haltClient, revokeOAuthSession } from "./oauth";
 import { cryptoCallbacksFor } from "./verification";
 import { tokensSettled } from "./keptTokens";
-import { cryptoKeyFor, cryptoPrefix, deviceCryptoBlocked, markStoreOpened, setEncryptionUnavailable } from "./crypto";
+import { cryptoKeyFor, cryptoPrefix, deviceCryptoBlocked, hasOpenedStore, markStoreOpened, setEncryptionUnavailable } from "./crypto";
 import {
   STORAGE_KEY,
   clearSession,
@@ -21,6 +21,7 @@ import {
 import { secureBaseUrl } from "./urls";
 import { rememberVersions } from "./serverVersions";
 import { rebuildSavedRooms, savedRooms } from "./savedRooms";
+import { holdSyncs, keysSaved, nextRetryMs, syncsHeld } from "./syncHold";
 import { isLive, refuseSendsWhenStale, refuseWhenStale, trackFreshness } from "./freshness";
 
 export { loadSession, type Session } from "./storage";
@@ -150,9 +151,10 @@ function justAllowed(sessionId: string): boolean {
 /**
  * Why a client is to be started again: its rooms need fetching afresh (the
  * server refused where they left off, or part of a sync wasn't taken in),
- * the server supports something else, or encryption may start.
+ * the server supports something else, encryption may start, or its message
+ * keys couldn't be saved.
  */
-export type StartAgain = "refused" | "incomplete" | "versions" | "keys";
+export type StartAgain = "refused" | "incomplete" | "versions" | "keys" | "unsaved";
 
 /** Teardown for each running client: listeners outside the SDK. */
 const teardowns = new WeakMap<MatrixClient, () => Promise<void>>();
@@ -176,6 +178,12 @@ export class StartStopped extends Error {
     super("The client was stopped while starting.");
   }
 }
+
+/** Thrown by startClient when this device's encryption couldn't start, and there are no saved rooms to show meanwhile. */
+export class EncryptionNotStarted extends Error {}
+
+/** For a request that's never to be made. */
+const never = () => new Promise<void>(() => {});
 
 export async function startClient(
   session: Session,
@@ -208,7 +216,7 @@ export async function startClient(
         patience: saved ? PATIENCE_MS : undefined,
       }),
       () => client,
-      () => syncAfter,
+      () => (syncsHeld(client) ? never() : syncAfter),
     ),
     baseUrl: secureBaseUrl(session.baseUrl),
     accessToken: session.accessToken,
@@ -264,7 +272,22 @@ export async function startClient(
     if (document.visibilityState === "hidden" && !ended && isLive(client)) void saved?.store.save(true);
   };
   document.addEventListener("visibilitychange", onHidden);
+  // Message keys can't be saved: this client asks for nothing more, and one
+  // started in its place takes the same sync in again.
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  const hold = (reason: string) => {
+    if (ended || signal?.aborted || syncsHeld(client)) return;
+    holdSyncs(client, reason);
+    retry = setTimeout(() => onStartAgain?.("unsaved"), nextRetryMs(session.id));
+  };
+  const onSyncKeys = (err: Error | null) => {
+    if (!err) return keysSaved(session.id);
+    hold(`Aether couldn't save the keys to new messages on this device, so it has stopped fetching messages until it can. It keeps trying. (${err.message ?? err})`);
+    // The SDK goes on to save how far it got, past those keys.
+    void saved?.close();
+  };
   teardowns.set(client, async () => {
+    clearTimeout(retry);
     window.removeEventListener("storage", onStorage);
     document.removeEventListener("visibilitychange", onHidden);
     untrack();
@@ -281,12 +304,11 @@ export async function startClient(
     // Both read this device's own databases, so side by side.
     const opened = saved?.open();
     const toShow = opened?.then(async () => !!(await client.store.getSavedSyncToken())).catch(() => false);
-    await Promise.all([startCrypto(client, session, cryptoMode, fence, toShow, (settled) => {
+    await Promise.all([startCrypto(client, session, cryptoMode, fence, { onSyncKeys, onFailed: hold }, toShow, (settled) => {
         // Taking in a sync tells the server that messages with room keys in
         // it have arrived, so none is asked for until it's known whether
         // encryption is to have them. If it is, this client never asks: the
         // one started in its place does. Nor does one stopped meanwhile.
-        const never = () => new Promise<void>(() => {});
         syncAfter = settled.then((blocked) => {
           if (ended || signal?.aborted) return never();
           if (blocked !== null) return;
@@ -310,9 +332,11 @@ export async function startClient(
  * Open the device's crypto store before the first sync, when this tab owns
  * the device. A failure leaves the client running without encryption, with
  * the reason recorded: encrypted rooms then can't be read or written, and
- * nothing is ever sent unencrypted into them (RoomView checks).
+ * nothing is ever sent unencrypted into them (RoomView checks). If others may
+ * have sent this device keys, it then doesn't sync either (`onFailed`), and
+ * only shows its saved rooms.
  */
-async function startCrypto(client: MatrixClient, session: Session, mode: CryptoMode, fence: () => void, toShow?: Promise<boolean>, onLate?: (settled: Promise<string | null>) => void) {
+async function startCrypto(client: MatrixClient, session: Session, mode: CryptoMode, fence: () => void, keys: { onSyncKeys: OnSyncKeys; onFailed: (reason: string) => void }, toShow?: Promise<boolean>, onLate?: (settled: Promise<string | null>) => void) {
   if (mode !== "owned") return setEncryptionUnavailable(client, mode.without);
   if (!session.deviceId) {
     return setEncryptionUnavailable(client, "This sign-in has no device ID. Sign out and in again to use encryption.");
@@ -355,11 +379,16 @@ async function startCrypto(client: MatrixClient, session: Session, mode: CryptoM
     fence();
     if (blocked) return setEncryptionUnavailable(client, blocked);
     await client.initRustCrypto({ cryptoDatabasePrefix: cryptoPrefix(session.id), storageKey });
-    takeTurns(client);
+    takeTurns(client, keys.onSyncKeys);
     markStoreOpened(session.id);
   } catch (err) {
     if (err instanceof StartStopped) throw err;
-    setEncryptionUnavailable(client, `Encryption couldn't start: ${(err as Error).message ?? err}`);
+    fence();
+    const why = (err as Error).message ?? String(err);
+    setEncryptionUnavailable(client, `Encryption couldn't start: ${why}`);
+    if (!hasOpenedStore(session.id)) return;
+    if (!(await toShow)) throw new EncryptionNotStarted(why);
+    keys.onFailed(`Encryption couldn't start, so Aether isn't fetching new messages: it couldn't keep their keys. It keeps trying. (${why})`);
   }
 }
 

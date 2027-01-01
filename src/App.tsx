@@ -4,6 +4,7 @@ import type { MatrixClient } from "matrix-js-sdk";
 import { leaveCalls } from "./matrix/callHost";
 import { ClientContext } from "./matrix/hooks";
 import {
+  EncryptionNotStarted,
   StartStopped,
   endSessionLocally,
   loadSession,
@@ -20,11 +21,14 @@ import { Login } from "./components/Login";
 import { AdminPanel } from "./components/ServerAdmin";
 import { Shell } from "./components/Shell";
 import { SignOutHere } from "./components/SignOutHere";
+import { reload } from "./components/HeldNotice";
 
 export function App({ finishingSignIn }: { finishingSignIn: Promise<Session> | null }) {
   const [session, setSession] = useState<Session | null>(loadSession);
   const [client, setClient] = useState<MatrixClient | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
+  // Whether that was encryption: trying again then takes the page loading afresh.
+  const [loadAgain, setLoadAgain] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -71,6 +75,7 @@ export function App({ finishingSignIn }: { finishingSignIn: Promise<Session> | n
     let gone = false; // This effect's session is over here: no more UI updates from it.
     const abort = new AbortController();
     setStartError(null);
+    setLoadAgain(false);
     setElsewhere(false);
 
     // Everything that stops this tab's use of the session runs in this one
@@ -152,8 +157,8 @@ export function App({ finishingSignIn }: { finishingSignIn: Promise<Session> | n
         const done = `${id} ${why}`;
         // (Aborted without being gone: another tab has the device now.)
         if (gone || ending || abort.signal.aborted || startedAgain.current.has(done)) return false;
-        // Encryption may need it more than once: each time, the server has just said it may start.
-        if (why !== "keys") startedAgain.current.add(done);
+        // Encryption may need it more than once: each time, the server has just said it may start, or a while has passed.
+        if (why !== "keys" && why !== "unsaved") startedAgain.current.add(done);
         setAttempt((n) => n + 1);
         return true;
       });
@@ -166,6 +171,7 @@ export function App({ finishingSignIn }: { finishingSignIn: Promise<Session> | n
         (err: { errcode?: string; message?: string }) => {
           if (abort.signal.aborted || err instanceof StartStopped) return;
           if (err?.errcode === "M_UNKNOWN_TOKEN") return loggedOut();
+          setLoadAgain(err instanceof EncryptionNotStarted);
           setStartError(err?.message ?? "Couldn't start the client.");
         },
       );
@@ -235,8 +241,8 @@ export function App({ finishingSignIn }: { finishingSignIn: Promise<Session> | n
   if (!session) return <Login notice={notice} onSignedIn={(s) => (setNotice(null), setSession(s))} />;
   if (startError)
     return (
-      <Splash text={`Couldn't connect: ${startError}`}>
-        <button className="btn btn-primary btn-sm" onClick={() => setAttempt((n) => n + 1)}>
+      <Splash text={loadAgain ? `Encryption couldn't start on this device, and messages fetched without it could become unreadable here: ${startError}` : `Couldn't connect: ${startError}`}>
+        <button className="btn btn-primary btn-sm" onClick={loadAgain ? reload : () => setAttempt((n) => n + 1)}>
           Try again
         </button>
         <button className="btn btn-sm" onClick={askSignOut}>
