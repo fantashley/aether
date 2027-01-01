@@ -64,6 +64,15 @@ class AetherPlugin: Plugin, UIDocumentPickerDelegate {
     }
   }
 
+  /// Leave a folder out of the phone's backups, with all that's put in it.
+  @objc public func keepOutOfBackups(_ invoke: Invoke) throws {
+    var folder = URL(fileURLWithPath: try invoke.parseArgs(ExportArgs.self).path, isDirectory: true)
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try folder.setResourceValues(values)
+    invoke.resolve()
+  }
+
   /// Make the clock and icons over the page readable, and the system's dialogs
   /// match it, whichever way the phone is set.
   @objc public func matchTheme(_ invoke: Invoke) throws {

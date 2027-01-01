@@ -28,7 +28,7 @@ If an update changes how the app looks on the Home Screen (its icon, or how it d
 
 ## Desktop and mobile apps
 
-`src-tauri` wraps the same code as an app with [Tauri 2](https://v2.tauri.app). What an app does differently from a browser tab is in `src/native.ts`: browser sign-in comes back through the app's own address (`com.fantashley.aether:/`), links open in the browser, downloads ask where to go, and notifications are the system's. `src-tauri/plugins/aether` is what it needs of the system that Tauri's own plugins don't do safely: saving files whole or not at all, keeping iOS from crashing on a tap on an old notification, and Apple's push notifications. The app's ID, `com.fantashley.aether`, can't change once it's in a store.
+`src-tauri` wraps the same code as an app with [Tauri 2](https://v2.tauri.app). What an app does differently from a browser tab is in `src/native.ts`: browser sign-in comes back through the app's own address (`com.fantashley.aether:/`), links open in the browser, downloads ask where to go, and notifications are the system's. `src-tauri/plugins/aether` is what it needs of the system that Tauri's own plugins don't do safely: saving files whole or not at all, having a renewed sign-in on disk before it's used, keeping iOS from crashing on a tap on an old notification, and Apple's push notifications. The app's ID, `com.fantashley.aether`, can't change once it's in a store.
 
 All of them need the latest stable [Rust](https://rustup.rs) (`rustup update stable`).
 

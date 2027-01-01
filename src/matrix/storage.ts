@@ -1,3 +1,4 @@
+import { forgetTokens, keptTokens } from "./keptTokens";
 import { secureBaseUrl, secureUrl } from "./urls";
 
 export const STORAGE_KEY = "aether.session";
@@ -26,6 +27,8 @@ export interface OAuthGrant {
   refreshToken?: string;
   /** When the access token expires, in ms since the epoch, if the issuer said. */
   expiresAt?: number;
+  /** When the tokens were last refreshed, in ms since the epoch, which says which copy is the latest (keptTokens.ts). */
+  refreshedAt?: number;
   tokenEndpoint: string;
   revocationEndpoint: string;
   /** The issuer's account management page, if it has one. */
@@ -89,6 +92,7 @@ function parseGrant(v: unknown): OAuthGrant | undefined {
     clientId,
     refreshToken: str(g.refreshToken),
     expiresAt: typeof g.expiresAt === "number" ? g.expiresAt : undefined,
+    refreshedAt: typeof g.refreshedAt === "number" ? g.refreshedAt : undefined,
     tokenEndpoint,
     revocationEndpoint,
     accountUrl: accountUrl && accountUrl.startsWith("https://") ? accountUrl : undefined,
@@ -129,12 +133,29 @@ export function loadSession(): Session | null {
   return session;
 }
 
+/**
+ * In the app, before the session is first read: take the latest tokens from
+ * its own file, if the web view was closed before it had saved them too.
+ */
+export async function recoverTokens(): Promise<void> {
+  const kept = await keptTokens();
+  if (!kept) return;
+  await withSessionLock(() => {
+    const stored = readSession();
+    if (stored?.id !== kept.sessionId || !stored.oauth) return forgetTokens(kept.sessionId);
+    if (kept.refreshedAt <= (stored.oauth.refreshedAt ?? 0)) return;
+    const { accessToken, refreshToken, expiresAt, refreshedAt } = kept;
+    saveSession({ ...stored, accessToken, oauth: { ...stored.oauth, refreshToken, expiresAt, refreshedAt } });
+  });
+}
+
 export function saveSession(session: Session) {
   // A different session saved over this one retires its device (see below).
   const current = readSession();
   if (current && current.id !== session.id) {
     markRetired(current.id);
     localStorage.removeItem(VERSIONS_KEY);
+    forgetTokens(current.id);
   }
   const stub = retiredStub();
   if (stub) tryMarkRetired(stub);
@@ -162,6 +183,7 @@ export function clearSession(id?: string) {
  * only the id (no tokens, no key); failing that, it is removed outright.
  */
 export function retireAndForget(sessionId: string) {
+  forgetTokens(sessionId);
   localStorage.removeItem(VERSIONS_KEY);
   if (tryMarkRetired(sessionId)) return void localStorage.removeItem(STORAGE_KEY);
   try {

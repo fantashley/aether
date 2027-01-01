@@ -36,6 +36,32 @@ Denies the clear_pushed command without any pre-configured scope.
 <tr>
 <td>
 
+`aether:allow-forget-tokens`
+
+</td>
+<td>
+
+Enables the forget_tokens command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aether:deny-forget-tokens`
+
+</td>
+<td>
+
+Denies the forget_tokens command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `aether:allow-haptic`
 
 </td>
@@ -55,6 +81,58 @@ Enables the haptic command without any pre-configured scope.
 <td>
 
 Denies the haptic command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aether:allow-keep-tokens`
+
+</td>
+<td>
+
+Enables the keep_tokens command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aether:deny-keep-tokens`
+
+</td>
+<td>
+
+Denies the keep_tokens command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aether:allow-kept-tokens`
+
+</td>
+<td>
+
+Enables the kept_tokens command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aether:deny-kept-tokens`
+
+</td>
+<td>
+
+Denies the kept_tokens command without any pre-configured scope.
 
 </td>
 </tr>

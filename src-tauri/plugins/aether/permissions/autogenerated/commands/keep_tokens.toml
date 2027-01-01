@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-keep-tokens"
+description = "Enables the keep_tokens command without any pre-configured scope."
+commands.allow = ["keep_tokens"]
+
+[[permission]]
+identifier = "deny-keep-tokens"
+description = "Denies the keep_tokens command without any pre-configured scope."
+commands.deny = ["keep_tokens"]
