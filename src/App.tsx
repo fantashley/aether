@@ -241,7 +241,7 @@ export function App({ finishingSignIn }: { finishingSignIn: Promise<Session> | n
   if (!session) return <Login notice={notice} onSignedIn={(s) => (setNotice(null), setSession(s))} />;
   if (startError)
     return (
-      <Splash text={loadAgain ? `Encryption couldn't start on this device, and messages fetched without it could become unreadable here: ${startError}` : `Couldn't connect: ${startError}`}>
+      <Splash text={loadAgain ? `Aether hasn't fetched your messages, as it couldn't keep their keys. ${startError}` : `Couldn't connect: ${startError}`}>
         <button className="btn btn-primary btn-sm" onClick={loadAgain ? reload : () => setAttempt((n) => n + 1)}>
           Try again
         </button>

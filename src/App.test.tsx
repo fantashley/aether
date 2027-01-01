@@ -289,7 +289,7 @@ describe("App when message keys can't be kept", () => {
     render(<App finishingSignIn={null} />);
     await tick();
     const { EncryptionNotStarted } = await import("./matrix/session");
-    await act(async () => h.start!.reject(new EncryptionNotStarted("no database")));
+    await act(async () => h.start!.reject(new EncryptionNotStarted("Encryption couldn't start: no database")));
     expect(screen.getByText(/Encryption couldn't start.*no database/)).toBeTruthy();
     expect(screen.queryByText(/Couldn't connect/)).toBeNull();
     expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();

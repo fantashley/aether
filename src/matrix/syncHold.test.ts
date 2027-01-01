@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MatrixClient, MemoryStore } from "matrix-js-sdk";
+import type { CryptoMode } from "./session";
 import type { Session } from "./storage";
 
 // A real client and the SDK's own sync, against a made-up homeserver.
@@ -18,7 +19,9 @@ const session: Session = { id: "s1", baseUrl: "https://hs.example", userId: "@me
 /** Where each sync asked to go on from. */
 let asked: (string | null)[];
 /** Why saving a sync's keys fails, if it does. */
-let broken: Error | null;
+let broken: Error | string | null;
+/** Whether it throws at once, rather than returning a promise that fails. */
+let atOnce: boolean;
 let clients: MatrixClient[];
 const again = vi.fn((_why: string) => true);
 
@@ -29,8 +32,8 @@ function withSavedRooms() {
   store.getSavedSync = async () => ({ nextBatch: "saved", roomsData: { join: {}, invite: {}, leave: {}, knock: {} }, accountData: [] }) as never;
   h.store = store;
 }
-const start = async () => {
-  const c = await startClient(session, () => {}, "owned", undefined, again);
+const start = async (mode: CryptoMode = "owned", signal?: AbortSignal) => {
+  const c = await startClient(session, () => {}, mode, signal, again);
   clients.push(c);
   return c;
 };
@@ -41,6 +44,7 @@ let init: ReturnType<typeof spy>;
 beforeEach(() => {
   asked = [];
   broken = null;
+  atOnce = false;
   clients = [];
   h.store = null;
   h.closed = 0;
@@ -52,7 +56,10 @@ beforeEach(() => {
     await real.call(this, { useIndexedDB: false });
     const machine = (this.getCrypto() as unknown as { olmMachine: { receiveSyncChanges: (...a: unknown[]) => Promise<unknown> } }).olmMachine;
     const save = machine.receiveSyncChanges;
-    machine.receiveSyncChanges = (...args) => (broken ? Promise.reject(broken) : save.apply(machine, args));
+    machine.receiveSyncChanges = (...args) => {
+      if (broken !== null && atOnce) throw broken;
+      return broken !== null ? Promise.reject(broken) : save.apply(machine, args);
+    };
   });
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, opts?: RequestInit) => {
     const url = new URL(String(input));
@@ -165,4 +172,66 @@ it("syncs without encryption on a device where it has never run: nobody has keys
   await vi.waitFor(() => expect(asked.length).toBe(4));
   expect(syncsHeld(c)).toBeNull();
   expect(encryptionUnavailable(c)).toContain("no databases here");
+});
+
+it("holds them however the failure comes: thrown at once, or not even an error", async () => {
+  for (const [what, now] of [[new Error("no"), true], ["", true], ["", false]] as const) {
+    withSavedRooms();
+    asked = [];
+    [broken, atOnce] = [what, now];
+    const c = await start();
+    await vi.waitFor(() => expect(syncsHeld(c)).not.toBeNull());
+    await settle();
+    expect(asked).toEqual(["saved"]);
+  }
+});
+
+it("holds them while the client is being stopped too, without starting again", async () => {
+  withSavedRooms();
+  broken = new Error("no");
+  const stopping = new AbortController();
+  const timer = vi.spyOn(globalThis, "setTimeout");
+  init.mockImplementationOnce(async function (this: MatrixClient) {
+    await real.call(this, { useIndexedDB: false });
+    const machine = (this.getCrypto() as unknown as { olmMachine: { receiveSyncChanges: () => Promise<unknown> } }).olmMachine;
+    machine.receiveSyncChanges = async () => {
+      stopping.abort(); // As App does first, before it leaves calls and stops the client.
+      throw broken;
+    };
+  });
+  const c = await start("owned", stopping.signal);
+  await vi.waitFor(() => expect(syncsHeld(c)).not.toBeNull());
+  await settle();
+  expect(asked).toEqual(["saved"]);
+  expect(timer.mock.calls.filter(([fn]) => String(fn).includes("unsaved"))).toEqual([]);
+  timer.mockRestore();
+});
+
+it("doesn't sync where encryption has run but this browser no longer lets it", async () => {
+  markStoreOpened("s1");
+  await expect(start({ without: "No Web Locks." })).rejects.toBeInstanceOf(EncryptionNotStarted);
+  await settle();
+  expect(asked).toEqual([]);
+});
+
+it("publishes no keys if it can't be noted that encryption has run", async () => {
+  localStorage.setItem("aether.session", JSON.stringify({ ...session, cryptoKey: btoa("k".repeat(32)) }));
+  const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("full", "QuotaExceededError");
+  });
+  // Nothing can be written: it doesn't run at all.
+  const c = await start();
+  expect(c.getCrypto()).toBeUndefined();
+  expect(init).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(asked.length).toBe(4)); // As on any device where it hasn't run.
+  // Nor only the mark itself: it has run, so it mustn't sync.
+  await stopClient(c);
+  asked = [];
+  set.mockImplementation((_key, value) => {
+    if (value === "1") throw new DOMException("full", "QuotaExceededError");
+  });
+  await expect(start()).rejects.toBeInstanceOf(EncryptionNotStarted);
+  await settle();
+  expect(asked).toEqual([]);
+  set.mockRestore();
 });

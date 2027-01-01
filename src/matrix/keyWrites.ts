@@ -38,17 +38,19 @@ export function takeTurns(client: MatrixClient, onSyncKeys?: OnSyncKeys): void {
     const write = machine[name];
     if (typeof write !== "function") continue;
     machine[name] = (...args) => {
-      const mine = t.last.then(() => {
+      const mine = t.last.then(async () => {
         if (t.stopped) throw new KeysClosed();
-        const run = write.apply(machine, args);
-        if (!onSyncKeys || !name.startsWith("receiveSyncChanges")) return run;
-        return run.then(
-          (done) => (onSyncKeys(null), done),
-          (err: Error) => {
-            onSyncKeys(err);
-            throw err;
-          },
-        );
+        if (!onSyncKeys || !name.startsWith("receiveSyncChanges")) return write.apply(machine, args);
+        let done: unknown;
+        try {
+          done = await write.apply(machine, args);
+        } catch (err) {
+          // The library may throw anything, or before it returns a promise.
+          onSyncKeys(err instanceof Error ? err : new Error(String(err)));
+          throw err;
+        }
+        onSyncKeys(null);
+        return done;
       });
       t.last = mine.catch(() => {});
       return mine;

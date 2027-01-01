@@ -7,7 +7,7 @@ import { forgetPush, stopPushToSignOut } from "./push";
 import { OAuthSetupError, OAuthTokens, dropPendingSignIn, keepPasswordsHome, discoverOAuth, haltClient, revokeOAuthSession } from "./oauth";
 import { cryptoCallbacksFor } from "./verification";
 import { tokensSettled } from "./keptTokens";
-import { cryptoKeyFor, cryptoPrefix, deviceCryptoBlocked, hasOpenedStore, markStoreOpened, setEncryptionUnavailable } from "./crypto";
+import { cryptoKeyFor, cryptoPrefix, deviceCryptoBlocked, hasOpenedStore, markStoreOpened, prepareStoreMark, setEncryptionUnavailable } from "./crypto";
 import {
   STORAGE_KEY,
   clearSession,
@@ -276,13 +276,15 @@ export async function startClient(
   // started in its place takes the same sync in again.
   let retry: ReturnType<typeof setTimeout> | undefined;
   const hold = (reason: string) => {
-    if (ended || signal?.aborted || syncsHeld(client)) return;
+    if (syncsHeld(client)) return;
+    // Also while it's being stopped: the SDK syncs until that's done.
     holdSyncs(client, reason);
+    if (ended || signal?.aborted) return;
     retry = setTimeout(() => onStartAgain?.("unsaved"), nextRetryMs(session.id));
   };
   const onSyncKeys = (err: Error | null) => {
     if (!err) return keysSaved(session.id);
-    hold(`Aether couldn't save the keys to new messages on this device, so it has stopped fetching messages until it can. It keeps trying. (${err.message ?? err})`);
+    hold(`Aether couldn't save the keys to new messages on this device, so it has stopped fetching messages until it can. It keeps trying. (${err.message})`);
     // The SDK goes on to save how far it got, past those keys.
     void saved?.close();
   };
@@ -337,7 +339,14 @@ export async function startClient(
  * only shows its saved rooms.
  */
 async function startCrypto(client: MatrixClient, session: Session, mode: CryptoMode, fence: () => void, keys: { onSyncKeys: OnSyncKeys; onFailed: (reason: string) => void }, toShow?: Promise<boolean>, onLate?: (settled: Promise<string | null>) => void) {
-  if (mode !== "owned") return setEncryptionUnavailable(client, mode.without);
+  // Encryption isn't starting, for `why`. No sync either, then, if others may have sent this device keys.
+  const without = async (why: string) => {
+    setEncryptionUnavailable(client, why);
+    if (!hasOpenedStore(session.id)) return;
+    if (!(await toShow)) throw new EncryptionNotStarted(why);
+    keys.onFailed(`Aether isn't fetching new messages, as it couldn't keep their keys. It keeps trying. ${why}`);
+  };
+  if (mode !== "owned") return without(mode.without);
   if (!session.deviceId) {
     return setEncryptionUnavailable(client, "This sign-in has no device ID. Sign out and in again to use encryption.");
   }
@@ -377,18 +386,21 @@ async function startCrypto(client: MatrixClient, session: Session, mode: CryptoM
       return setEncryptionUnavailable(client, "Aether is still checking this device's encryption keys with the server.");
     }
     fence();
+    // Blocked: what could open keys sent to this device isn't here, and never will be, so syncing loses none.
     if (blocked) return setEncryptionUnavailable(client, blocked);
+    prepareStoreMark(session.id);
     await client.initRustCrypto({ cryptoDatabasePrefix: cryptoPrefix(session.id), storageKey });
     takeTurns(client, keys.onSyncKeys);
-    markStoreOpened(session.id);
+    try {
+      markStoreOpened(session.id);
+    } catch (err) {
+      // It's running, but a later start couldn't tell that it had: it mustn't sync and publish its keys.
+      throw new EncryptionNotStarted((err as Error).message);
+    }
   } catch (err) {
-    if (err instanceof StartStopped) throw err;
+    if (err instanceof StartStopped || err instanceof EncryptionNotStarted) throw err;
     fence();
-    const why = (err as Error).message ?? String(err);
-    setEncryptionUnavailable(client, `Encryption couldn't start: ${why}`);
-    if (!hasOpenedStore(session.id)) return;
-    if (!(await toShow)) throw new EncryptionNotStarted(why);
-    keys.onFailed(`Encryption couldn't start, so Aether isn't fetching new messages: it couldn't keep their keys. It keeps trying. (${why})`);
+    await without(`Encryption couldn't start: ${(err as Error).message ?? err}`);
   }
 }
 
@@ -436,6 +448,15 @@ export async function signOut(client: MatrixClient | null, session: Session): Pr
       await revokeOAuthSession(session); // Clears the saved session too, under the same lock.
     } else if (client) {
       await client.logout(true);
+    } else {
+      // None could start here, but the server still has the session.
+      await createClient({
+        baseUrl: secureBaseUrl(session.baseUrl),
+        accessToken: session.accessToken,
+        userId: session.userId,
+        deviceId: session.deviceId,
+        localTimeoutMs: 10_000,
+      }).logout(true);
     }
   } finally {
     await endSessionLocally(client, session.id);

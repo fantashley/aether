@@ -93,6 +93,7 @@ export function Shell({ onSignOut, oauth }: { onSignOut(): void; oauth?: { accou
     <CallsProvider calls={call.calls}>
     <div className="frame">
       {/* Above both panes, so it shows on narrow screens whichever pane is open. */}
+      <HeldNotice client={client} />
       <SecurityBanner client={client} />
       <CallStrip state={call} />
       <Tooltips />
@@ -114,7 +115,7 @@ export function Shell({ onSignOut, oauth }: { onSignOut(): void; oauth?: { accou
       />
       <SidebarResizer width={sidebarWidth} max={sidebarMax} onResize={setSidebarWidth} />
       <main className="stage" {...swipe.handlers} style={swipe.style} inert={call.shown}>
-        {held ? <HeldNotice client={client} /> : <ConnectionNotice sync={sync} live={live} />}
+        {!held && <ConnectionNotice sync={sync} live={live} />}
         {room ? (
           <NavigateContext.Provider value={navigate}>
             <RoomView

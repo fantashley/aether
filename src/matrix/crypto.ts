@@ -175,6 +175,16 @@ export const keysElsewhere = (sessionId: string) => localStorage.getItem(BLOCKED
 const KEYS_ELSEWHERE =
   "This device's encryption keys aren't in this browser (it was signed in by another app, or its data was cleared). Sign out and in again to use encryption here.";
 
+/**
+ * Make sure that encryption running here can be noted, before it runs: once
+ * it has, and its keys are published, a later start must be able to tell
+ * (session.ts startCrypto). Throws if nothing can be written.
+ */
+export function prepareStoreMark(sessionId: string) {
+  // As long as the mark itself, so that one fits in its place.
+  if (!hasOpenedStore(sessionId)) localStorage.setItem(STORE_MARK + sessionId, "0");
+}
+
 export function markStoreOpened(sessionId: string) {
   localStorage.setItem(STORE_MARK + sessionId, "1");
 }
