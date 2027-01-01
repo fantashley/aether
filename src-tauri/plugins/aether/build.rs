@@ -10,6 +10,9 @@ fn main() {
         "pushed",
         "clear_pushed",
         "save_room_names",
+        "keep_tokens",
+        "kept_tokens",
+        "forget_tokens",
     ])
     .android_path("android")
     .ios_path("ios")

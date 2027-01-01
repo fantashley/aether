@@ -32,10 +32,14 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             stop_push,
             pushed,
             clear_pushed,
-            save_room_names
+            save_room_names,
+            keep_tokens,
+            kept_tokens,
+            forget_tokens
         ])
         .setup(|app, _api| {
             app.manage(Saving::default());
+            app.manage(Tokens::default());
             #[cfg(target_os = "ios")]
             app.manage(Phone(_api.register_ios_plugin(init_plugin_aether)?));
             #[cfg(target_os = "android")]
@@ -142,9 +146,8 @@ async fn save<R: Runtime>(
 }
 
 /// Write a file beside `path`, then put it in its place in one step. What
-/// Aether saves was private (recovery keys, decrypted files), so from the
+/// Aether saves was private (recovery keys, decrypted files, tokens), so from the
 /// start only its owner can read it, whoever could read a file it replaces.
-#[cfg(any(desktop, test))]
 fn write_whole(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     // Through a link, so that it's what it leads to that is replaced.
@@ -273,6 +276,96 @@ async fn save_room_names<R: Runtime>(
 ) -> Result<(), String> {
     let args = serde_json::json!({ "turn": turn, "order": order, "tag": tag, "names": names });
     ask_phone(webview, "saveRoomNames", args).await
+}
+
+/// The session's latest tokens, in a folder of their own: see src/matrix/keptTokens.ts.
+/// One thing is done with them at a time.
+#[derive(Default)]
+struct Tokens(Mutex<()>);
+
+const TOKENS: &str = "tokens.json";
+
+/// In the app's own folder, as the web view's storage is.
+fn tokens_folder<R: Runtime>(webview: &Webview<R>) -> Result<std::path::PathBuf, String> {
+    let folder = webview.path().app_local_data_dir();
+    Ok(folder.map_err(|err| err.to_string())?.join("tokens"))
+}
+
+/// Delete what's beside the file: a newer one that was being written when the app was closed.
+fn sweep(folder: &std::path::Path) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        if entry.file_name() != TOKENS {
+            std::fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+fn read_tokens(folder: &std::path::Path) -> std::io::Result<Option<String>> {
+    let missing = |err: &std::io::Error| err.kind() == std::io::ErrorKind::NotFound;
+    match sweep(folder).and_then(|()| std::fs::read_to_string(folder.join(TOKENS))) {
+        Ok(tokens) => Ok(Some(tokens)),
+        Err(err) if missing(&err) => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
+/// Delete the tokens, unless they can be read and are another session's.
+fn delete_tokens(folder: &std::path::Path, session: &str) -> std::io::Result<()> {
+    let kept = read_tokens(folder).ok().flatten();
+    let kept = kept.and_then(|kept| serde_json::from_str::<serde_json::Value>(&kept).ok());
+    if kept.is_some_and(|kept| kept["sessionId"] != session) {
+        return Ok(());
+    }
+    match std::fs::remove_dir_all(folder) {
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err),
+        _ => Ok(()),
+    }
+}
+
+/// Keep the session's latest tokens. Once this is done, they're on disk.
+#[tauri::command]
+async fn keep_tokens<R: Runtime>(
+    webview: Webview<R>,
+    one: State<'_, Tokens>,
+    tokens: String,
+) -> Result<(), String> {
+    let _one_at_a_time = one.0.lock().await;
+    let folder = tokens_folder(&webview)?;
+    std::fs::create_dir_all(&folder).map_err(|err| err.to_string())?;
+    // Before there's anything in it. Android's rules for backups leave it out already.
+    #[cfg(target_os = "ios")]
+    ask_phone::<R, ()>(
+        webview,
+        "keepOutOfBackups",
+        serde_json::json!({ "path": folder }),
+    )
+    .await?;
+    sweep(&folder)
+        .and_then(|()| write_whole(&folder.join(TOKENS), tokens.as_bytes()))
+        .map_err(|err| err.to_string())
+}
+
+/// The tokens kept last, if there are any.
+#[tauri::command]
+async fn kept_tokens<R: Runtime>(
+    webview: Webview<R>,
+    one: State<'_, Tokens>,
+) -> Result<Option<String>, String> {
+    let _one_at_a_time = one.0.lock().await;
+    read_tokens(&tokens_folder(&webview)?).map_err(|err| err.to_string())
+}
+
+/// Delete this session's tokens, as it's over.
+#[tauri::command]
+async fn forget_tokens<R: Runtime>(
+    webview: Webview<R>,
+    one: State<'_, Tokens>,
+    session_id: String,
+) -> Result<(), String> {
+    let _one_at_a_time = one.0.lock().await;
+    delete_tokens(&tokens_folder(&webview)?, &session_id).map_err(|err| err.to_string())
 }
 
 /// Tell a phone how the page looks, for what the system draws over it.
@@ -408,5 +501,30 @@ mod tests {
         assert!(write_whole(&path, b"new").is_err());
         assert_eq!(std::fs::read(path.join("inside")).unwrap(), b"kept");
         assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn tokens_go_with_their_session_and_nothing_is_left() {
+        let app = tempfile::tempdir().unwrap();
+        let folder = app.path().join("tokens");
+        assert_eq!(read_tokens(&folder).unwrap(), None);
+        delete_tokens(&folder, "s1").unwrap();
+
+        std::fs::create_dir(&folder).unwrap();
+        write_whole(&folder.join(TOKENS), br#"{"sessionId":"s1"}"#).unwrap();
+        std::fs::write(folder.join(".aether-cut-short"), b"newer").unwrap();
+        delete_tokens(&folder, "s2").unwrap();
+        let kept = read_tokens(&folder).unwrap();
+        assert_eq!(kept.as_deref(), Some(r#"{"sessionId":"s1"}"#));
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+
+        std::fs::write(folder.join(".aether-cut-short"), b"newer").unwrap();
+        delete_tokens(&folder, "s1").unwrap();
+        assert!(!folder.exists());
+
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join(TOKENS), b"no sense").unwrap();
+        delete_tokens(&folder, "s1").unwrap();
+        assert!(!folder.exists());
     }
 }

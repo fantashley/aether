@@ -22,25 +22,32 @@ import { captureAdminCallback, finishAdminAccess } from "./matrix/adminAccess";
 import { answersSignIn, captureOAuthCallback, completeOAuthSignIn } from "./matrix/oauth";
 import { purgeRetiredCryptoStores } from "./matrix/crypto";
 import { fitToKeyboard } from "./keyboard";
-import { setUpNative } from "./native";
+import { isNative, setUpNative } from "./native";
+import { recoverTokens } from "./matrix/storage";
 
-setUpNative(answersSignIn);
-// Returning from browser sign-in: take the result out of the URL and finish
-// it exactly once, outside React (Strict Mode runs effects twice, and the
-// code can only be exchanged once).
-const callback = captureOAuthCallback();
-const adminCallback = captureAdminCallback();
-// Finish deleting crypto stores of devices signed out earlier (see crypto.ts).
-void purgeRetiredCryptoStores();
-const finishingSignIn = callback ? completeOAuthSignIn(callback) : null;
-if (adminCallback) void finishAdminAccess(adminCallback);
-// The room header stays on screen while the phone keyboard is open.
-fitToKeyboard();
+function start() {
+  setUpNative(answersSignIn);
+  // Returning from browser sign-in: take the result out of the URL and finish
+  // it exactly once, outside React (Strict Mode runs effects twice, and the
+  // code can only be exchanged once).
+  const callback = captureOAuthCallback();
+  const adminCallback = captureAdminCallback();
+  // Finish deleting crypto stores of devices signed out earlier (see crypto.ts).
+  void purgeRetiredCryptoStores();
+  const finishingSignIn = callback ? completeOAuthSignIn(callback) : null;
+  if (adminCallback) void finishAdminAccess(adminCallback);
+  // The room header stays on screen while the phone keyboard is open.
+  fitToKeyboard();
 
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <AppearanceProvider>
-      <App finishingSignIn={finishingSignIn} />
-    </AppearanceProvider>
-  </StrictMode>,
-);
+  createRoot(document.getElementById("root")!).render(
+    <StrictMode>
+      <AppearanceProvider>
+        <App finishingSignIn={finishingSignIn} />
+      </AppearanceProvider>
+    </StrictMode>,
+  );
+}
+
+// The session is read as all of this starts, so its latest tokens have to be there first.
+if (isNative) void recoverTokens().catch(() => {}).then(start);
+else start();

@@ -307,6 +307,18 @@
           "markdownDescription": "Denies the clear_pushed command without any pre-configured scope."
         },
         {
+          "description": "Enables the forget_tokens command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-forget-tokens",
+          "markdownDescription": "Enables the forget_tokens command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the forget_tokens command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-forget-tokens",
+          "markdownDescription": "Denies the forget_tokens command without any pre-configured scope."
+        },
+        {
           "description": "Enables the haptic command without any pre-configured scope.",
           "type": "string",
           "const": "allow-haptic",
@@ -317,6 +329,30 @@
           "type": "string",
           "const": "deny-haptic",
           "markdownDescription": "Denies the haptic command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the keep_tokens command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-keep-tokens",
+          "markdownDescription": "Enables the keep_tokens command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the keep_tokens command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-keep-tokens",
+          "markdownDescription": "Denies the keep_tokens command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the kept_tokens command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-kept-tokens",
+          "markdownDescription": "Enables the kept_tokens command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the kept_tokens command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-kept-tokens",
+          "markdownDescription": "Denies the kept_tokens command without any pre-configured scope."
         },
         {
           "description": "Enables the match_theme command without any pre-configured scope.",

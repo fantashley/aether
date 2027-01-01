@@ -6,6 +6,7 @@ import { disposeMedia } from "./media";
 import { forgetPush, stopPushToSignOut } from "./push";
 import { OAuthSetupError, OAuthTokens, dropPendingSignIn, keepPasswordsHome, discoverOAuth, haltClient, revokeOAuthSession } from "./oauth";
 import { cryptoCallbacksFor } from "./verification";
+import { tokensSettled } from "./keptTokens";
 import { cryptoKeyFor, cryptoPrefix, deviceCryptoBlocked, markStoreOpened, setEncryptionUnavailable } from "./crypto";
 import {
   STORAGE_KEY,
@@ -386,7 +387,10 @@ export async function endSessionLocally(client: MatrixClient | null, sessionId: 
   await forgetPush();
   // Clearing marks the device retired; its store is deleted by the tab that
   // owns it (App), or at a later start.
-  await withSessionLock(() => clearSession(sessionId));
+  await withSessionLock(async () => {
+    clearSession(sessionId);
+    await tokensSettled();
+  });
 }
 
 /**

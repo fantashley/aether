@@ -20,6 +20,7 @@ import {
   MatrixError,
   type MatrixClient,
 } from "matrix-js-sdk";
+import { keepTokens, tokensSettled } from "./keptTokens";
 import {
   clearSession,
   randomId,
@@ -707,8 +708,12 @@ export class OAuthTokens {
           // Keep the old refresh token if the issuer didn't rotate it.
           refreshToken: typeof tokens.refresh_token === "string" ? tokens.refresh_token : stored.oauth.refreshToken,
           expiresAt: typeof tokens.expires_in === "number" ? Date.now() + tokens.expires_in * 1000 : undefined,
+          // Later than the ones before, also if the clock was put back.
+          refreshedAt: Math.max(Date.now(), (stored.oauth.refreshedAt ?? 0) + 1),
         },
       };
+      const { refreshToken, expiresAt, refreshedAt } = next.oauth!;
+      await keepTokens({ sessionId: next.id, accessToken: next.accessToken, refreshToken, expiresAt, refreshedAt: refreshedAt! });
       try {
         saveSession(next);
       } catch {
@@ -720,6 +725,7 @@ export class OAuthTokens {
         } catch {
           // Nothing more we can do.
         }
+        await tokensSettled();
         this.end();
         return refused();
       }
@@ -750,6 +756,7 @@ export async function revokeOAuthSession(session: Session): Promise<void> {
       // Ignore: the session is cleared either way.
     } finally {
       clearSession(session.id);
+      await tokensSettled();
     }
   });
 }
