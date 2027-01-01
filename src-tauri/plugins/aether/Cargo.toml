@@ -3,7 +3,7 @@ name = "tauri-plugin-aether"
 version = "0.0.0"
 description = "What Aether needs of the system that Tauri's own plugins don't do safely"
 edition = "2024"
-rust-version = "1.101"
+rust-version = "1.100"
 publish = false
 links = "tauri-plugin-aether"
 
