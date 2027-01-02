@@ -121,11 +121,14 @@ async function main() {
     await run("git", ["-C", ROOT, "archive", "--output", source, commit]);
     await run("tar", ["-xf", source]);
     await run("npm", ["ci"]);
+    // Before the build, which takes minutes.
+    await run("npm", ["run", "crypto:check", "--", "--latest"]);
     await run(
       "npm",
       ["run", "tauri", "--", "ios", "build", "--export-method", "app-store-connect", "--config", JSON.stringify({ bundle: { iOS: { bundleVersion: build } } })],
       { AETHER_BUILD: build },
     );
+    await run("npm", ["run", "crypto:check", "--", "--built"]);
     const ipa = join(COPY, BUILT, "arm64/Aether.ipa");
     mkdirSync(dirname(IPA), { recursive: true });
     copyFileSync(ipa, IPA);

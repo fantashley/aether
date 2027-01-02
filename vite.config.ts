@@ -17,6 +17,8 @@ export default defineConfig({
     // Which build of that version: the commit on the website (flake.nix), a number in TestFlight (scripts/testflight.ts).
     __APP_BUILD__: JSON.stringify(process.env.AETHER_BUILD ?? ""),
   },
+  // The iPhone's crypto package is upstream's, with a way to keep the keys in the app's file. matrix-js-sdk gets it too.
+  resolve: { alias: process.env.TAURI_ENV_PLATFORM === "ios" ? { "@matrix-org/matrix-sdk-crypto-wasm": "@fantashley/matrix-sdk-crypto-wasm-bridged" } : {} },
   server: { port: 5173, strictPort: true, host, watch: { ignored: ["**/src-tauri/**"] } },
   test: {
     environment: "jsdom",
