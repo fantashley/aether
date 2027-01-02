@@ -5,7 +5,7 @@
 //   npm run crypto:check -- --latest       and was built from the source that's here
 //   npm run crypto:check -- --built=ios    and is the only one in the build in dist
 //   npm run crypto:check -- --built=web    or that build has only upstream's
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -65,7 +65,8 @@ function main() {
   console.log("The crypto packages are in order.");
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// By its real path: started through a link, it would otherwise check nothing, and seem to pass.
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   try {
     main();
   } catch (err) {

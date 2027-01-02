@@ -20,7 +20,7 @@ cargo build -p suite --example serve && node --test test.mjs
 The "Crypto package" workflow does the same. On main it also publishes the package as a release, `crypto-wasm-<version>-aether.<revision>`, with an attestation of where it was built:
 
 ```sh
-gh attestation verify <package>.tgz --repo fantashley/aether --signer-workflow fantashley/aether/.github/workflows/crypto-wasm.yml
+gh attestation verify <package>.tgz --repo fantashley/aether --source-ref refs/heads/main --signer-workflow fantashley/aether/.github/workflows/crypto-wasm.yml
 ```
 
 ## Changing it
