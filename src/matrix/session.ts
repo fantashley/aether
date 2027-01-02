@@ -452,8 +452,11 @@ async function startOnFile(client: MatrixClient, session: Session, deviceId: str
       if (err.why !== "MISSING") throw err;
       // It's new, or was closed before it had made any; or they're lost.
       fence();
-      const lost = await deviceHasKeys(client, session.userId, deviceId).catch((err: { errcode?: string }) => {
-        if (err.errcode === "M_UNRECOGNIZED") return null;
+      const lost = await deviceHasKeys(client, session.userId, deviceId).catch(async (err: { errcode?: string }) => {
+        // That it has no encryption now doesn't say that it never had any keys
+        // of this device's, nor that none are on their way to it.
+        const never = !(await hasAppKeys(session.id)) && !(await encryptionHasRun(session.id));
+        if (err.errcode === "M_UNRECOGNIZED" && never) return null;
         throw err;
       });
       fence();
@@ -464,6 +467,9 @@ async function startOnFile(client: MatrixClient, session: Session, deviceId: str
     fence();
     // There are no keys, here or there, and nobody can send any.
     if (!file) return setEncryptionUnavailable(client, "This homeserver doesn't support encryption.");
+    // Before it can publish any keys: see above.
+    await markStoreOpened(session.id);
+    fence();
     const prefix = cryptoPrefix(session.id);
     await startOn(file, prefix, () => client.initRustCrypto({ cryptoDatabasePrefix: prefix, storageKey: new Uint8Array(32) }));
     fence();

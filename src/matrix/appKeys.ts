@@ -119,7 +119,8 @@ export class AppKeys {
     }
     if (signal?.aborted) {
       // The SDK gave up waiting. Nobody takes this one in, unless it has asked again since.
-      if (sync === this.#syncs && !this.lost) await this.#end().catch((err) => void this.lose(err));
+      if (this.lost) this.#abandon();
+      else if (sync === this.#syncs) await this.#end().catch((err) => void this.lose(err));
       throw new DOMException("Aborted", "AbortError");
     }
     if (this.lost) {

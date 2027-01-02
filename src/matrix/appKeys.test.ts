@@ -348,6 +348,23 @@ it("syncs without encryption where the homeserver has none", async () => {
   expect(hasFile).toBe(false);
 });
 
+it.each<[string, () => void]>([
+  ["a file without its key", () => ((hasFile = true), (app.open_keys = () => Promise.reject("MISSING: no key")))],
+  ["had a file that's gone", () => (hasFile = false)],
+  ["maybe a file", () => ((app.open_keys = () => Promise.reject("MISSING: none")), (app.has_keys = () => Promise.reject("LATER: locked")))],
+])("doesn't take that for a device that never had keys, where there's %s", async (what, lose) => {
+  if (what.startsWith("had")) await start();
+  await settle();
+  const real = fetch;
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => (String(input).includes("/keys/query") ? new Response('{"errcode":"M_UNRECOGNIZED"}', { status: 404, headers: { "Content-Type": "application/json" } }) : real(input, init)));
+  lose();
+  h.log = [];
+  const c = await start();
+  await settle();
+  expect(syncs()).toEqual([]);
+  expect(syncsHeld(c)).not.toBeNull();
+});
+
 it("deletes a file whose session an earlier version forgot, but not the current one's", async () => {
   vi.stubGlobal("indexedDB", { deleteDatabase: () => { const r = new EventTarget() as EventTarget & { onsuccess?: () => void }; queueMicrotask(() => r.onsuccess?.()); return r; } });
   vi.stubGlobal("navigator", { locks: { request: (_: string, a: unknown, b?: (lock: object) => unknown) => Promise.resolve((b ?? (a as (lock: object) => unknown))({})) } });
@@ -373,6 +390,11 @@ it("has the app wait for no sync once the file is lost to the page alone", async
   app.keys_sync_begins = () => void before.call();
   await expect(before.syncBegins()).rejects.toThrow();
   expect(ends()).toBe(2);
+  // Also if the SDK gave up on it.
+  const both = await AppKeys.open({ id: "s1", userId: "u", deviceId: "D" }, true, () => {});
+  app.keys_sync_begins = () => void both.call();
+  await expect(both.syncBegins(AbortSignal.abort())).rejects.toThrow();
+  expect(ends()).toBe(3);
 });
 
 it("doesn't save the position as the app is put away: a sync's own save could be taken for that one", async () => {
