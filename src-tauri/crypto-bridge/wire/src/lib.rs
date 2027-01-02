@@ -48,14 +48,18 @@ impl From<BridgeError> for CryptoStoreError {
 }
 type Result<T, E = BridgeError> = std::result::Result<T, E>;
 
-/// Which source this was built from: this file, and the manifest, which pins
-/// the SDK's version exactly. What's sent is the SDK's own data, so another
-/// version of it could read it wrongly without an error.
-pub const BUILD: [u8; 8] = fnv(
-    include_bytes!("../Cargo.toml"),
-    fnv(include_bytes!("lib.rs"), 0xcbf2_9ce4_8422_2325),
-)
-.to_le_bytes();
+/// Which source this was built from: this file, the manifest, which pins the
+/// SDK's version exactly, and what the package is made of besides. What's sent
+/// is the SDK's own data, so another version of it could read it wrongly
+/// without an error.
+pub const BUILD: [u8; 8] = {
+    let mut hash = 0xcbf2_9ce4_8422_2325;
+    hash = fnv(include_bytes!("lib.rs"), hash);
+    hash = fnv(include_bytes!("../Cargo.toml"), hash);
+    hash = fnv(include_bytes!("../../source.json"), hash);
+    hash = fnv(include_bytes!("../../crypto-wasm.patch"), hash);
+    hash.to_le_bytes()
+};
 
 const fn fnv(bytes: &[u8], mut hash: u64) -> u64 {
     let mut i = 0;
@@ -96,7 +100,7 @@ struct WireChanges {
     inbound_group_sessions: Vec<PickledInboundGroupSession>,
     outbound_group_sessions: Vec<PickledOutboundGroupSession>,
     key_requests: Vec<GossipRequest>,
-    identities: [Vec<UserIdentityData>; 2],
+    identities: [Vec<UserIdentityData>; 3],
     devices: [Vec<DeviceData>; 3],
     withheld: BTreeMap<OwnedRoomId, BTreeMap<String, RoomKeyWithheldEntry>>,
     room_settings: HashMap<OwnedRoomId, RoomSettings>,
@@ -272,7 +276,11 @@ impl<T: Transport> CryptoStore for BridgeStore<T> {
             message_hashes: c.message_hashes,
             inbound_group_sessions: pickle_inbound(c.inbound_group_sessions).await,
             key_requests: c.key_requests,
-            identities: [c.identities.new, c.identities.changed],
+            identities: [
+                c.identities.new,
+                c.identities.changed,
+                c.identities.unchanged,
+            ],
             devices: [c.devices.new, c.devices.changed, c.devices.deleted],
             withheld: c.withheld_session_info,
             room_settings: c.room_settings,
@@ -591,11 +599,11 @@ async fn answer<S: CryptoStore>(s: &S, r: Req) -> std::result::Result<Vec<u8>, S
                 rooms_pending_key_bundle: w.pending_bundles,
                 ..Default::default()
             };
-            let [new, changed] = w.identities;
+            let [new, changed, unchanged] = w.identities;
             c.identities = IdentityChanges {
                 new,
                 changed,
-                unchanged: vec![],
+                unchanged,
             };
             let [new, changed, deleted] = w.devices;
             c.devices = DeviceChanges {

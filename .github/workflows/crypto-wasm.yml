@@ -102,6 +102,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.package.outputs.tag }}
         run: |
-          gh release create "$TAG" out/*.tgz --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+          # Make the tag first, which fails if there's one by now: a release would take that one as it is.
+          # This commit's own is from an earlier attempt.
+          at=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" "refs/tags/$TAG" | cut -f1)
+          [ "$at" = "$GITHUB_SHA" ] || gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA"
+          gh release create "$TAG" out/*.tgz --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false \
             --title "Crypto package ${TAG#crypto-wasm-}" \
             --notes "matrix-sdk-crypto-wasm, patched for Aether's iPhone app. Not a version of Aether: see src-tauri/crypto-bridge/README.md."

@@ -95,6 +95,16 @@ test("is the version in source.json, under a name of its own", () => {
   assert.equal(p.version, `${upstream.version}-aether.${revision}`);
 });
 
+test("has the Matrix crates that the app's side is tested with", () => {
+  // What's sent is their data. Everything else in it is plain JSON.
+  const crate = /name = "((?:matrix-sdk|ruma|vodozemac)[^"]*)"\nversion = "([^"]+)"/g;
+  const crates = (lock) => [...readFileSync(join(here, lock), "utf8").matchAll(crate)].map((m) => [m[1], m[2]]);
+  const ours = new Map(crates("Cargo.lock"));
+  const shared = crates("upstream/Cargo.lock").filter(([name]) => ours.has(name));
+  assert.ok(shared.length >= 8, `${shared.length} shared`);
+  for (const [name, version] of shared) assert.equal(ours.get(name), version, name);
+});
+
 test("keeps its keys in the app's file, across restarts of both", async () => {
   let n = native("kept");
   let e = await engine(n);
@@ -129,3 +139,20 @@ test("says so when the app can't be reached", async () => {
   await assert.rejects(encrypt(e, "lost"));
   assert.ok(n.failures > 0);
 });
+
+for (const [what, answer] of [
+  ["throws", () => { throw new Error("no"); }],
+  ["returns nothing", () => undefined],
+  ["rejects", () => Promise.reject(new Error("no"))],
+  ["answers with something else", async () => new ArrayBuffer(8)],
+  ["answers with a buffer that's been handed on", async () => {
+    const bytes = new Uint8Array(8);
+    structuredClone(bytes.buffer, { transfer: [bytes.buffer] });
+    return bytes;
+  }],
+])
+  test(`says so when the call ${what}`, async () => {
+    let failures = 0;
+    await assert.rejects(engine({ call: (req) => (req ? answer() : void failures++) }));
+    assert.ok(failures > 0);
+  });

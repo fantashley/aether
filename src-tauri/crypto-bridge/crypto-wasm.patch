@@ -48,7 +48,7 @@ index f70a2bb..1fb6602 100644
  serde_json = "1.0.157"
  serde-wasm-bindgen = "0.6.5"
 diff --git a/src/store.rs b/src/store.rs
-index 2300982..96f12c3 100644
+index 2300982..d0e0e83 100644
 --- a/src/store.rs
 +++ b/src/store.rs
 @@ -8,7 +8,7 @@ use matrix_sdk_crypto::{
@@ -60,7 +60,7 @@ index 2300982..96f12c3 100644
  use zeroize::{Zeroize, Zeroizing};
  
  use crate::{
-@@ -149,6 +149,37 @@ impl StoreHandle {
+@@ -149,6 +149,44 @@ impl StoreHandle {
      }
  }
  
@@ -76,9 +76,16 @@ index 2300982..96f12c3 100644
 +    async fn call(&self, req: Vec<u8>) -> Result<Vec<u8>, String> {
 +        let text = |e: JsValue| format!("{e:?}");
 +        let arg = js_sys::Uint8Array::from(req.as_slice());
-+        let p: Promise = self.0.call1(&JsValue::NULL, &arg).map_err(text)?.unchecked_into();
++        // Checked, not assumed: what throws in a binding that isn't declared to
++        // is no `Err`, and would skip `failed`.
++        let p = Promise::resolve(&self.0.call1(&JsValue::NULL, &arg).map_err(text)?);
 +        let r = wasm_bindgen_futures::JsFuture::from(p).await.map_err(text)?;
-+        Ok(js_sys::Uint8Array::new(&r).to_vec())
++        let r: js_sys::Uint8Array = r.dyn_into().map_err(|_| "the answer isn't a Uint8Array")?;
++        // A detached one has no length either, and can't be copied from.
++        if r.length() == 0 {
++            return Err("the answer is empty".into());
++        }
++        Ok(r.to_vec())
 +    }
 +    fn failed(&self) {
 +        let _ = self.0.call0(&JsValue::NULL);
