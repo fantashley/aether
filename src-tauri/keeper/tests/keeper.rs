@@ -103,10 +103,10 @@ async fn makes_no_keys_unasked() {
     let dir = tempdir().unwrap();
     let k = here(dir.path()).await;
     assert_eq!(k.begin(keys(false), SOON).await, Err(Refused::Missing));
-    assert!(!k.has("one"));
+    assert!(!k.has("one").unwrap());
     // A file that never got an account is no better than none.
     k.begin(keys(true), SOON).await.unwrap();
-    assert!(k.has("one"));
+    assert!(k.has("one").unwrap());
     assert_eq!(k.begin(keys(false), SOON).await, Err(Refused::Missing));
 }
 
@@ -290,7 +290,9 @@ async fn answers_when_the_store_panics() {
 #[tokio::test]
 async fn deletes_a_sessions_keys() {
     let (dir, k, _, e) = app().await;
-    std::fs::create_dir(dir.path().join("gone-before")).unwrap();
+    let before = dir.path().join("gone-before");
+    std::fs::create_dir_all(before.join("folder")).unwrap();
+    std::fs::write(before.join("file"), b"keys").unwrap();
     k.delete("one".into(), SOON).await.unwrap();
     assert!(stale(e.set_custom_value("k", vec![1]).await));
     assert_eq!(k.begin(keys(false), SOON).await, Err(Refused::Missing));
@@ -298,8 +300,87 @@ async fn deletes_a_sessions_keys() {
         .unwrap()
         .map(|e| e.unwrap().file_name())
         .collect();
-    assert_eq!(left, ["owner.lock"]);
+    // What tells other processes stays, and is empty.
+    for name in &left {
+        let gone = ["gone-before", "gone-one"].iter().any(|g| name == g);
+        assert!(gone || name == "owner.lock", "{name:?}");
+        let entry = dir.path().join(name);
+        assert!(!gone || std::fs::read_dir(entry).unwrap().next().is_none());
+    }
+    assert_eq!(left.len(), 3);
     k.delete("one".into(), SOON).await.unwrap();
+}
+
+#[tokio::test]
+async fn no_other_process_makes_deleted_keys_again() {
+    let (dir, k, _, _) = app().await;
+    let extension = here(dir.path()).await;
+    // Asked for before they were deleted, and let in after.
+    let mut begun = Box::pin(extension.begin(keys(true), LONG));
+    assert!(waits(&mut begun).await);
+    k.delete("one".into(), SOON).await.unwrap();
+    assert_eq!(begun.await, Err(Refused::Missing));
+    assert!(!k.has("one").unwrap());
+    // Nor does the app, when it next starts; or for one that had no keys yet.
+    k.delete("two".into(), SOON).await.unwrap();
+    for session in ["one", "two"] {
+        let again = Keys {
+            session: session.into(),
+            ..keys(true)
+        };
+        let k = here(dir.path()).await;
+        assert_eq!(k.begin(again, SOON).await, Err(Refused::Missing));
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn says_so_if_it_cant_tell_or_delete() {
+    use std::{fs::Permissions, os::unix::fs::PermissionsExt};
+    let (dir, k, _, _) = app().await;
+    let two = Keys {
+        session: "two".into(),
+        ..keys(true)
+    };
+    k.begin(two, SOON).await.unwrap();
+    // Its entries can be listed, but not looked at or moved.
+    let allow = |mode| std::fs::set_permissions(dir.path(), Permissions::from_mode(mode)).unwrap();
+    allow(0o600);
+    let (deleted, has) = (k.delete("one".into(), SOON).await, k.has("one"));
+    allow(0o700);
+    assert!(matches!(deleted, Err(Refused::Broken(_))), "{deleted:?}");
+    assert!(matches!(has, Err(Refused::Broken(_))), "{has:?}");
+    assert!(k.has("one").unwrap());
+    k.delete("one".into(), SOON).await.unwrap();
+    assert!(!k.has("one").unwrap());
+}
+
+#[tokio::test]
+async fn makes_no_store_of_an_emptied_file() {
+    let (dir, k, _, e) = app().await;
+    let file = dir.path().join("one/matrix-sdk-crypto.sqlite3");
+    let size = || std::fs::metadata(&file).unwrap().len();
+    k.leave(LONG).await;
+    std::fs::write(&file, b"").unwrap();
+    k.come();
+    assert!(e.get_custom_value("k").await.is_err());
+    assert_eq!(k.begin(keys(false), SOON).await, Err(Refused::Missing));
+    assert_eq!(size(), 0);
+
+    // Nor for an engine that made the file, and had yet to make its account.
+    let n = k.begin(keys(true), SOON).await.unwrap();
+    k.leave(LONG).await;
+    assert!(size() > 0);
+    std::fs::write(&file, b"").unwrap();
+    k.come();
+    assert_eq!(k.sync_begins(n).await, Err(Refused::Missing));
+    assert_eq!(size(), 0);
+
+    // One with something else in it isn't touched either.
+    std::fs::write(&file, [b'x'; 5000]).unwrap();
+    let begun = k.begin(keys(false), SOON).await;
+    assert!(matches!(begun, Err(Refused::Broken(_))), "{begun:?}");
+    assert_eq!(std::fs::read(&file).unwrap(), [b'x'; 5000]);
 }
 
 #[tokio::test]
@@ -314,7 +395,7 @@ async fn deletes_another_sessions_keys_beside_a_running_engine() {
         extension.delete("one".into(), SOON).await,
         Err(Refused::Busy)
     );
-    assert!(k.has("one"));
+    assert!(k.has("one").unwrap());
 }
 
 #[tokio::test]
@@ -384,7 +465,7 @@ async fn makes_no_keys_for_a_session_that_was_deleted() {
     k.come();
     deleted.await.unwrap();
     assert_eq!(begun.await, Err(Refused::Missing));
-    assert!(!k.has("one"));
+    assert!(!k.has("one").unwrap());
 }
 
 #[tokio::test]
@@ -437,14 +518,21 @@ async fn begins_again_after_the_turn_was_damaged() {
 
 #[test]
 fn can_be_told_to_leave_from_any_thread() {
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let (dir, k, _, _) = runtime.block_on(app());
-    // Not one of the runtime's.
-    drop(k.leave(LONG));
-    runtime.block_on(async {
-        let extension = here(dir.path()).await;
-        extension.begin(keys(false), LONG).await.unwrap();
-    });
+    use tokio::runtime::{Builder, Runtime};
+    for shut_down in [false, true] {
+        // It runs nothing unless it's waited on.
+        let first = Builder::new_current_thread().enable_all().build().unwrap();
+        let (dir, k, _, _) = first.block_on(app());
+        let first = (!shut_down).then_some(first);
+        // Not one of the runtime's.
+        let left = k.leave(LONG);
+        Runtime::new().unwrap().block_on(async {
+            let extension = here(dir.path()).await;
+            extension.begin(keys(false), LONG).await.unwrap();
+            assert_eq!(left.await, Left::Ready);
+        });
+        drop(first);
+    }
 }
 
 #[tokio::test]
@@ -470,7 +558,7 @@ async fn makes_no_file_when_it_comes_back_to_none() {
     std::fs::remove_file(dir.path().join("one/matrix-sdk-crypto.sqlite3")).unwrap();
     k.come();
     assert!(e.get_custom_value("k").await.is_err());
-    assert!(!k.has("one"));
+    assert!(!k.has("one").unwrap());
     assert!(stale(e.get_custom_value("k").await));
 }
 
@@ -576,6 +664,21 @@ async fn waits_as_long_again_after_the_background() {
     for _ in 0..3 {
         assert!(waits(&mut begun).await);
     }
+    extension.come();
+    assert!(waits(&mut begun).await);
+    k.leave(LONG).await;
+    begun.await.unwrap();
+}
+
+#[tokio::test]
+async fn waits_as_long_again_if_it_was_suspended_meanwhile() {
+    let (dir, k, _, _) = app().await;
+    let extension = here(dir.path()).await;
+    let mut begun = Box::pin(extension.begin(keys(false), SOON * 3));
+    assert!(waits(&mut begun).await);
+    // Not polled from here until it's back.
+    extension.leave(LONG).await;
+    sleep(SOON * 4).await;
     extension.come();
     assert!(waits(&mut begun).await);
     k.leave(LONG).await;

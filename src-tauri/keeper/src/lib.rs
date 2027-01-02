@@ -16,14 +16,13 @@
 //! - **Only in the foreground** is the lock taken. iOS kills an app that it
 //!   suspends holding one.
 use std::{
-    collections::HashSet,
     fs::{File, TryLockError},
     hash::{BuildHasher, RandomState},
-    io::{Read, Seek, Write},
+    io::{self, ErrorKind, Read, Seek, Write},
     ops::{Deref, DerefMut},
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, LazyLock,
         atomic::{AtomicU32, Ordering},
     },
     time::Duration,
@@ -31,8 +30,9 @@ use std::{
 
 use matrix_sdk_crypto::store::CryptoStore;
 use matrix_sdk_sqlite::SqliteCryptoStore;
+use rusqlite::{Connection, OpenFlags};
 use tokio::{
-    runtime::{Handle, Runtime},
+    runtime::{Builder, Runtime},
     sync::{Mutex, OwnedMutexGuard, watch},
     time::{Instant, sleep, timeout_at},
 };
@@ -41,8 +41,21 @@ use zeroize::Zeroizing;
 /// Never deleted: two processes could then each have a lock of that name.
 const LOCK: &str = "owner.lock";
 const FILE: &str = "matrix-sdk-crypto.sqlite3";
-/// Where a deleted session's folder goes first, in one step.
+/// What a deleted session's folder is renamed to, in one step. It's then emptied,
+/// and stays: it tells every process that the session was deleted.
 const GONE: &str = "gone-";
+
+/// Carries out what keepers are asked, and is never shut down: on a caller's
+/// runtime, that could stop halfway, with the file still closing and the lock
+/// already let go, or the other way round.
+static RUNTIME: LazyLock<Runtime> = LazyLock::new(|| {
+    Builder::new_multi_thread()
+        .worker_threads(1)
+        .thread_name("keeper")
+        .enable_time()
+        .build()
+        .expect("a thread for the keeper")
+});
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Refused {
@@ -131,7 +144,6 @@ struct State {
     lock: Option<File>,
     /// The turn this process last counted.
     turn: u64,
-    deleted: HashSet<String>,
 }
 
 /// The state, while it's locked. If what was being done to it panics, the engine
@@ -164,15 +176,13 @@ impl Drop for Held {
 
 struct Shared {
     dir: PathBuf,
-    /// Where it was made, so that it can be told things from any thread.
-    runtime: Handle,
     state: Arc<Mutex<State>>,
     /// Also told of every change of the state that someone may be waiting for.
     phase: watch::Sender<Phase>,
     numbers: AtomicU32,
 }
 
-/// Made within a Tokio runtime. Cheap to clone. What it's asked is carried out one at a time. Whoever stops
+/// Cheap to clone. What it's asked is carried out one at a time. Whoever stops
 /// waiting before its turn is forgotten; after that, it's carried out to its end.
 #[derive(Clone)]
 pub struct Keeper(Arc<Shared>);
@@ -182,12 +192,10 @@ impl Keeper {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         Self(Arc::new(Shared {
             dir: dir.into(),
-            runtime: Handle::current(),
             state: Arc::new(Mutex::new(State {
                 engine: None,
                 lock: None,
                 turn: 0,
-                deleted: HashSet::new(),
             })),
             phase: watch::Sender::new(Phase {
                 app: App::Away,
@@ -197,19 +205,22 @@ impl Keeper {
         }))
     }
 
-    /// Whether there's a file for this session.
-    pub fn has(&self, session: &str) -> bool {
-        folder(&self.0.dir, session).is_ok_and(|dir| dir.join(FILE).exists())
+    /// Whether there's a file for this session. An error if that can't be told.
+    pub fn has(&self, session: &str) -> Result<bool> {
+        let file = folder(&self.0.dir, session)?.join(FILE);
+        file.try_exists().map_err(broken)
     }
 
     /// Start a new engine, and refuse the last one from now on. Waits for the
     /// foreground, then up to `wait` for another process to let go.
     pub async fn begin(&self, keys: Keys, wait: Duration) -> Result<u32> {
         let dir = folder(&self.0.dir, &keys.session)?;
+        let gone = gone(&self.0.dir, &keys.session);
         // Numbered as they're asked for: a reloaded page's may be let in first.
         let number = self.0.numbers.fetch_add(1, Ordering::Relaxed) + 1;
         let allowed = |s: &State| match &s.engine {
-            _ if s.deleted.contains(&keys.session) => Err(Refused::Missing),
+            // Looked at with the lock too: another process may just have done it.
+            _ if gone.try_exists().map_err(broken)? => Err(Refused::Missing),
             Some(e) if e.number > number => Err(Refused::Stale(NEWER)),
             _ => Ok(()),
         };
@@ -334,8 +345,7 @@ impl Keeper {
 
     /// Delete a session's keys, after signing out. What's left of one that was
     /// cut short goes the next time. After an error they may still be there, for
-    /// another process too: ask again. That a name was deleted isn't remembered
-    /// when the app next starts, so it's up to the caller not to use it again.
+    /// another process too: ask again. No process makes keys under that name again.
     pub async fn delete(&self, session: String, wait: Duration) -> Result<()> {
         let dir = folder(&self.0.dir, &session)?;
         let mut s = self.admit(false, Some(wait), |_| Ok(())).await?;
@@ -346,18 +356,12 @@ impl Keeper {
                 s.close().await;
             }
             sweep(&k.0.dir);
-            // In one step: a folder with half its files could pass for a new one.
-            let gone = match dir.exists() {
-                true => std::fs::rename(&dir, k.0.dir.join(format!("{GONE}{session}"))),
-                false => Ok(()),
-            };
-            sweep(&k.0.dir);
-            s.deleted.insert(session);
+            let deleted = bury(&dir, &gone(&k.0.dir, &session));
             if s.engine.as_ref().is_none_or(|e| e.db.is_none()) {
                 s.let_go().await;
             }
             k.tell();
-            gone.map_err(broken)
+            deleted.map_err(broken)
         })
         .await
     }
@@ -371,19 +375,21 @@ impl Keeper {
         wait: Option<Duration>,
         allowed: impl Fn(&State) -> Result<()>,
     ) -> Result<Held> {
+        // And which coming it was set after: after the next, it starts again. This
+        // may not have been polled in between, as when the app was suspended.
         let mut deadline = None;
         loop {
             let mut changed = self.0.phase.subscribe();
             let mut s = self.state().await;
             allowed(&s)?;
-            let now = match self.phase().app {
+            let Phase { app, n } = self.phase();
+            let now = match app {
                 App::Here => true,
                 App::Leaving(until) => leaving && s.lock.is_some() && Instant::now() < until,
                 App::Away => false,
             };
             if !now {
                 drop(s);
-                deadline = None;
                 let _ = changed.changed().await;
                 continue;
             }
@@ -403,10 +409,14 @@ impl Keeper {
             drop(s);
             // By the clock, as nobody tells of another process. If it dies, the
             // system lets go for it.
-            if let Some(wait) = wait
-                && Instant::now() >= *deadline.get_or_insert_with(|| Instant::now() + wait)
-            {
-                return Err(Refused::Busy);
+            if let Some(wait) = wait {
+                let (_, until) = *deadline.insert(match deadline {
+                    Some((after, until)) if after == n => (after, until),
+                    _ => (n, Instant::now() + wait),
+                });
+                if Instant::now() >= until {
+                    return Err(Refused::Busy);
+                }
             }
             sleep(Duration::from_millis(20)).await;
         }
@@ -439,7 +449,7 @@ impl Keeper {
         &self,
         f: F,
     ) -> impl Future<Output = Result<T>> + Send + use<T, F> {
-        let task = self.0.runtime.spawn(f);
+        let task = RUNTIME.spawn(f);
         async { task.await.map_err(broken)? }
     }
 
@@ -518,9 +528,10 @@ impl State {
             _ => RandomState::new().hash_one(0) >> 1,
         };
         let turn = before + 1;
+        // Emptied first: half of a turn written over another could pass for a third.
+        file.set_len(0).map_err(broken)?;
         file.rewind().map_err(broken)?;
         file.write_all(&turn.to_le_bytes()).map_err(broken)?;
-        file.set_len(8).map_err(broken)?;
         Ok(Some((file, before)))
     }
 
@@ -546,8 +557,8 @@ impl State {
 
 impl Engine {
     async fn open(&mut self, dir: &Path, may_create: bool) -> Result<()> {
-        // Looked at first, as opening makes one.
-        if !may_create && !dir.join(FILE).exists() {
+        // Looked at first, as the SDK makes one of a file that's missing or empty.
+        if !may_create && !is_store(&dir.join(FILE))? {
             return Err(Refused::Missing);
         }
         let db = Db::open(dir, &self.keys.key).await?;
@@ -584,7 +595,7 @@ impl Engine {
 
 impl Db {
     async fn open(dir: &Path, key: &Zeroizing<[u8; 32]>) -> Result<Self> {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
+        let runtime = Builder::new_multi_thread()
             .worker_threads(1)
             .enable_time()
             .build()
@@ -646,17 +657,64 @@ fn folder(dir: &Path, session: &str) -> Result<PathBuf> {
     Ok(dir.join(session))
 }
 
+fn gone(dir: &Path, session: &str) -> PathBuf {
+    dir.join(format!("{GONE}{session}"))
+}
+
+/// Whether the SDK has set this file up as a store. It does so in one step, so
+/// without a version it never was one, or has been emptied since. Changes
+/// nothing. Only with the lock.
+fn is_store(file: &Path) -> Result<bool> {
+    if !file.try_exists().map_err(broken)? {
+        return Ok(false);
+    }
+    // Without the flag that makes a file.
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let db = Connection::open_with_flags(file, flags).map_err(broken)?;
+    let table = "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'kv')";
+    let version = "SELECT EXISTS (SELECT 1 FROM kv WHERE key = 'version')";
+    let has = |sql| db.query_row(sql, [], |row| row.get::<_, bool>(0));
+    let set_up = has(table).and_then(|kv| if kv { has(version) } else { Ok(false) });
+    set_up.map_err(broken)
+}
+
+/// Delete a session's folder, and leave an empty one in its place as `gone`. Only
+/// with the lock. Renamed first: one with half its files could pass for a new one.
+fn bury(dir: &Path, gone: &Path) -> io::Result<()> {
+    match std::fs::rename(dir, gone) {
+        Err(e) if e.kind() == ErrorKind::NotFound => match std::fs::create_dir(gone) {
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+            made => made?,
+        },
+        renamed => renamed?,
+    }
+    empty(gone)
+}
+
+fn empty(dir: &Path) -> io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        match entry.file_type()?.is_dir() {
+            true => std::fs::remove_dir_all(entry.path())?,
+            false => std::fs::remove_file(entry.path())?,
+        }
+    }
+    Ok(())
+}
+
 /// Delete what's left of deleted sessions. Only with the lock.
 fn sweep(dir: &Path) {
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         if entry.file_name().to_string_lossy().starts_with(GONE) {
-            let _ = std::fs::remove_dir_all(entry.path());
+            let _ = empty(&entry.path());
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use super::*;
 
     #[tokio::test]
@@ -692,18 +750,55 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn refuses_the_engine_if_it_panics_itself() {
-        let dir = tempfile::tempdir().unwrap();
-        let k = Keeper::new(dir.path());
-        k.come();
-        let keys = || Keys {
+    fn keys() -> Keys {
+        Keys {
             session: "one".into(),
             key: [7; 32].into(),
             user_id: "@me:example.org".into(),
             device_id: "PHONE".into(),
             may_create: true,
-        };
+        }
+    }
+
+    #[test]
+    fn keeps_the_lock_until_its_closed_whatever_becomes_of_the_caller() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = Runtime::new().unwrap();
+        let (k, end) = runtime.block_on(async {
+            let k = Keeper::new(dir.path());
+            k.come();
+            k.begin(keys(), Duration::ZERO).await.unwrap();
+            let (started, start) = std::sync::mpsc::channel();
+            let (done, end) = std::sync::mpsc::channel();
+            let s = k.state().await;
+            let db = s.engine.as_ref().unwrap().db.as_ref().unwrap();
+            db.runtime.as_ref().unwrap().spawn_blocking(move || {
+                started.send(()).unwrap();
+                std::thread::sleep(Duration::from_millis(600));
+                done.send(()).unwrap();
+            });
+            start.recv().unwrap();
+            drop(s);
+            drop(k.leave(Duration::from_secs(20)));
+            sleep(Duration::from_millis(100)).await;
+            (k, end)
+        });
+        // In the middle of closing, with the keeper itself dropped as well.
+        drop(k);
+        runtime.shutdown_background();
+        Runtime::new().unwrap().block_on(async {
+            let other = Keeper::new(dir.path());
+            other.come();
+            other.begin(keys(), Duration::from_secs(20)).await.unwrap();
+        });
+        assert!(end.try_recv().is_ok());
+    }
+
+    #[tokio::test]
+    async fn refuses_the_engine_if_it_panics_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let k = Keeper::new(dir.path());
+        k.come();
         let n = k.begin(keys(), Duration::ZERO).await.unwrap();
         let s = k.state().await;
         // In line before it panics.

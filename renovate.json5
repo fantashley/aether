@@ -53,7 +53,7 @@
     {
       description: "The app's end of it has the same Matrix crates, so they move with it.",
       matchFileNames: ['src-tauri/keeper/**'],
-      matchPackageNames: ['matrix-sdk**', 'ruma'],
+      matchPackageNames: ['matrix-sdk**', 'ruma', 'rusqlite'],
       enabled: false,
     },
     {
