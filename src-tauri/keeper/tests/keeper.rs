@@ -14,6 +14,7 @@ use std::{
 use aether_keeper::{Keeper, Keys, Left, Refused};
 use crypto_wire::{BridgeStore, Transport};
 use matrix_sdk_crypto::{
+    OlmMachineBuilder,
     olm::Account,
     store::{CryptoStore, types::PendingChanges},
 };
@@ -67,7 +68,7 @@ async fn identity(e: &Engine) -> String {
 }
 async fn here(dir: &Path) -> Keeper {
     let k = Keeper::new(dir);
-    k.come(SOON).await.unwrap();
+    k.come();
     k
 }
 /// An app in the foreground, whose engine has made its account.
@@ -170,11 +171,10 @@ async fn one_process_at_a_time() {
         .await
         .unwrap();
     // The app is back, and waits for it.
-    assert_eq!(k.come(SOON).await, Err(Refused::Busy));
+    k.come();
     let mut parked = Box::pin(e.get_custom_value("k"));
     assert!(waits(&mut parked).await);
     extension.leave(LONG).await;
-    k.come(LONG).await.unwrap();
     assert!(stale(parked.await));
     assert!(stale(k.sync_begins(n).await));
     let new = engine(&k, k.begin(keys(false), SOON).await.unwrap());
@@ -192,7 +192,7 @@ async fn carries_on_if_nobody_else_was_there() {
             Box::pin(k.sync_begins(n)),
         );
         assert!(waits(&mut call).await && waits(&mut sync).await);
-        k.come(SOON).await.unwrap();
+        k.come();
         call.await.unwrap();
         sync.await.unwrap();
         assert_eq!(e.get_custom_value("k").await.unwrap(), Some(vec![i]));
@@ -225,7 +225,7 @@ async fn is_cut_off_if_it_takes_too_long() {
     // At once, not when the app is back.
     let refused = timeout(LONG, e.set_custom_value("k", vec![1])).await;
     assert!(stale(refused.expect("an answer")));
-    k.come(SOON).await.unwrap();
+    k.come();
     assert!(stale(e.set_custom_value("k", vec![1]).await));
     // It holds nothing meanwhile.
     here(dir.path())
@@ -241,7 +241,7 @@ async fn stays_if_the_app_comes_back_first() {
     k.sync_begins(n).await.unwrap();
     let mut left = Box::pin(k.leave(LONG));
     assert!(waits(&mut left).await);
-    k.come(SOON).await.unwrap();
+    k.come();
     assert_eq!(left.await, Left::Stayed);
     k.sync_ends(n).await;
     k.sync_begins(n).await.unwrap();
@@ -255,9 +255,9 @@ async fn takes_no_lock_in_the_background() {
     let started = Keeper::new(dir.path());
     let mut begun = Box::pin(started.begin(keys(false), SOON));
     assert!(waits(&mut begun).await);
-    k.come(SOON).await.unwrap();
+    k.come();
     k.leave(LONG).await;
-    started.come(SOON).await.unwrap();
+    started.come();
     begun.await.unwrap();
 }
 
@@ -329,7 +329,7 @@ async fn finishes_a_call_that_nobody_waits_for() {
     }
     // Whatever was under way is done before the file is let go.
     assert_eq!(k.leave(LONG).await, Left::Ready);
-    k.come(SOON).await.unwrap();
+    k.come();
     e.set_custom_value("k", vec![99]).await.unwrap();
     assert_eq!(e.get_custom_value("k").await.unwrap(), Some(vec![99]));
 }
@@ -345,6 +345,225 @@ async fn leaves_even_if_nobody_waits_for_that() {
         .begin(keys(false), LONG)
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn forgets_a_call_that_nobody_waits_for_before_its_turn() {
+    let (_dir, k, _, e) = app().await;
+    k.leave(LONG).await;
+    assert!(
+        timeout(SOON, e.set_custom_value("k", vec![1]))
+            .await
+            .is_err()
+    );
+    assert!(timeout(SOON, k.begin(keys(false), SOON)).await.is_err());
+    k.come();
+    assert_eq!(e.get_custom_value("k").await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn an_engine_asked_for_earlier_doesnt_replace_a_later_one() {
+    let (_dir, k, _, _) = app().await;
+    k.leave(LONG).await;
+    let mut first = Box::pin(k.begin(keys(false), SOON));
+    let mut second = Box::pin(k.begin(keys(false), SOON));
+    assert!(waits(&mut first).await && waits(&mut second).await);
+    k.come();
+    let n = second.await.unwrap();
+    assert!(stale(first.await));
+    k.sync_begins(n).await.unwrap();
+}
+
+#[tokio::test]
+async fn makes_no_keys_for_a_session_that_was_deleted() {
+    let (_dir, k, _, _) = app().await;
+    k.leave(LONG).await;
+    let mut begun = Box::pin(k.begin(keys(true), LONG));
+    let mut deleted = Box::pin(k.delete("one".into(), LONG));
+    assert!(waits(&mut begun).await && waits(&mut deleted).await);
+    k.come();
+    deleted.await.unwrap();
+    assert_eq!(begun.await, Err(Refused::Missing));
+    assert!(!k.has("one"));
+}
+
+#[tokio::test]
+async fn deleting_another_session_gives_no_engine_its_file_unseen() {
+    let (dir, k, _, e) = app().await;
+    k.leave(LONG).await;
+    // With the app back, the first to take the lock is this.
+    k.come();
+    k.delete("two".into(), SOON).await.unwrap();
+    e.set_custom_value("k", vec![1]).await.unwrap();
+    k.leave(LONG).await;
+    let extension = here(dir.path()).await;
+    extension.begin(keys(false), SOON).await.unwrap();
+    extension.leave(LONG).await;
+    k.come();
+    k.delete("two".into(), SOON).await.unwrap();
+    assert!(stale(e.get_custom_value("k").await));
+}
+
+#[tokio::test]
+async fn refuses_all_who_wait_if_the_lock_cant_be_taken() {
+    let (dir, k, n, e) = app().await;
+    k.leave(LONG).await;
+    let mut sync = Box::pin(k.sync_begins(n));
+    assert!(waits(&mut sync).await);
+    std::fs::write(dir.path().join("owner.lock"), "not a turn").unwrap();
+    k.come();
+    let refused = timeout(LONG, e.get_custom_value("k")).await;
+    assert!(refused.expect("an answer").is_err());
+    assert!(timeout(LONG, sync).await.expect("an answer").is_err());
+    assert!(stale(e.get_custom_value("k").await));
+}
+
+#[tokio::test]
+async fn an_engine_cant_hide_that_it_was_there() {
+    let (dir, k, _, e) = app().await;
+    k.leave(LONG).await;
+    let before = std::fs::read(dir.path().join("owner.lock")).unwrap();
+    let extension = here(dir.path()).await;
+    let m = extension.begin(keys(false), SOON).await.unwrap();
+    let other = engine(&extension, m);
+    for name in ["aether-turn", "owner.lock"] {
+        other.set_custom_value(name, before.clone()).await.unwrap();
+    }
+    extension.leave(LONG).await;
+    k.come();
+    assert!(stale(e.get_custom_value("k").await));
+}
+
+#[tokio::test]
+async fn makes_no_file_when_it_comes_back_to_none() {
+    let (dir, k, _, e) = app().await;
+    k.leave(LONG).await;
+    std::fs::remove_file(dir.path().join("one/matrix-sdk-crypto.sqlite3")).unwrap();
+    k.come();
+    assert!(e.get_custom_value("k").await.is_err());
+    assert!(!k.has("one"));
+    assert!(stale(e.get_custom_value("k").await));
+}
+
+#[tokio::test]
+async fn a_whole_engine_carries_on_after_coming_back() {
+    let dir = tempdir().unwrap();
+    let k = here(dir.path()).await;
+    let n = k.begin(keys(true), SOON).await.unwrap();
+    let (me, phone) = (user_id!("@me:example.org"), device_id!("PHONE"));
+    let machine = OlmMachineBuilder::new(me, phone)
+        .with_crypto_store(engine(&k, n))
+        .build()
+        .await
+        .unwrap();
+    k.leave(LONG).await;
+    k.come();
+    // The SDK's store can answer these only once its account was loaded.
+    let e = engine(&k, n);
+    assert!(e.get_own_device().await.is_ok());
+    e.get_sessions("somebody").await.unwrap();
+    machine.bootstrap_cross_signing(false).await.unwrap();
+    k.sync_begins(n).await.unwrap();
+}
+
+#[tokio::test]
+async fn looks_whose_keys_they_are_when_it_comes_back() {
+    let (dir, k, _, e) = app().await;
+    k.leave(LONG).await;
+    let (other, l, _, _) = app().await;
+    l.leave(LONG).await;
+    let file = "one/matrix-sdk-crypto.sqlite3";
+    std::fs::copy(other.path().join(file), dir.path().join(file)).unwrap();
+    k.come();
+    assert!(e.get_custom_value("k").await.is_err());
+    assert!(stale(e.get_custom_value("k").await));
+}
+
+#[tokio::test]
+async fn an_engine_may_leave_before_it_has_an_account() {
+    let dir = tempdir().unwrap();
+    let k = here(dir.path()).await;
+    let e = engine(&k, k.begin(keys(true), SOON).await.unwrap());
+    k.leave(LONG).await;
+    k.come();
+    e.save_pending_changes(new_account()).await.unwrap();
+    k.leave(LONG).await;
+    k.come();
+    identity(&e).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn starts_nothing_after_the_deadline() {
+    let (_dir, k, _, e) = app().await;
+    let (done, e) = (Arc::new(AtomicUsize::new(0)), Arc::new(e));
+    let calls: Vec<_> = (0..300)
+        .map(|i| {
+            let (done, e) = (done.clone(), e.clone());
+            tokio::spawn(async move {
+                e.set_custom_value(&i.to_string(), vec![1]).await.unwrap();
+                done.fetch_add(1, SeqCst);
+            })
+        })
+        .collect();
+    while done.load(SeqCst) == 0 {
+        sleep(Duration::from_micros(50)).await;
+    }
+    assert_eq!(k.leave(Duration::ZERO).await, Left::Ready);
+    let before = done.load(SeqCst);
+    assert!(before < 250, "{before}");
+    sleep(SOON).await;
+    assert!(done.load(SeqCst) <= before + 1);
+    k.come();
+    for call in calls {
+        call.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn an_earlier_leave_doesnt_end_a_later_one() {
+    let (_dir, k, n, e) = app().await;
+    k.sync_begins(n).await.unwrap();
+    let mut first = Box::pin(k.leave(SOON * 3));
+    assert!(waits(&mut first).await);
+    k.come();
+    let mut second = Box::pin(k.leave(LONG));
+    assert!(waits(&mut second).await);
+    assert_eq!(first.await, Left::Stayed);
+    sleep(SOON * 3).await;
+    e.set_custom_value("k", vec![1]).await.unwrap();
+    k.sync_ends(n).await;
+    assert_eq!(second.await, Left::Ready);
+}
+
+/// The files under `dir` that this process has open.
+#[cfg(target_os = "linux")]
+fn open_files(dir: &Path) -> Vec<std::path::PathBuf> {
+    let fds = std::fs::read_dir("/proc/self/fd").unwrap();
+    fds.filter_map(|fd| std::fs::read_link(fd.ok()?.path()).ok())
+        .filter(|file| file.starts_with(dir))
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn has_closed_every_file_when_it_lets_go() {
+    let (dir, k, n, e) = app().await;
+    for i in 0..30 {
+        // Reading and writing have connections of their own.
+        let (a, b) = tokio::join!(e.get_custom_value("k"), e.set_custom_value("k", vec![i]));
+        a.unwrap();
+        b.unwrap();
+        assert!(!open_files(dir.path()).is_empty());
+        k.leave(LONG).await;
+        assert_eq!(open_files(dir.path()), [] as [&Path; 0]);
+        let log = dir.path().join("one/matrix-sdk-crypto.sqlite3-wal");
+        assert!(std::fs::metadata(log).map_or(0, |log| log.len()) == 0);
+        k.come();
+    }
+    k.sync_begins(n).await.unwrap();
+    // Also if it's only dropped.
+    drop((k, e));
+    assert_eq!(open_files(dir.path()), [] as [&Path; 0]);
 }
 
 /// Not a test by itself: the process that the next one kills.
@@ -394,6 +613,6 @@ async fn loses_nothing_saved_when_its_process_is_killed() {
         next.leave(LONG).await;
     }
     // The engine from before can tell.
-    k.come(SOON).await.unwrap();
+    k.come();
     assert!(stale(e.get_custom_value("k").await));
 }

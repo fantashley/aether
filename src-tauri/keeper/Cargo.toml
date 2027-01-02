@@ -12,11 +12,11 @@ crypto-wire = { path = "../crypto-bridge/wire" }
 matrix-sdk-crypto = { version = "=0.21.0", default-features = false }
 matrix-sdk-sqlite = { version = "=0.21.0", default-features = false, features = ["bundled", "crypto-store"] }
 thiserror = "2"
-tokio = { version = "1", default-features = false, features = ["rt", "sync", "time"] }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "sync", "time"] }
 zeroize = "1"
 
 [dev-dependencies]
 async-trait = "0.1"
 ruma = "=0.18.0"
 tempfile = "3"
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1", features = ["macros"] }

@@ -7,24 +7,30 @@
 //!
 //! - **One process at a time** has the file open, and holds a lock on another
 //!   that the system lets go if it dies. The lock is taken before the file is
-//!   opened, and let go after it's closed.
-//! - **Each owner counts a turn** in the file, so one that comes back can tell
-//!   whether anyone was there meanwhile.
+//!   opened, and let go after its last connection is closed.
+//! - **Each owner counts a turn** in the lock's file, so one that comes back can
+//!   tell whether anyone was there meanwhile. An engine can't write there.
 //! - **Each engine has a number,** and only the newest is answered. Once one has
 //!   been refused, or any of its calls has failed, it's refused for good: a new
 //!   engine, in a new client, then starts from what was saved.
 //! - **Only in the foreground** is the lock taken. iOS kills an app that it
 //!   suspends holding one.
 use std::{
+    collections::HashSet,
     fs::{File, TryLockError},
+    io::{Read, Seek, Write},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
     time::Duration,
 };
 
 use matrix_sdk_crypto::store::CryptoStore;
 use matrix_sdk_sqlite::SqliteCryptoStore;
 use tokio::{
+    runtime::Runtime,
     sync::{Mutex, OwnedMutexGuard, watch},
     time::{Instant, sleep, timeout_at},
 };
@@ -35,7 +41,6 @@ const LOCK: &str = "owner.lock";
 const FILE: &str = "matrix-sdk-crypto.sqlite3";
 /// Where a deleted session's folder goes first, in one step.
 const GONE: &str = "gone-";
-const TURN: &str = "aether-turn";
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Refused {
@@ -54,10 +59,12 @@ pub enum Refused {
 fn broken(e: impl std::fmt::Display) -> Refused {
     Refused::Broken(e.to_string())
 }
+type Result<T, E = Refused> = std::result::Result<T, E>;
 
 /// Which keys an engine is to have.
 pub struct Keys {
-    /// Aether's own name for the sign-in, which is its folder's too.
+    /// Aether's own name for the sign-in, which is its folder's too. Never used
+    /// again once it's deleted.
     pub session: String,
     pub key: Zeroizing<[u8; 32]>,
     pub user_id: String,
@@ -78,42 +85,63 @@ pub enum Left {
     Stayed,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy)]
 enum App {
     Away,
-    Leaving,
+    /// Nothing new starts after this.
+    Leaving(Instant),
     Here,
 }
 
-struct Open {
-    session: String,
-    store: SqliteCryptoStore,
-    turn: u64,
-    /// The device's public key, as last seen.
-    device: Option<String>,
+/// Apart from `State`, so that it changes at once, whatever is under way.
+#[derive(Clone, Copy)]
+struct Phase {
+    app: App,
+    /// Counts the changes, so that a `leave` can tell when it's been overtaken.
+    n: u64,
 }
 
-struct State {
-    app: App,
-    /// Held for as long as the file is open.
-    lock: Option<File>,
-    open: Option<Open>,
-    engine: u32,
-    /// Why the newest engine is refused, if it is.
+/// An open key file, with a runtime of its own. The SDK leaves closing its
+/// connections to the runtime it's used on, and doesn't say when that's done.
+/// Shutting this one down waits for it.
+struct Db {
+    store: Option<SqliteCryptoStore>,
+    runtime: Option<Runtime>,
+}
+
+struct Engine {
+    number: u32,
+    keys: Keys,
+    /// Open only with the lock.
+    db: Option<Db>,
+    /// The device's public key, as last seen.
+    device: Option<String>,
+    /// Why it's refused, if it is.
     refused: Option<&'static str>,
     /// Whether it's taking in a sync.
     syncing: bool,
 }
 
+/// In this order, as they're dropped in it: the lock goes last.
+struct State {
+    /// The newest.
+    engine: Option<Engine>,
+    lock: Option<File>,
+    /// The turn this process last counted.
+    turn: u64,
+    deleted: HashSet<String>,
+}
+
 struct Shared {
     dir: PathBuf,
     state: Arc<Mutex<State>>,
-    /// Told of every change that someone may be waiting for.
-    changed: watch::Sender<()>,
+    /// Also told of every change of the state that someone may be waiting for.
+    phase: watch::Sender<Phase>,
+    numbers: AtomicU32,
 }
 
-/// Cheap to clone. Its calls are carried out one at a time, and to their end,
-/// also if whoever made one stops waiting.
+/// Cheap to clone. What it's asked is carried out one at a time. Whoever stops
+/// waiting before its turn is forgotten; after that, it's carried out to its end.
 #[derive(Clone)]
 pub struct Keeper(Arc<Shared>);
 
@@ -123,14 +151,16 @@ impl Keeper {
         Self(Arc::new(Shared {
             dir: dir.into(),
             state: Arc::new(Mutex::new(State {
-                app: App::Away,
+                engine: None,
                 lock: None,
-                open: None,
-                engine: 0,
-                refused: Some("no engine has started"),
-                syncing: false,
+                turn: 0,
+                deleted: HashSet::new(),
             })),
-            changed: watch::Sender::new(()),
+            phase: watch::Sender::new(Phase {
+                app: App::Away,
+                n: 0,
+            }),
+            numbers: AtomicU32::new(0),
         }))
     }
 
@@ -141,87 +171,74 @@ impl Keeper {
 
     /// Start a new engine, and refuse the last one from now on. Waits for the
     /// foreground, then up to `wait` for another process to let go.
-    pub async fn begin(&self, keys: Keys, wait: Duration) -> Result<u32, Refused> {
-        self.run(async move |k| {
-            let mut s = k.owned(wait).await?;
-            s.engine += 1;
-            s.syncing = false;
-            s.refused = Some("its keys couldn't be opened");
-            k.0.changed.send_replace(());
-            let begun = k.begin_owned(&mut s, &keys).await;
-            match begun {
-                Ok(()) => s.refused = None,
-                Err(_) => s.let_go().await,
+    pub async fn begin(&self, keys: Keys, wait: Duration) -> Result<u32> {
+        let dir = folder(&self.0.dir, &keys.session)?;
+        // Numbered as they're asked for: a reloaded page's may be let in first.
+        let number = self.0.numbers.fetch_add(1, Ordering::Relaxed) + 1;
+        let allowed = |s: &State| match &s.engine {
+            _ if s.deleted.contains(&keys.session) => Err(Refused::Missing),
+            Some(e) if e.number > number => Err(Refused::Stale(NEWER)),
+            _ => Ok(()),
+        };
+        let mut s = self.admit(false, Some(wait), allowed).await?;
+        let k = self.clone();
+        to_its_end(async move {
+            s.close().await;
+            let engine = s.engine.insert(Engine {
+                number,
+                keys,
+                db: None,
+                device: None,
+                refused: None,
+                syncing: false,
+            });
+            sweep(&k.0.dir);
+            let begun = engine.open(&dir, engine.keys.may_create).await;
+            if begun.is_err() {
+                s.refuse("its keys couldn't be opened");
+                s.let_go().await;
             }
-            k.0.changed.send_replace(());
-            begun.map(|()| s.engine)
+            k.tell();
+            begun.map(|()| number)
         })
         .await
-    }
-
-    async fn begin_owned(&self, s: &mut State, keys: &Keys) -> Result<(), Refused> {
-        let dir = folder(&self.0.dir, &keys.session)?;
-        s.close().await;
-        s.open = None;
-        sweep(&self.0.dir);
-        // Looked at first, as opening makes one.
-        if !keys.may_create && !dir.join(FILE).exists() {
-            return Err(Refused::Missing);
-        }
-        let store = SqliteCryptoStore::open_with_key(&dir, Some(&keys.key[..]))
-            .await
-            .map_err(broken)?;
-        let open = s.open.insert(Open {
-            session: keys.session.clone(),
-            store,
-            turn: 0,
-            device: None,
-        });
-        match open.store.load_account().await.map_err(broken)? {
-            Some(a)
-                if a.user_id().as_str() != keys.user_id
-                    || a.device_id().as_str() != keys.device_id =>
-            {
-                return Err(Refused::Broken("these are another device's keys".into()));
-            }
-            Some(a) => open.device = Some(a.identity_keys().curve25519.to_base64()),
-            None if keys.may_create => {}
-            None => return Err(Refused::Missing),
-        }
-        open.turn = next_turn(&open.store).await?;
-        Ok(())
     }
 
     /// Answer one of an engine's storage calls. Always an answer, as `serve`'s:
     /// a refusal is one too. With the app away, it waits for it to come back.
     pub async fn call(&self, engine: u32, req: Vec<u8>) -> Vec<u8> {
-        let answer = self
-            .run(async move |k| {
-                let mut s = k.when(engine, |s| s.lock.is_some()).await?;
-                let Some(open) = &s.open else {
-                    return Err(Refused::Stale("its keys were deleted"));
-                };
-                let store = open.store.clone();
-                // By itself, as the SDK's store panics over some of what it can't find.
-                let answer = tokio::spawn(async move { crypto_wire::serve(&store, &req).await })
+        let answer = async {
+            let mut s = self.admit(true, None, |s| s.allows(engine)).await?;
+            let k = self.clone();
+            to_its_end(async move {
+                let db = k.opened(&mut s).await?;
+                // The SDK's store panics over some of what it can't find.
+                let answer = db
+                    .run(async move |store| crypto_wire::serve(&store, &req).await)
                     .await
                     .unwrap_or_else(|_| crypto_wire::refuse("the app's store panicked"));
                 if answer.starts_with(br#"{"Err""#) {
-                    s.refused = Some("one of its calls failed");
-                    k.0.changed.send_replace(());
+                    s.refuse("one of its calls failed");
+                    k.tell();
                 }
                 Ok(answer)
             })
-            .await;
+            .await
+        };
+        let answer: Result<_> = answer.await;
         answer.unwrap_or_else(|e| crypto_wire::refuse(&e.to_string()))
     }
 
     /// The engine is about to take in a sync: may it? With the app away, or
     /// leaving, it waits.
-    pub async fn sync_begins(&self, engine: u32) -> Result<(), Refused> {
-        self.run(async move |k| {
-            let here = |s: &State| s.app == App::Here && s.lock.is_some();
-            k.when(engine, here).await?.syncing = true;
+    pub async fn sync_begins(&self, engine: u32) -> Result<()> {
+        let mut s = self.admit(false, None, |s| s.allows(engine)).await?;
+        let k = self.clone();
+        to_its_end(async move {
+            k.opened(&mut s).await?;
+            if let Some(e) = &mut s.engine {
+                e.syncing = true;
+            }
             Ok(())
         })
         .await
@@ -230,192 +247,236 @@ impl Keeper {
     /// It has, and has saved how far it got.
     pub async fn sync_ends(&self, engine: u32) {
         let mut s = self.0.state.lock().await;
-        if s.engine == engine {
-            s.syncing = false;
-            self.0.changed.send_replace(());
+        if let Some(e) = s.engine.as_mut().filter(|e| e.number == engine) {
+            e.syncing = false;
+            self.tell();
         }
     }
 
     /// The app is going to the background. Lets the sync being taken in finish,
-    /// for up to `within`, then closes the file and lets go.
+    /// for up to `within`, then closes the file and lets go. A call already
+    /// under way by then is waited for, and no other is started.
     pub async fn leave(&self, within: Duration) -> Left {
-        let left = self.run(async move |k| {
-            let deadline = Instant::now() + within;
-            k.0.state.lock().await.app = App::Leaving;
-            k.0.changed.send_replace(());
+        let deadline = Instant::now() + within;
+        let n = self.enter(App::Leaving(deadline));
+        let k = self.clone();
+        let left = to_its_end(async move {
             loop {
-                let mut changed = k.0.changed.subscribe();
+                let mut changed = k.0.phase.subscribe();
                 let mut s = k.0.state.lock().await;
-                if s.app == App::Here {
+                if k.phase().n != n {
                     return Ok(Left::Stayed);
                 }
-                let late = Instant::now() >= deadline;
-                if s.syncing && s.refused.is_none() && !late {
+                let syncing = |e: &Engine| e.syncing && e.refused.is_none();
+                let cut = s.engine.as_ref().is_some_and(syncing);
+                if cut && Instant::now() < deadline {
                     drop(s);
                     let _ = timeout_at(deadline, changed.changed()).await;
                     continue;
                 }
-                let cut = s.syncing && s.refused.is_none();
                 if cut {
-                    s.refused = Some("the app went to the background in the middle of a sync");
+                    s.refuse("the app went to the background in the middle of a sync");
                 }
                 s.let_go().await;
-                s.app = App::Away;
-                k.0.changed.send_replace(());
+                // Unless it's come back meanwhile: then it's opened again when needed.
+                k.0.phase.send_if_modified(|p| {
+                    let still = p.n == n;
+                    if still {
+                        p.app = App::Away;
+                    }
+                    still || cut
+                });
                 return Ok(if cut { Left::CutOff } else { Left::Ready });
             }
         });
         left.await.unwrap_or(Left::CutOff)
     }
 
-    /// The app is in the foreground. Takes the file back for the engine that had
-    /// it, waiting up to `wait`. If someone else was there, that engine is
-    /// refused. `Busy`: call it again.
-    pub async fn come(&self, wait: Duration) -> Result<(), Refused> {
-        self.run(async move |k| {
-            k.0.state.lock().await.app = App::Here;
-            k.0.changed.send_replace(());
-            let deadline = Instant::now() + wait;
-            loop {
-                let mut s = k.0.state.lock().await;
-                // Gone again, or there's nothing to take back.
-                if s.app != App::Here || s.lock.is_some() || s.refused.is_some() {
-                    return Ok(());
-                }
-                if s.try_own(&k.0.dir)? {
-                    if let Err(why) = s.take_back().await {
-                        s.refused = Some(why);
-                        s.let_go().await;
-                    }
-                    k.0.changed.send_replace(());
-                    return Ok(());
-                }
-                drop(s);
-                pause(deadline).await?;
-            }
-        })
-        .await
+    /// The app is in the foreground. The next to need the file takes it back. If
+    /// someone else was there, the engine that had it is refused.
+    pub fn come(&self) {
+        self.enter(App::Here);
     }
 
     /// Delete a session's keys, after signing out. What's left of one that was
     /// cut short goes the next time.
-    pub async fn delete(&self, session: String, wait: Duration) -> Result<(), Refused> {
-        self.run(async move |k| {
-            let dir = folder(&k.0.dir, &session)?;
-            let mut s = k.owned(wait).await?;
-            if s.open.as_ref().is_some_and(|o| o.session == session) {
-                s.refused = Some("its keys were deleted");
+    pub async fn delete(&self, session: String, wait: Duration) -> Result<()> {
+        let dir = folder(&self.0.dir, &session)?;
+        let mut s = self.admit(false, Some(wait), |_| Ok(())).await?;
+        let k = self.clone();
+        to_its_end(async move {
+            if s.engine.as_ref().is_some_and(|e| e.keys.session == session) {
+                s.refuse("its keys were deleted");
                 s.close().await;
-                s.open = None;
             }
+            sweep(&k.0.dir);
             // In one step: a folder with half its files could pass for a new one.
             let gone = match dir.exists() {
                 true => std::fs::rename(&dir, k.0.dir.join(format!("{GONE}{session}"))),
                 false => Ok(()),
             };
             sweep(&k.0.dir);
-            if s.open.is_none() {
+            s.deleted.insert(session);
+            if s.engine.as_ref().is_none_or(|e| e.db.is_none()) {
                 s.let_go().await;
             }
-            k.0.changed.send_replace(());
+            k.tell();
             gone.map_err(broken)
         })
         .await
     }
 
-    /// The state, with the app in the foreground and the lock held.
-    async fn owned(&self, wait: Duration) -> Result<OwnedMutexGuard<State>, Refused> {
+    /// Wait for the app to be in the foreground, and for the lock. While it's
+    /// `leaving` too, if the file is still open. Stops as soon as `allowed` does.
+    /// Nothing is lost if this is dropped.
+    async fn admit(
+        &self,
+        leaving: bool,
+        wait: Option<Duration>,
+        allowed: impl Fn(&State) -> Result<()>,
+    ) -> Result<OwnedMutexGuard<State>> {
         let mut deadline = None;
         loop {
-            let mut changed = self.0.changed.subscribe();
+            let mut changed = self.0.phase.subscribe();
             let mut s = self.0.state.clone().lock_owned().await;
-            if s.app != App::Here {
+            allowed(&s)?;
+            let now = match self.phase().app {
+                App::Here => true,
+                App::Leaving(until) => leaving && s.lock.is_some() && Instant::now() < until,
+                App::Away => false,
+            };
+            if !now {
                 drop(s);
                 let _ = changed.changed().await;
                 continue;
             }
-            if s.lock.is_some() || s.try_own(&self.0.dir)? {
+            if s.lock.is_some() {
+                return Ok(s);
+            }
+            let took = s.take_lock(&self.0.dir);
+            if took != Ok(false) {
+                // It may have refused the engine that was waiting for it.
+                self.tell();
+                if let Err(e) = took.and(allowed(&s)) {
+                    s.lock = None;
+                    return Err(e);
+                }
                 return Ok(s);
             }
             drop(s);
-            pause(*deadline.get_or_insert_with(|| Instant::now() + wait)).await?;
+            // By the clock, as nobody tells of another process. If it dies, the
+            // system lets go for it.
+            if let Some(wait) = wait
+                && Instant::now() >= *deadline.get_or_insert_with(|| Instant::now() + wait)
+            {
+                return Err(Refused::Busy);
+            }
+            sleep(Duration::from_millis(20)).await;
         }
     }
 
-    /// The state, once `ready`, or why this engine is refused.
-    async fn when(
-        &self,
-        engine: u32,
-        ready: impl Fn(&State) -> bool,
-    ) -> Result<OwnedMutexGuard<State>, Refused> {
-        loop {
-            let mut changed = self.0.changed.subscribe();
-            let s = self.0.state.clone().lock_owned().await;
-            if s.engine != engine {
-                return Err(Refused::Stale("a newer engine has the keys"));
+    /// The engine's file, opened again if it was closed. If it can't be, that
+    /// engine is refused.
+    async fn opened<'a>(&self, s: &'a mut State) -> Result<&'a Db> {
+        const NONE: Refused = Refused::Stale("no engine has started");
+        let engine = s.engine.as_mut().ok_or(NONE)?;
+        if engine.db.is_none() {
+            let dir = folder(&self.0.dir, &engine.keys.session)?;
+            if let Err(e) = engine.open(&dir, false).await {
+                s.refuse("its keys couldn't be opened again");
+                s.let_go().await;
+                self.tell();
+                return Err(e);
             }
-            if let Some(why) = s.refused {
-                return Err(Refused::Stale(why));
-            }
-            if ready(&s) {
-                return Ok(s);
-            }
-            drop(s);
-            let _ = changed.changed().await;
         }
+        s.engine.as_ref().and_then(|e| e.db.as_ref()).ok_or(NONE)
     }
 
-    /// To its end, even if the caller is dropped: a write that goes on with the
-    /// state unlocked could come after the file was let go.
-    async fn run<T: Send + 'static, F: Future<Output = Result<T, Refused>> + Send + 'static>(
-        &self,
-        f: impl FnOnce(Self) -> F,
-    ) -> Result<T, Refused> {
-        tokio::spawn(f(self.clone())).await.map_err(broken)?
+    fn phase(&self) -> Phase {
+        *self.0.phase.borrow()
+    }
+    fn enter(&self, app: App) -> u64 {
+        self.0.phase.send_modify(|p| *p = Phase { app, n: p.n + 1 });
+        self.phase().n
+    }
+    fn tell(&self) {
+        self.0.phase.send_modify(|_| {});
     }
 }
 
+const NEWER: &str = "a newer engine has the keys";
+
 impl State {
-    fn try_own(&mut self, dir: &Path) -> Result<bool, Refused> {
-        std::fs::create_dir_all(dir).map_err(broken)?;
-        let lock = File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(dir.join(LOCK));
-        let lock = lock.map_err(broken)?;
-        match lock.try_lock() {
-            Ok(()) => self.lock = Some(lock),
-            Err(TryLockError::WouldBlock) => return Ok(false),
-            Err(TryLockError::Error(e)) => return Err(broken(e)),
+    fn allows(&self, number: u32) -> Result<()> {
+        match &self.engine {
+            Some(e) if e.number == number => e.refused.map_or(Ok(()), |w| Err(Refused::Stale(w))),
+            _ => Err(Refused::Stale(NEWER)),
         }
+    }
+
+    /// For good: the first reason stays.
+    fn refuse(&mut self, why: &'static str) {
+        if let Some(e) = &mut self.engine {
+            e.refused.get_or_insert(why);
+        }
+    }
+
+    /// Take the lock, unless another process has it, and count a turn. If
+    /// another has counted one since this process last did, or if that can't be
+    /// told, the engine is refused.
+    fn take_lock(&mut self, dir: &Path) -> Result<bool> {
+        let took = self.try_lock(dir);
+        match took {
+            Ok(None) => return Ok(false),
+            Ok(Some((_, before))) if before == self.turn => {}
+            Ok(_) => self.refuse("another process has used the keys"),
+            Err(_) => self.refuse("the lock couldn't be taken"),
+        }
+        let (lock, before) = took?.ok_or(Refused::Busy)?;
+        self.turn = before + 1;
+        self.lock = Some(lock);
         Ok(true)
     }
 
-    /// Open the file again for the engine that had it, if nobody else has been there.
-    async fn take_back(&mut self) -> Result<(), &'static str> {
-        const FAILED: &str = "its keys couldn't be opened again";
-        let open = self.open.as_mut().ok_or(FAILED)?;
-        open.store.reopen().await.map_err(|_| FAILED)?;
-        // The store also needs its account loaded before it finds its own device.
-        let account = open.store.load_account().await.map_err(|_| FAILED)?;
-        let device = account.map(|a| a.identity_keys().curve25519.to_base64());
-        let turn = next_turn(&open.store).await.map_err(|_| FAILED)?;
-        if turn != open.turn + 1 || device != open.device {
-            return Err("another process has used the keys");
+    /// The lock, and the turn before this one. Only processes that are running
+    /// compare turns, so one that's lost with the power does no harm.
+    fn try_lock(&self, dir: &Path) -> Result<Option<(File, u64)>> {
+        std::fs::create_dir_all(dir).map_err(broken)?;
+        let mut file = File::options()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(dir.join(LOCK))
+            .map_err(broken)?;
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => return Ok(None),
+            Err(TryLockError::Error(e)) => return Err(broken(e)),
         }
-        open.turn = turn;
-        Ok(())
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).map_err(broken)?;
+        let before = match bytes.is_empty() {
+            true => 0,
+            false => u64::from_le_bytes(bytes.try_into().map_err(|_| broken("no turn"))?),
+        };
+        let turn = before.checked_add(1).ok_or_else(|| broken("no turn"))?;
+        file.rewind().map_err(broken)?;
+        file.write_all(&turn.to_le_bytes()).map_err(broken)?;
+        Ok(Some((file, before)))
     }
 
-    /// Close the file. Waits for what's being written.
     async fn close(&mut self) {
-        if let (Some(_), Some(open)) = (&self.lock, &mut self.open) {
+        if let Some(e) = &mut self.engine
+            && let Some(db) = e.db.take()
+        {
             // A new engine has made its account since it began.
-            if let Ok(Some(a)) = open.store.load_account().await {
-                open.device = Some(a.identity_keys().curve25519.to_base64());
+            if e.device.is_none()
+                && let Ok(Ok(Some(a))) = db.run(async |store| store.load_account().await).await
+            {
+                e.device = Some(a.identity_keys().curve25519.to_base64());
             }
-            let _ = open.store.close().await;
+            db.close().await;
         }
     }
 
@@ -425,29 +486,109 @@ impl State {
     }
 }
 
-/// A little while, or `Busy` if it's too late.
-async fn pause(deadline: Instant) -> Result<(), Refused> {
-    if Instant::now() >= deadline {
-        return Err(Refused::Busy);
+impl Engine {
+    async fn open(&mut self, dir: &Path, may_create: bool) -> Result<()> {
+        // Looked at first, as opening makes one.
+        if !may_create && !dir.join(FILE).exists() {
+            return Err(Refused::Missing);
+        }
+        let db = Db::open(dir, &self.keys.key).await?;
+        let checked = self.check(&db, may_create).await;
+        match checked {
+            Ok(()) => self.db = Some(db),
+            Err(_) => db.close().await,
+        }
+        checked
     }
-    sleep(Duration::from_millis(20)).await;
-    Ok(())
+
+    /// That it's this device's. The store also needs its account loaded before
+    /// it finds its own device.
+    async fn check(&mut self, db: &Db, may_create: bool) -> Result<()> {
+        let account = db.run(async |store| store.load_account().await).await?;
+        let Some(a) = account.map_err(broken)? else {
+            // An engine that left before it made its account has yet to.
+            return match may_create || self.keys.may_create && self.device.is_none() {
+                true => Ok(()),
+                false => Err(Refused::Missing),
+            };
+        };
+        let device = a.identity_keys().curve25519.to_base64();
+        if a.user_id().as_str() != self.keys.user_id
+            || a.device_id().as_str() != self.keys.device_id
+            || self.device.as_ref().is_some_and(|d| *d != device)
+        {
+            return Err(broken("these are another device's keys"));
+        }
+        self.device = Some(device);
+        Ok(())
+    }
 }
 
-async fn next_turn(store: &SqliteCryptoStore) -> Result<u64, Refused> {
-    let turn = match store.get_custom_value(TURN).await.map_err(broken)? {
-        Some(v) => u64::from_le_bytes(v.try_into().map_err(|_| broken("a turn that isn't one"))?),
-        None => 0,
-    } + 1;
-    store
-        .set_custom_value(TURN, turn.to_le_bytes().to_vec())
-        .await
-        .map_err(broken)?;
-    Ok(turn)
+impl Db {
+    async fn open(dir: &Path, key: &Zeroizing<[u8; 32]>) -> Result<Self> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_time()
+            .build()
+            .map_err(broken)?;
+        let (dir, key) = (dir.to_owned(), key.clone());
+        let open = async move { SqliteCryptoStore::open_with_key(dir, Some(&key[..])).await };
+        let store = runtime.spawn(open).await;
+        let mut db = Self {
+            store: None,
+            runtime: Some(runtime),
+        };
+        match store.map_err(broken).and_then(|s| s.map_err(broken)) {
+            Ok(store) => {
+                db.store = Some(store);
+                Ok(db)
+            }
+            Err(e) => {
+                db.close().await;
+                Err(e)
+            }
+        }
+    }
+
+    /// An error if it panics.
+    async fn run<T: Send + 'static, F: Future<Output = T> + Send + 'static>(
+        &self,
+        f: impl FnOnce(SqliteCryptoStore) -> F,
+    ) -> Result<T> {
+        let (Some(store), Some(runtime)) = (&self.store, &self.runtime) else {
+            return Err(broken("the file is closed"));
+        };
+        runtime.spawn(f(store.clone())).await.map_err(broken)
+    }
+
+    async fn close(self) {
+        // Merges the write-ahead log, which connections that close at the same
+        // time may each leave to the other.
+        let _ = self.run(async |store| store.close().await).await;
+        let _ = tokio::task::spawn_blocking(move || drop(self)).await;
+    }
+}
+
+impl Drop for Db {
+    fn drop(&mut self) {
+        drop(self.store.take());
+        // Waits for what it has under way: the connections closing. In a thread
+        // of its own, as Tokio lets none of its own wait like that.
+        let runtime = self.runtime.take();
+        let _ = std::thread::spawn(move || drop(runtime)).join();
+    }
+}
+
+/// Also if whoever asked stops waiting: the rest of it would come after the
+/// state was unlocked, and maybe after the file was let go.
+async fn to_its_end<T: Send + 'static>(
+    f: impl Future<Output = Result<T>> + Send + 'static,
+) -> Result<T> {
+    tokio::spawn(f).await.map_err(broken)?
 }
 
 /// A session's folder. Its name comes from the page, so it can't be a way out of `dir`.
-fn folder(dir: &Path, session: &str) -> Result<PathBuf, Refused> {
+fn folder(dir: &Path, session: &str) -> Result<PathBuf> {
     let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
     if session.is_empty() || session.starts_with(GONE) || !session.chars().all(plain) {
         return Err(Refused::Broken("not a session's name".into()));
