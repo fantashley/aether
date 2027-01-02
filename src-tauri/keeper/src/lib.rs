@@ -77,12 +77,12 @@ pub struct Keys {
 /// How `leave` went.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Left {
-    /// Whoever comes back first carries on.
+    /// The file is closed, and the engine carries on if nobody else uses it.
     Ready,
     /// There was no time to finish the sync: that engine is refused for good.
     CutOff,
-    /// The app came back first, and has kept the file open.
-    Stayed,
+    /// Nothing was done: `come`, or another `leave`, came before it could be.
+    Overtaken,
 }
 
 #[derive(Clone, Copy)]
@@ -140,7 +140,7 @@ struct Shared {
     numbers: AtomicU32,
 }
 
-/// Cheap to clone. What it's asked is carried out one at a time. Whoever stops
+/// Used within a Tokio runtime. Cheap to clone. What it's asked is carried out one at a time. Whoever stops
 /// waiting before its turn is forgotten; after that, it's carried out to its end.
 #[derive(Clone)]
 pub struct Keeper(Arc<Shared>);
@@ -182,7 +182,7 @@ impl Keeper {
         };
         let mut s = self.admit(false, Some(wait), allowed).await?;
         let k = self.clone();
-        to_its_end(async move {
+        self.to_its_end(async move {
             s.close().await;
             let engine = s.engine.insert(Engine {
                 number,
@@ -210,7 +210,7 @@ impl Keeper {
         let answer = async {
             let mut s = self.admit(true, None, |s| s.allows(engine)).await?;
             let k = self.clone();
-            to_its_end(async move {
+            self.to_its_end(async move {
                 let db = k.opened(&mut s).await?;
                 // The SDK's store panics over some of what it can't find.
                 let answer = db
@@ -234,7 +234,7 @@ impl Keeper {
     pub async fn sync_begins(&self, engine: u32) -> Result<()> {
         let mut s = self.admit(false, None, |s| s.allows(engine)).await?;
         let k = self.clone();
-        to_its_end(async move {
+        self.to_its_end(async move {
             k.opened(&mut s).await?;
             if let Some(e) = &mut s.engine {
                 e.syncing = true;
@@ -255,17 +255,18 @@ impl Keeper {
 
     /// The app is going to the background. Lets the sync being taken in finish,
     /// for up to `within`, then closes the file and lets go. A call already
-    /// under way by then is waited for, and no other is started.
-    pub async fn leave(&self, within: Duration) -> Left {
+    /// under way by then is waited for, and no other is started. All this from
+    /// when it's called, and whether or not it's awaited.
+    pub fn leave(&self, within: Duration) -> impl Future<Output = Left> + Send + use<> {
         let deadline = Instant::now() + within;
         let n = self.enter(App::Leaving(deadline));
         let k = self.clone();
-        let left = to_its_end(async move {
+        let left = self.to_its_end(async move {
             loop {
                 let mut changed = k.0.phase.subscribe();
                 let mut s = k.0.state.lock().await;
                 if k.phase().n != n {
-                    return Ok(Left::Stayed);
+                    return Ok(Left::Overtaken);
                 }
                 let syncing = |e: &Engine| e.syncing && e.refused.is_none();
                 let cut = s.engine.as_ref().is_some_and(syncing);
@@ -289,7 +290,7 @@ impl Keeper {
                 return Ok(if cut { Left::CutOff } else { Left::Ready });
             }
         });
-        left.await.unwrap_or(Left::CutOff)
+        async { left.await.unwrap_or(Left::CutOff) }
     }
 
     /// The app is in the foreground. The next to need the file takes it back. If
@@ -299,12 +300,14 @@ impl Keeper {
     }
 
     /// Delete a session's keys, after signing out. What's left of one that was
-    /// cut short goes the next time.
+    /// cut short goes the next time. After an error they may still be there, for
+    /// another process too: ask again. That a name was deleted isn't remembered
+    /// when the app next starts, so it's up to the caller not to use it again.
     pub async fn delete(&self, session: String, wait: Duration) -> Result<()> {
         let dir = folder(&self.0.dir, &session)?;
         let mut s = self.admit(false, Some(wait), |_| Ok(())).await?;
         let k = self.clone();
-        to_its_end(async move {
+        self.to_its_end(async move {
             if s.engine.as_ref().is_some_and(|e| e.keys.session == session) {
                 s.refuse("its keys were deleted");
                 s.close().await;
@@ -347,6 +350,7 @@ impl Keeper {
             };
             if !now {
                 drop(s);
+                deadline = None;
                 let _ = changed.changed().await;
                 continue;
             }
@@ -392,12 +396,35 @@ impl Keeper {
         s.engine.as_ref().and_then(|e| e.db.as_ref()).ok_or(NONE)
     }
 
+    /// Also if whoever asked stops waiting: the rest of it would come after the
+    /// state was unlocked, and maybe after the file was let go. If it panics,
+    /// the engine is refused.
+    fn to_its_end<T: Send + 'static, F: Future<Output = Result<T>> + Send + 'static>(
+        &self,
+        f: F,
+    ) -> impl Future<Output = Result<T>> + Send + use<T, F> {
+        let k = self.clone();
+        let task = tokio::spawn(async move {
+            let done = tokio::spawn(f).await;
+            if done.is_err() {
+                k.0.state.lock().await.refuse("the keeper panicked");
+                k.tell();
+            }
+            done.map_err(broken)?
+        });
+        async { task.await.map_err(broken)? }
+    }
+
     fn phase(&self) -> Phase {
         *self.0.phase.borrow()
     }
     fn enter(&self, app: App) -> u64 {
-        self.0.phase.send_modify(|p| *p = Phase { app, n: p.n + 1 });
-        self.phase().n
+        let mut n = 0;
+        self.0.phase.send_modify(|p| {
+            n = p.n + 1;
+            *p = Phase { app, n };
+        });
+        n
     }
     fn tell(&self) {
         self.0.phase.send_modify(|_| {});
@@ -579,14 +606,6 @@ impl Drop for Db {
     }
 }
 
-/// Also if whoever asked stops waiting: the rest of it would come after the
-/// state was unlocked, and maybe after the file was let go.
-async fn to_its_end<T: Send + 'static>(
-    f: impl Future<Output = Result<T>> + Send + 'static,
-) -> Result<T> {
-    tokio::spawn(f).await.map_err(broken)?
-}
-
 /// A session's folder. Its name comes from the page, so it can't be a way out of `dir`.
 fn folder(dir: &Path, session: &str) -> Result<PathBuf> {
     let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
@@ -602,5 +621,43 @@ fn sweep(dir: &Path) {
         if entry.file_name().to_string_lossy().starts_with(GONE) {
             let _ = std::fs::remove_dir_all(entry.path());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_each_coming_and_leaving() {
+        let k = Keeper::new("unused");
+        let many = || (0..50_000).map(|_| k.enter(App::Here)).collect::<Vec<_>>();
+        let all: HashSet<u64> = std::thread::scope(|s| {
+            let (a, b) = (s.spawn(many), s.spawn(many));
+            [a, b].into_iter().flat_map(|t| t.join().unwrap()).collect()
+        });
+        assert_eq!(all.len(), 100_000);
+    }
+
+    #[tokio::test]
+    async fn refuses_the_engine_if_it_panics_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let k = Keeper::new(dir.path());
+        k.come();
+        let keys = Keys {
+            session: "one".into(),
+            key: [7; 32].into(),
+            user_id: "@me:example.org".into(),
+            device_id: "PHONE".into(),
+            may_create: true,
+        };
+        let n = k.begin(keys, Duration::ZERO).await.unwrap();
+        let s = k.0.state.clone().lock_owned().await;
+        let panics = k.to_its_end::<(), _>(async move {
+            let _s = s;
+            panic!("on purpose");
+        });
+        assert!(panics.await.is_err());
+        assert!(matches!(k.sync_begins(n).await, Err(Refused::Stale(_))));
     }
 }

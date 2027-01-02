@@ -242,7 +242,7 @@ async fn stays_if_the_app_comes_back_first() {
     let mut left = Box::pin(k.leave(LONG));
     assert!(waits(&mut left).await);
     k.come();
-    assert_eq!(left.await, Left::Stayed);
+    assert_eq!(left.await, Left::Overtaken);
     k.sync_ends(n).await;
     k.sync_begins(n).await.unwrap();
     e.set_custom_value("k", vec![1]).await.unwrap();
@@ -492,7 +492,8 @@ async fn an_engine_may_leave_before_it_has_an_account() {
     identity(&e).await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+// On one thread, so that no call gets on while this isn't waiting.
+#[tokio::test]
 async fn starts_nothing_after_the_deadline() {
     let (_dir, k, _, e) = app().await;
     let (done, e) = (Arc::new(AtomicUsize::new(0)), Arc::new(e));
@@ -506,17 +507,50 @@ async fn starts_nothing_after_the_deadline() {
         })
         .collect();
     while done.load(SeqCst) == 0 {
-        sleep(Duration::from_micros(50)).await;
+        tokio::task::yield_now().await;
     }
     assert_eq!(k.leave(Duration::ZERO).await, Left::Ready);
-    let before = done.load(SeqCst);
-    assert!(before < 250, "{before}");
     sleep(SOON).await;
-    assert!(done.load(SeqCst) <= before + 1);
+    let before = done.load(SeqCst);
+    assert!(before < 300);
+    sleep(SOON).await;
+    assert_eq!(done.load(SeqCst), before);
     k.come();
     for call in calls {
         call.await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn comes_and_leaves_in_the_order_its_told() {
+    let (_dir, k, n, e) = app().await;
+    let left = k.leave(LONG);
+    k.come();
+    assert_eq!(left.await, Left::Overtaken);
+    let saved = timeout(LONG, e.set_custom_value("k", vec![1])).await;
+    saved.expect("an answer").unwrap();
+    k.sync_begins(n).await.unwrap();
+    // Also if it isn't awaited.
+    drop(k.leave(Duration::ZERO));
+    assert!(stale(
+        timeout(LONG, k.sync_begins(n)).await.expect("an answer")
+    ));
+}
+
+#[tokio::test]
+async fn waits_as_long_again_after_the_background() {
+    let (dir, k, _, _) = app().await;
+    let extension = here(dir.path()).await;
+    let mut begun = Box::pin(extension.begin(keys(false), SOON * 3));
+    assert!(waits(&mut begun).await);
+    extension.leave(LONG).await;
+    for _ in 0..3 {
+        assert!(waits(&mut begun).await);
+    }
+    extension.come();
+    assert!(waits(&mut begun).await);
+    k.leave(LONG).await;
+    begun.await.unwrap();
 }
 
 #[tokio::test]
@@ -528,7 +562,7 @@ async fn an_earlier_leave_doesnt_end_a_later_one() {
     k.come();
     let mut second = Box::pin(k.leave(LONG));
     assert!(waits(&mut second).await);
-    assert_eq!(first.await, Left::Stayed);
+    assert_eq!(first.await, Left::Overtaken);
     sleep(SOON * 3).await;
     e.set_custom_value("k", vec![1]).await.unwrap();
     k.sync_ends(n).await;
