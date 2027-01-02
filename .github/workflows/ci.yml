@@ -23,16 +23,11 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - name: Where the iPhone's crypto package was built
-        # Before npm installs it, and could run something of its.
+        # Before npm installs it, and could run something of its. In each job that
+        # does: one that waited for another would be skipped if that failed, and GitHub takes that for a pass.
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          node scripts/cryptoBridge.ts
-          locked() { node -p "require('./package-lock.json').packages['node_modules/@fantashley/matrix-sdk-crypto-wasm-bridged'].$1"; }
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/crypto.tgz" "$(locked resolved)"
-          [ "sha512-$(openssl dgst -sha512 -binary "$RUNNER_TEMP/crypto.tgz" | base64 -w0)" = "$(locked integrity)" ] || { echo "::error::The release isn't what package-lock.json has"; exit 1; }
-          gh attestation verify "$RUNNER_TEMP/crypto.tgz" --repo fantashley/aether --source-ref refs/heads/main \
-            --signer-workflow fantashley/aether/.github/workflows/crypto-wasm.yml
+        run: node scripts/cryptoBridge.ts --attested
       - run: npm ci
       - name: Version and release notes
         run: npm run release:check
@@ -57,6 +52,14 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - name: Where the iPhone's crypto package was built
+        # As in the job above: Nix's build runs npm too.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/cryptoBridge.ts --attested
       # It authenticates GitHub API calls with the job's token by default.
       - uses: cachix/install-nix-action@v32
       - name: nix flake check
