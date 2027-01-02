@@ -275,7 +275,7 @@ function deleteDatabase(name: string): Promise<void> {
 export async function deleteCryptoStore(sessionId: string): Promise<void> {
   markRetired(sessionId);
   // Also in a version that no longer puts keys there. And where it does, whatever the mark says: asking for nothing to be deleted does no harm.
-  if (localStorage.getItem(APP_KEYS_MARK + sessionId) !== null || (appKeysOn() && /^[\w-]+$/.test(sessionId))) await removeAppKeys(sessionId);
+  if (localStorage.getItem(APP_KEYS_MARK + sessionId) !== null || (sessionId.startsWith("trial-") && appKeysOn() && /^[\w-]+$/.test(sessionId))) await removeAppKeys(sessionId);
   await Promise.all([...cryptoDatabases(sessionId), syncDatabase(sessionId)].map(deleteDatabase));
   localStorage.removeItem(STORE_MARK + sessionId);
   localStorage.removeItem(BLOCKED_MARK + sessionId);
@@ -294,7 +294,7 @@ export async function purgeRetiredCryptoStores(): Promise<void> {
   // An earlier version takes a session with its keys in the app's file for none, and forgets it without retiring it.
   const marked = Object.keys(localStorage).filter((k) => k.startsWith(APP_KEYS_MARK)).map((k) => k.slice(APP_KEYS_MARK.length));
   for (const id of new Set([...retiredSessionIds(), ...marked])) {
-    if (id === current) continue;
+    if (id === current || id.startsWith("trial-")) continue; // Test build: src/trial.ts looks after its own.
     await navigator.locks
       .request(lockName(id), { mode: "exclusive", ifAvailable: true }, async (lock) => {
         if (lock) await deleteCryptoStore(id);

@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { timed } from "../trialTimes";
 
 // On an iPhone, a session's message keys can be in a file of the app's rather
 // than in the web view's storage, so that its notification extension can read
@@ -23,7 +24,7 @@ export class AppKeysError extends Error {
 }
 
 const ask = <T>(command: string, args?: Record<string, unknown> | Uint8Array, headers?: Record<string, string>) =>
-  invoke<T>(`plugin:aether|${command}`, args, headers && { headers }).catch((err) => {
+  (command === "call_keys" || command === "has_keys" ? invoke<T>(`plugin:aether|${command}`, args, headers && { headers }) : timed(command, () => invoke<T>(`plugin:aether|${command}`, args, headers && { headers }))).catch((err) => {
     throw new AppKeysError(err);
   });
 
@@ -95,8 +96,11 @@ export class AppKeys {
     if (this.lost) throw this.lost;
     try {
       // A copy: the library's memory may move while this is on its way.
-      const answer = new Uint8Array(await ask<ArrayBuffer>("call_keys", req.slice(), { engine: String(this.#engine) }));
-      if (refused(answer)) throw new AppKeysError((JSON.parse(new TextDecoder().decode(answer)) as { Err: unknown }).Err);
+      const answer = await timed("call_keys", async () => {
+        const answer = new Uint8Array(await ask<ArrayBuffer>("call_keys", req.slice(), { engine: String(this.#engine) }));
+        if (refused(answer)) throw new AppKeysError((JSON.parse(new TextDecoder().decode(answer)) as { Err: unknown }).Err);
+        return answer;
+      });
       // Another call may have failed meanwhile.
       if (this.lost) throw this.lost;
       return answer;
