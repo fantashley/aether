@@ -1,5 +1,5 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
-import { existsSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, onTestFailed, vi } from "vitest";
 import { createClient, type MatrixClient, MemoryStore, SyncAccumulator } from "matrix-js-sdk";
@@ -126,6 +126,7 @@ let app: App;
 let apps: App[];
 let me: MatrixClient;
 let clients: MatrixClient[];
+let starting: AbortController | undefined;
 let bob: MatrixClient;
 let room: string;
 /** Called with Aether's next sync that has a key in it, before Aether gets it. */
@@ -156,8 +157,19 @@ function launch() {
 async function start() {
   h.saved = rooms.open();
   again.mockClear();
-  me = await startClient(session, () => {}, "owned", undefined, again);
+  // One that was stopped may still ask.
+  const mine = new AbortController();
+  starting?.abort();
+  starting = mine;
+  me = await startClient(session, () => {}, "owned", undefined, (why) => mine.signal.aborted || again(why));
   clients.push(me);
+}
+/** As Aether recovers by itself (App.tsx): another client, in the same page and with the same keeper. */
+async function startAgain() {
+  app.request = (req) => req;
+  app.reply = (_, body) => body;
+  await stopClient(me);
+  await start();
 }
 /** As iOS ends Aether and the person opens it again. */
 async function reopen(gated = true) {
@@ -212,7 +224,7 @@ beforeEach(async () => {
     const got = (await res.clone().json()) as { next_batch: string; rooms?: object; to_device?: { events?: unknown[] } };
     note("gets what's after", since, "up to", got.next_batch, "with", got.to_device?.events?.length ?? 0, "to the device and", JSON.stringify(got.rooms ?? {}).match(/\$[\w-]{43}/g) ?? "no events");
     if (got.to_device?.events?.length) {
-      keys++;
+      keys += got.to_device.events.length;
       keyUpTo = got.next_batch;
       const act = onKey;
       onKey = null;
@@ -290,7 +302,7 @@ const ways: Record<string, () => unknown> = {
     });
   },
 };
-it.each(Object.keys(ways))("loses no key when %s", async (what) => {
+it.each([startAgain, reopen].flatMap((recover) => Object.keys(ways).map((what) => [what, recover === reopen ? "it's ended" : "it starts again by itself", recover] as const)))("loses no key when %s, and %s", async (what, _, recover) => {
   rooms.due = true;
   onKey = ways[what]!;
   const id = await send("just then");
@@ -298,7 +310,7 @@ it.each(Object.keys(ways))("loses no key when %s", async (what) => {
   await over;
   // Long enough to ask for what's next, which it mustn't.
   await sleep(1_000);
-  await reopen();
+  await recover();
   expect(syncsHeld(me)).toBeNull();
   expect(await read(id)).toBe("just then");
   // It hadn't been saved, so the homeserver had to give it again.
@@ -354,11 +366,14 @@ it("finishes a sync before it lets go of the keys", async () => {
   expect(left).toEqual({ how: "ready", savedUpTo: keyUpTo });
   await another();
   await app.tell("come");
+  const next = await send("and another"); // For Aether to notice by.
   await until(() => again.mock.calls.length);
+  const before = keys;
   await reopen();
   expect(await read(id)).toBe("just then");
-  // It had been saved: it wasn't given again.
-  expect(keys).toBe(2);
+  expect(await read(next)).toBe("and another");
+  // It had been saved: only the other one's came after that.
+  expect(keys - before).toBe(1);
 });
 
 it.each([
@@ -366,7 +381,8 @@ it.each([
   ["file's key", "chain", "keys"],
 ])("neither syncs nor makes other keys once the %s is gone", async (_, gone, left) => {
   const query = async () => JSON.stringify((await bob.downloadKeysForUsers([session.userId])).device_keys);
-  const files = (of: string) => readdirSync(join(dir, of), { recursive: true }).sort();
+  // All but the locks and logs, which opening it touches.
+  const files = (of: string) => readdirSync(join(dir, of), { recursive: true, encoding: "utf8" }).filter((f) => of === "chain" || f.endsWith(".sqlite3")).sort().map((f) => [f, readFileSync(join(dir, of, f)).toString("base64")]);
   const published = await query();
   await app.kill();
   const before = files(left);

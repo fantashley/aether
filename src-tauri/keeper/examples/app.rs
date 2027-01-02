@@ -45,7 +45,13 @@ impl Keychain for Chain {
 
 const WAIT: Duration = Duration::from_secs(10);
 
-async fn answer(keeper: &Keeper, chain: Chain, name: &str, body: &[u8]) -> Result<Vec<u8>, String> {
+async fn answer(
+    keeper: &Keeper,
+    chain: Chain,
+    left: Option<impl Future<Output = Left>>,
+    name: &str,
+    body: &[u8],
+) -> Result<Vec<u8>, String> {
     let said = |e: Refused| e.to_string();
     if name == "call_keys" {
         let (engine, req) = body.split_first_chunk::<4>().ok_or("no engine")?;
@@ -80,15 +86,12 @@ async fn answer(keeper: &Keeper, chain: Chain, name: &str, body: &[u8]) -> Resul
                 .map_err(said)?
         ),
         // What iOS tells it.
-        "come" => json!(keeper.come()),
-        "leave" => {
-            let within = Duration::from_millis(args["within"].as_u64().unwrap_or_default());
-            json!(match keeper.leave(within).await {
-                Left::Ready => "ready",
-                Left::CutOff => "cut off",
-                Left::Overtaken => "overtaken",
-            })
-        }
+        "come" => json!(null),
+        "leave" => json!(match left.ok_or("not told")?.await {
+            Left::Ready => "ready",
+            Left::CutOff => "cut off",
+            Left::Overtaken => "overtaken",
+        }),
         _ => return Err(format!("no such request: {name}")),
     };
     serde_json::to_vec(&answer).map_err(|e| e.to_string())
@@ -103,11 +106,21 @@ async fn main() -> std::io::Result<()> {
         let mut request = vec![0; length as usize];
         input.read_exact(&mut request).await?;
         let (keeper, chain, output) = (keeper.clone(), chain.clone(), output.clone());
+        // As in the app, these two take effect before anything asked after them.
+        let (name, body) = request[5..].split_at(request[4] as usize);
+        let left = (name == b"leave").then(|| {
+            let args: Value = serde_json::from_slice(body).unwrap_or_default();
+            let within = args["within"].as_u64().unwrap_or_default();
+            keeper.leave(Duration::from_millis(within))
+        });
+        if name == b"come" {
+            keeper.come();
+        }
         tokio::spawn(async move {
             let (number, rest) = request.split_at(4);
             let (name, body) = rest[1..].split_at(rest[0] as usize);
             let name = String::from_utf8_lossy(name);
-            let (refused, body) = match answer(&keeper, chain, &name, body).await {
+            let (refused, body) = match answer(&keeper, chain, left, &name, body).await {
                 Ok(body) => (0, body),
                 Err(why) => (1, why.into_bytes()),
             };
