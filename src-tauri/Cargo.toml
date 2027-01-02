@@ -6,7 +6,7 @@ edition = "2024"
 rust-version = "1.100"
 
 [workspace]
-members = ["plugins/aether"]
+members = ["keeper", "plugins/aether"]
 # A workspace of its own, as most of it is for the crypto package, not the app.
 exclude = ["crypto-bridge"]
 
