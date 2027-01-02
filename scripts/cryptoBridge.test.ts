@@ -39,14 +39,14 @@ describe("the locked crypto packages", () => {
   });
 });
 
-describe("an iPhone build", () => {
+describe("a build", () => {
   const ours = Buffer.from("ours");
   const other: [string, Buffer] = ["openjpeg-1.wasm", Buffer.from("images")];
 
-  it("has our crypto package, and no other", () => {
-    expect(builtProblems(new Map([["crypto_bg-1.wasm", ours], other]), ours)).toEqual([]);
-    expect(builtProblems(new Map([["crypto_bg-1.wasm", Buffer.from("upstream's")]]), ours)).toEqual([expect.stringContaining("isn't")]);
-    expect(builtProblems(new Map([["crypto_bg-1.wasm", ours], ["crypto_bg-2.wasm", ours]]), ours)).toEqual([expect.stringContaining("2 crypto packages")]);
-    expect(builtProblems(new Map([other]), ours)).toEqual([expect.stringContaining("0 crypto packages")]);
+  it("has the crypto package it should, and no other", () => {
+    expect(builtProblems(new Map([["crypto_bg-1.wasm", ours], other]), BRIDGED, ours)).toEqual([]);
+    expect(builtProblems(new Map([["crypto_bg-1.wasm", Buffer.from("upstream's")]]), BRIDGED, ours)).toEqual([expect.stringContaining("isn't")]);
+    expect(builtProblems(new Map([["crypto_bg-1.wasm", ours], ["crypto_bg-2.wasm", ours]]), BRIDGED, ours)).toEqual([expect.stringContaining("2 crypto packages")]);
+    expect(builtProblems(new Map([other]), BRIDGED, ours)).toEqual([expect.stringContaining("0 crypto packages")]);
   });
 });

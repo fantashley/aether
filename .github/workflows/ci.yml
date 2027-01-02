@@ -22,6 +22,17 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
+      - name: Where the iPhone's crypto package was built
+        # Before npm installs it, and could run something of its.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/cryptoBridge.ts
+          locked() { node -p "require('./package-lock.json').packages['node_modules/@fantashley/matrix-sdk-crypto-wasm-bridged'].$1"; }
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/crypto.tgz" "$(locked resolved)"
+          [ "sha512-$(openssl dgst -sha512 -binary "$RUNNER_TEMP/crypto.tgz" | base64 -w0)" = "$(locked integrity)" ] || { echo "::error::The release isn't what package-lock.json has"; exit 1; }
+          gh attestation verify "$RUNNER_TEMP/crypto.tgz" --repo fantashley/aether --source-ref refs/heads/main \
+            --signer-workflow fantashley/aether/.github/workflows/crypto-wasm.yml
       - run: npm ci
       - name: Version and release notes
         run: npm run release:check
@@ -30,20 +41,13 @@ jobs:
       - name: Test
         run: npm test
       - name: Build
-        run: npm run build
-      - name: The iPhone's crypto package
-        env:
-          GH_TOKEN: ${{ github.token }}
+        run: |
+          npm run build
+          npm run crypto:check -- --built=web
+      - name: Build for the iPhone
         run: |
           TAURI_ENV_PLATFORM=ios npx vite build --logLevel warn
-          npm run crypto:check -- --built
-          # npm has checked that what it installed has the lockfile's checksum. Check that our workflow built that.
-          url=$(node -p 'require("./package-lock.json").packages["node_modules/@fantashley/matrix-sdk-crypto-wasm-bridged"].resolved')
-          sum=$(node -p 'require("./package-lock.json").packages["node_modules/@fantashley/matrix-sdk-crypto-wasm-bridged"].integrity')
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/crypto.tgz" "$url"
-          [ "sha512-$(openssl dgst -sha512 -binary "$RUNNER_TEMP/crypto.tgz" | base64 -w0)" = "$sum" ] || { echo "::error::The release isn't what package-lock.json has"; exit 1; }
-          gh attestation verify "$RUNNER_TEMP/crypto.tgz" --repo fantashley/aether --source-ref refs/heads/main \
-            --signer-workflow fantashley/aether/.github/workflows/crypto-wasm.yml
+          npm run crypto:check -- --built=ios
 
   nix:
     # The package the dotfiles deploy: catches an npmDepsHash that no longer

@@ -1,9 +1,10 @@
 // The iPhone app's crypto package, which keeps the keys in the app's file.
 // See src-tauri/crypto-bridge/README.md.
 //
-//   npm run crypto:check               whether it goes with matrix-js-sdk, and is the one we published
-//   npm run crypto:check -- --latest   and was built from the source that's here
-//   npm run crypto:check -- --built    and is the only one in the build in dist
+//   npm run crypto:check                   whether it goes with matrix-js-sdk, and is the one we published
+//   npm run crypto:check -- --latest       and was built from the source that's here
+//   npm run crypto:check -- --built=ios    and is the only one in the build in dist
+//   npm run crypto:check -- --built=web    or that build has only upstream's
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -40,24 +41,25 @@ export function problems(lock: Lock, source?: Source): string[] {
   return found;
 }
 
-/** What's wrong with the crypto code of an iPhone build: it must have the one package. `wasm` is the build's WebAssembly files. */
-export function builtProblems(wasm: Map<string, Buffer>, bridged: Buffer): string[] {
+/** What's wrong with a build's crypto code: it must have the one package. `wasm` is the build's WebAssembly files, and `its` the package's. */
+export function builtProblems(wasm: Map<string, Buffer>, name: string, its: Buffer): string[] {
   const crypto = [...wasm].filter(([name]) => name.includes("crypto"));
   if (crypto.length !== 1) return [`The build has ${crypto.length} crypto packages, not 1: ${crypto.map(([name]) => name).join(", ")}`];
-  return crypto[0]![1].equals(bridged) ? [] : [`The build's crypto package isn't ${BRIDGED}.`];
+  return crypto[0]![1].equals(its) ? [] : [`The build's crypto package isn't ${name}.`];
 }
 
 function main() {
   const args = process.argv.slice(2);
-  const unknown = args.find((arg) => arg !== "--latest" && arg !== "--built");
-  if (unknown !== undefined) throw new Error(`Unknown option "${unknown}". There are --latest and --built.`);
+  const unknown = args.find((arg) => !["--latest", "--built=ios", "--built=web"].includes(arg));
+  if (unknown !== undefined) throw new Error(`Unknown option "${unknown}". There are --latest, --built=ios and --built=web.`);
   const json = <T>(file: string) => JSON.parse(readFileSync(join(ROOT, file), "utf8")) as T;
   const found = problems(json<Lock>("package-lock.json"), args.includes("--latest") ? json<Source>("src-tauri/crypto-bridge/source.json") : undefined);
-  if (args.includes("--built")) {
-    const dist = join(ROOT, "dist/assets");
-    const wasm = readdirSync(dist).filter((name) => name.endsWith(".wasm"));
-    const bridged = readFileSync(join(ROOT, "node_modules", BRIDGED, "pkg/matrix_sdk_crypto_wasm_bg.wasm"));
-    found.push(...builtProblems(new Map(wasm.map((name) => [name, readFileSync(join(dist, name))])), bridged));
+  for (const [option, name] of [["--built=ios", BRIDGED], ["--built=web", UPSTREAM]] as const) {
+    if (!args.includes(option)) continue;
+    const dist = join(ROOT, "dist");
+    const wasm = readdirSync(dist, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".wasm"));
+    const its = readFileSync(join(ROOT, "node_modules", name, "pkg/matrix_sdk_crypto_wasm_bg.wasm"));
+    found.push(...builtProblems(new Map(wasm.map((file) => [file, readFileSync(join(dist, file))])), name, its));
   }
   if (found.length) throw new Error(found.join("\n"));
   console.log("The crypto packages are in order.");

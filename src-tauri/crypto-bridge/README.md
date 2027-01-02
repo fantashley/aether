@@ -34,6 +34,6 @@ gh attestation verify <package>.tgz --repo fantashley/aether --signer-workflow f
 It takes two pull requests, since the package is only published from main:
 
 1. The change here. Until the second one, the web view keeps the last package, and `npm run testflight` refuses to build.
-2. The new package: `npm install --save-exact <the release's .tgz>`, and the new `npmDepsHash` in `flake.nix`. An update to matrix-js-sdk that needs the new version goes in here.
+2. The new package. Download it and check its attestation as above, before npm can run anything of it. Then `npm install --save-exact <the release's .tgz>`, and the new `npmDepsHash` in `flake.nix`. An update to matrix-js-sdk that needs the new version goes in here.
 
 `vite.config.ts` puts it in place of upstream's in an iPhone build, for matrix-js-sdk as well. `npm run crypto:check` says whether it goes with matrix-js-sdk, and CI checks where it was built.

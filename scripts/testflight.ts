@@ -128,7 +128,7 @@ async function main() {
       ["run", "tauri", "--", "ios", "build", "--export-method", "app-store-connect", "--config", JSON.stringify({ bundle: { iOS: { bundleVersion: build } } })],
       { AETHER_BUILD: build },
     );
-    await run("npm", ["run", "crypto:check", "--", "--built"]);
+    await run("npm", ["run", "crypto:check", "--", "--built=ios"]);
     const ipa = join(COPY, BUILT, "arm64/Aether.ipa");
     mkdirSync(dirname(IPA), { recursive: true });
     copyFileSync(ipa, IPA);
