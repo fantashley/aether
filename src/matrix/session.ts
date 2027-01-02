@@ -7,7 +7,7 @@ import { forgetPush, stopPushToSignOut } from "./push";
 import { OAuthSetupError, OAuthTokens, dropPendingSignIn, keepPasswordsHome, discoverOAuth, haltClient, revokeOAuthSession } from "./oauth";
 import { cryptoCallbacksFor } from "./verification";
 import { tokensSettled } from "./keptTokens";
-import { cryptoKeyFor, cryptoPrefix, deviceCryptoBlocked, hasOpenedStore, markStoreOpened, prepareStoreMark, setEncryptionUnavailable } from "./crypto";
+import { cryptoKeyFor, cryptoPrefix, deviceCryptoBlocked, encryptionHasRun, markStoreOpened, prepareStoreMark, setEncryptionUnavailable } from "./crypto";
 import {
   STORAGE_KEY,
   clearSession,
@@ -260,7 +260,8 @@ export async function startClient(
   };
   window.addEventListener("storage", onStorage);
   const untrack = trackFreshness(client, (why) => {
-    if (ended) return true;
+    // Held: what's saved is still good, and it's started again in its own time.
+    if (ended || syncsHeld(client)) return true;
     if (saved) rebuildSavedRooms(session.id);
     return onStartAgain?.(why) ?? false;
   });
@@ -342,7 +343,7 @@ async function startCrypto(client: MatrixClient, session: Session, mode: CryptoM
   // Encryption isn't starting, for `why`. No sync either, then, if others may have sent this device keys.
   const without = async (why: string) => {
     setEncryptionUnavailable(client, why);
-    if (!hasOpenedStore(session.id)) return;
+    if (!(await encryptionHasRun(session.id))) return;
     if (!(await toShow)) throw new EncryptionNotStarted(why);
     keys.onFailed(`Aether isn't fetching new messages, as it couldn't keep their keys. It keeps trying. ${why}`);
   };
@@ -388,11 +389,12 @@ async function startCrypto(client: MatrixClient, session: Session, mode: CryptoM
     fence();
     // Blocked: what could open keys sent to this device isn't here, and never will be, so syncing loses none.
     if (blocked) return setEncryptionUnavailable(client, blocked);
-    prepareStoreMark(session.id);
+    await prepareStoreMark(session.id);
+    fence();
     await client.initRustCrypto({ cryptoDatabasePrefix: cryptoPrefix(session.id), storageKey });
     takeTurns(client, keys.onSyncKeys);
     try {
-      markStoreOpened(session.id);
+      await markStoreOpened(session.id);
     } catch (err) {
       // It's running, but a later start couldn't tell that it had: it mustn't sync and publish its keys.
       throw new EncryptionNotStarted((err as Error).message);

@@ -11,7 +11,7 @@ vi.mock("./savedRooms", () => ({
   savedRooms: () => h.store && { store: h.store, open: async () => {}, close: async () => void h.closed++ },
 }));
 const { EncryptionNotStarted, startClient, stopClient } = await import("./session");
-const { markStoreOpened, encryptionUnavailable } = await import("./crypto");
+const { cryptoDatabases, markStoreOpened, encryptionUnavailable } = await import("./crypto");
 const { isFresh } = await import("./freshness");
 const { syncsHeld, keysSaved } = await import("./syncHold");
 
@@ -147,7 +147,7 @@ it("doesn't start again once stopped", async () => {
 });
 
 it("shows saved rooms but doesn't sync if encryption can't start where it has before", async () => {
-  markStoreOpened("s1");
+  await markStoreOpened("s1");
   withSavedRooms();
   init.mockRejectedValue(new Error("couldn't open the database"));
   const c = await start();
@@ -159,7 +159,7 @@ it("shows saved rooms but doesn't sync if encryption can't start where it has be
 });
 
 it("fails to start then if there are no saved rooms to show", async () => {
-  markStoreOpened("s1");
+  await markStoreOpened("s1");
   init.mockRejectedValue(new Error("couldn't open the database"));
   await expect(start()).rejects.toBeInstanceOf(EncryptionNotStarted);
   await settle();
@@ -208,7 +208,7 @@ it("holds them while the client is being stopped too, without starting again", a
 });
 
 it("doesn't sync where encryption has run but this browser no longer lets it", async () => {
-  markStoreOpened("s1");
+  await markStoreOpened("s1");
   await expect(start({ without: "No Web Locks." })).rejects.toBeInstanceOf(EncryptionNotStarted);
   await settle();
   expect(asked).toEqual([]);
@@ -234,4 +234,41 @@ it("publishes no keys if it can't be noted that encryption has run", async () =>
   await settle();
   expect(asked).toEqual([]);
   set.mockRestore();
+});
+
+it("tells by the databases that encryption has run, if that couldn't be noted before", async () => {
+  localStorage.setItem("aether.session", JSON.stringify({ ...session, cryptoKey: btoa("k".repeat(32)) }));
+  vi.stubGlobal("indexedDB", { databases: async () => cryptoDatabases("s1").map((name) => ({ name })) });
+  init.mockRejectedValueOnce(new Error("busy"));
+  await expect(start()).rejects.toBeInstanceOf(EncryptionNotStarted);
+  await settle();
+  expect(asked).toEqual([]);
+  // Storage still being full doesn't keep it from running.
+  const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("full", "QuotaExceededError");
+  });
+  const c = await start();
+  expect(c.getCrypto()).toBeTruthy();
+  await vi.waitFor(() => expect(asked.length).toBe(4));
+  set.mockRestore();
+});
+
+it("runs on a device already marked when nothing more can be written", async () => {
+  localStorage.setItem("aether.session", JSON.stringify({ ...session, cryptoKey: btoa("k".repeat(32)) }));
+  await markStoreOpened("s1");
+  const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("full", "QuotaExceededError");
+  });
+  expect((await start()).getCrypto()).toBeTruthy();
+  await vi.waitFor(() => expect(asked.length).toBe(4));
+  set.mockRestore();
+});
+
+it("doesn't take a first start that failed halfway for encryption having run", async () => {
+  vi.stubGlobal("indexedDB", { databases: async () => cryptoDatabases("s1").map((name) => ({ name })) });
+  localStorage.setItem("aether.crypto.store.s1", "0");
+  init.mockRejectedValueOnce(new Error("busy"));
+  const c = await start();
+  await vi.waitFor(() => expect(asked.length).toBe(4));
+  expect(syncsHeld(c)).toBeNull();
 });

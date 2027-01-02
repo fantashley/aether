@@ -237,7 +237,7 @@ describe("a device whose keys aren't in this browser", () => {
   it("asks the server when the browser can't list databases, unless the store was opened here before", async () => {
     Object.defineProperty(globalThis, "indexedDB", { value: {}, configurable: true });
     expect(await deviceCryptoBlocked(clientWith(withKeys).client, base)).not.toBeNull();
-    markStoreOpened(base.id);
+    await markStoreOpened(base.id);
     const { client, authedRequest } = clientWith(withKeys);
     expect(await deviceCryptoBlocked(client, base)).toBeNull();
     expect(authedRequest).not.toHaveBeenCalled();
