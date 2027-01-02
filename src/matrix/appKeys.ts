@@ -43,6 +43,9 @@ export class AppKeys {
   #taking = false;
   /** How many syncs it was to be given. */
   #syncs = 0;
+  /** Resolves once the app has been told of the last one's end: it mustn't take that for the next one's. */
+  #ended: Promise<unknown> = Promise.resolve();
+  #whenLost = new Set<() => void>();
   readonly #engine: number;
   readonly #onLost: (why: AppKeysError) => void;
 
@@ -62,16 +65,28 @@ export class AppKeys {
     if (!this.lost) {
       this.lost = err instanceof AppKeysError ? err : new AppKeysError(err);
       this.#abandon();
+      for (const fn of [...this.#whenLost]) fn();
       this.#onLost(this.lost);
     }
     return this.lost;
   }
 
+  /** Call `fn` once it's over, until what this returns is called. */
+  whenLost(fn: () => void): () => void {
+    this.#whenLost.add(fn);
+    return () => void this.#whenLost.delete(fn);
+  }
+
+  #end(): Promise<void> {
+    this.#taking = false;
+    const told = ask<void>("keys_sync_ends", { engine: this.#engine });
+    this.#ended = told.catch(() => {});
+    return told;
+  }
+
   /** Nobody finishes taking in what it was given: the app needn't wait for it. */
   #abandon() {
-    if (!this.#taking) return;
-    this.#taking = false;
-    void ask<void>("keys_sync_ends", { engine: this.#engine }).catch(() => {});
+    if (this.#taking) this.#end().catch(() => {});
   }
 
   /** What the library calls: with a request, or with nothing once a call of its failed. */
@@ -94,6 +109,8 @@ export class AppKeys {
   async syncBegins(signal?: AbortSignal | null): Promise<void> {
     if (this.lost) throw this.lost;
     const sync = ++this.#syncs;
+    await this.#ended;
+    if (this.lost) throw this.lost;
     try {
       await ask<void>("keys_sync_begins", { engine: this.#engine });
       this.#taking = true;
@@ -102,7 +119,7 @@ export class AppKeys {
     }
     if (signal?.aborted) {
       // The SDK gave up waiting. Nobody takes this one in, unless it has asked again since.
-      if (sync === this.#syncs) this.#abandon();
+      if (sync === this.#syncs && !this.lost) await this.#end().catch((err) => void this.lose(err));
       throw new DOMException("Aborted", "AbortError");
     }
     if (this.lost) {
@@ -118,8 +135,7 @@ export class AppKeys {
     // If it can't be saved, the same sync comes again after a restart, and its keys are here already.
     await save().catch(() => {});
     if (this.lost) throw this.lost;
-    this.#taking = false;
-    await ask<void>("keys_sync_ends", { engine: this.#engine }).catch((err) => {
+    await this.#end().catch((err) => {
       throw this.lose(err);
     });
     if (this.lost) throw this.lost;
@@ -173,16 +189,29 @@ export function gateSyncs(send: typeof fetch, file: () => AppKeys | null, save: 
     } catch {
       return never();
     }
-    const res = await send(input, init);
-    if (!res.ok) return res;
-    // All of it first: the app waits for a sync that has begun before it lets go.
-    const body = await res.arrayBuffer();
+    if (keys.lost) return never();
+    // `send` may have more to do before the request goes out. If the file is
+    // lost by then, it doesn't.
+    const signal = new AbortController();
+    const stop = () => signal.abort(init?.signal?.reason);
+    const unwatch = keys.whenLost(stop);
+    init?.signal?.addEventListener("abort", stop);
+    if (init?.signal?.aborted) stop();
     try {
-      await keys.syncBegins(init?.signal);
+      const res = await send(input, { ...init, signal: signal.signal });
+      // All of it first: the app waits for a sync that has begun before it lets go.
+      const body = await res.arrayBuffer();
+      if (res.ok) await keys.syncBegins(init?.signal);
+      if (keys.lost) return never();
+      return new Response(NO_BODY.has(res.status) ? null : body, { status: res.status, statusText: res.statusText, headers: res.headers });
     } catch (err) {
-      if (!keys.lost) throw err;
-      return never();
+      if (keys.lost) return never();
+      throw err;
+    } finally {
+      unwatch();
+      init?.signal?.removeEventListener("abort", stop);
     }
-    return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
   };
 }
+/** A response with one of these can't be made with a body. */
+const NO_BODY = new Set([101, 204, 205, 304]);

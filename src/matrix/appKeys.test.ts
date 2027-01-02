@@ -266,6 +266,102 @@ it("sends nothing more, and answers nothing, once another call has failed meanwh
   await expect(keys.call(bytes("x"))).rejects.toThrow("another");
 });
 
+it("tells the app of one sync's end before the next one's beginning", async () => {
+  const { AppKeys } = await import("./appKeys");
+  const keys = await AppKeys.open({ id: "s1", userId: "u", deviceId: "D" }, true, () => {});
+  let told!: () => void;
+  app.keys_sync_ends = () => new Promise<void>((ok) => (told = ok));
+  const gaveUp = keys.syncBegins(AbortSignal.abort());
+  gaveUp.catch(() => {});
+  await settle();
+  const next = keys.syncBegins();
+  await settle();
+  expect(syncs()).toEqual(["keys_sync_begins", "keys_sync_ends"]);
+  told();
+  await next;
+  await expect(gaveUp).rejects.toThrow("Aborted");
+  expect(syncs()).toEqual(["keys_sync_begins", "keys_sync_ends", "keys_sync_begins"]);
+  // If that can't be told, the app may wait for good: it's over.
+  app.keys_sync_ends = () => Promise.reject("gone");
+  await expect(keys.syncBegins(AbortSignal.abort())).rejects.toThrow("Aborted");
+  expect(keys.lost).not.toBeNull();
+});
+
+it("sends and gives nothing if the file is lost at the last moment", async () => {
+  const { AppKeys, gateSyncs } = await import("./appKeys");
+  const url = "https://hs.example/_matrix/client/v3/sync";
+  const open = () => AppKeys.open({ id: "s1", userId: "u", deviceId: "D" }, true, () => {});
+  const ended = vi.fn();
+  // While it's on its way out.
+  let keys = await open();
+  const sent = vi.fn();
+  const slow: typeof fetch = async (_, init) => {
+    await settle();
+    init?.signal?.throwIfAborted();
+    sent();
+    return new Response("{}");
+  };
+  gateSyncs(slow, () => keys, async () => {})(url).then(ended, ended);
+  await new Promise((ok) => setTimeout(ok, 10));
+  await keys.call();
+  await settle();
+  await settle();
+  expect(sent).not.toHaveBeenCalled();
+  keys = await open();
+  await expect(gateSyncs(slow, () => keys, async () => {})(url, { signal: AbortSignal.abort() })).rejects.toThrow();
+  expect(sent).not.toHaveBeenCalled();
+  // Right after the app has answered.
+  for (const command of ["keys_sync_begins", "keys_sync_ends"]) {
+    keys = await open();
+    const mine = keys;
+    const fetched = vi.fn(async () => new Response("{}"));
+    const send = gateSyncs(fetched, () => mine, async () => {});
+    if (command === "keys_sync_ends") await send(url);
+    const real = command === "keys_sync_begins" ? "syncBegins" : "syncEnds";
+    const original = mine[real].bind(mine) as (...args: unknown[]) => Promise<void>;
+    mine[real] = ((...args: unknown[]) => original(...args).then(() => void mine.lose("BROKEN: another"))) as never;
+    fetched.mockClear();
+    send(url).then(ended, ended);
+    await settle();
+    expect(fetched).toHaveBeenCalledTimes(command === "keys_sync_begins" ? 1 : 0);
+  }
+  expect(ended).not.toHaveBeenCalled();
+});
+
+it("passes on what isn't a sync, and why one failed", async () => {
+  const { AppKeys, gateSyncs } = await import("./appKeys");
+  const keys = await AppKeys.open({ id: "s1", userId: "u", deviceId: "D" }, true, () => {});
+  const answer = new Response("{}");
+  const send = gateSyncs(async (url) => (String(url).endsWith("/sync") ? new Response('{"errcode":"M_UNKNOWN_TOKEN"}', { status: 401 }) : answer), () => keys, async () => {});
+  expect(await send("https://hs.example/_matrix/client/v3/keys/upload")).toBe(answer);
+  const res = await send("https://hs.example/_matrix/client/v3/sync");
+  expect([res.status, await res.json()]).toEqual([401, { errcode: "M_UNKNOWN_TOKEN" }]);
+  expect(syncs()).toEqual([]);
+});
+
+it("syncs without encryption where the homeserver has none", async () => {
+  const real = fetch;
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => (String(input).includes("/keys/query") ? new Response('{"errcode":"M_UNRECOGNIZED"}', { status: 404, headers: { "Content-Type": "application/json" } }) : real(input, init)));
+  const c = await start();
+  await vi.waitFor(() => expect(syncs()).toContain("sync n2"));
+  expect(encryptionUnavailable(c)).toContain("doesn't support encryption");
+  expect(hasFile).toBe(false);
+});
+
+it("deletes a file whose session an earlier version forgot, but not the current one's", async () => {
+  vi.stubGlobal("indexedDB", { deleteDatabase: () => { const r = new EventTarget() as EventTarget & { onsuccess?: () => void }; queueMicrotask(() => r.onsuccess?.()); return r; } });
+  vi.stubGlobal("navigator", { locks: { request: (_: string, a: unknown, b?: (lock: object) => unknown) => Promise.resolve((b ?? (a as (lock: object) => unknown))({})) } });
+  const removed: unknown[] = [];
+  app.remove_keys = ({ session }: { session: string }) => void removed.push(session);
+  const { purgeRetiredCryptoStores } = await import("./crypto");
+  await purgeRetiredCryptoStores();
+  expect(removed).toEqual([]);
+  localStorage.removeItem(STORAGE_KEY);
+  await purgeRetiredCryptoStores();
+  await purgeRetiredCryptoStores();
+  expect(removed).toEqual(["s1"]);
+});
+
 it("has the app wait for no sync once the file is lost to the page alone", async () => {
   const { AppKeys } = await import("./appKeys");
   const ends = () => h.log.filter((l) => l === "keys_sync_ends").length;
@@ -313,6 +409,7 @@ it("doesn't leave the app waiting on a sync that the SDK gave up on", async () =
   app.keys_sync_begins = () => new Promise<void>((ok) => (here = ok));
   const send = gateSyncs(async () => new Response("{}"), () => keys, async () => {});
   const url = "https://hs.example/_matrix/client/v3/sync";
+  const ends = () => h.log.filter((l) => l === "keys_sync_ends").length;
   const [first, second] = [new AbortController(), new AbortController()];
   const one = send(url, { signal: first.signal });
   await settle();
@@ -326,7 +423,7 @@ it("doesn't leave the app waiting on a sync that the SDK gave up on", async () =
   second.abort();
   here();
   await expect(two).rejects.toThrow("Aborted");
-  expect(h.log.at(-1)).toBe("keys_sync_ends");
+  expect(ends()).toBe(1);
 });
 
 it("is settled when signing in, and unreadable to earlier versions", async () => {

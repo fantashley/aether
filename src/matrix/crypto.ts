@@ -291,7 +291,9 @@ export async function deleteCryptoStore(sessionId: string): Promise<void> {
 export async function purgeRetiredCryptoStores(): Promise<void> {
   if (!canOwnDevices() || typeof indexedDB === "undefined") return;
   const current = readSession()?.id;
-  for (const id of retiredSessionIds()) {
+  // An earlier version takes a session with its keys in the app's file for none, and forgets it without retiring it.
+  const marked = Object.keys(localStorage).filter((k) => k.startsWith(APP_KEYS_MARK)).map((k) => k.slice(APP_KEYS_MARK.length));
+  for (const id of new Set([...retiredSessionIds(), ...marked])) {
     if (id === current) continue;
     await navigator.locks
       .request(lockName(id), { mode: "exclusive", ifAvailable: true }, async (lock) => {

@@ -452,12 +452,18 @@ async function startOnFile(client: MatrixClient, session: Session, deviceId: str
       if (err.why !== "MISSING") throw err;
       // It's new, or was closed before it had made any; or they're lost.
       fence();
-      const lost = await deviceHasKeys(client, session.userId, deviceId);
+      const lost = await deviceHasKeys(client, session.userId, deviceId).catch((err: { errcode?: string }) => {
+        if (err.errcode === "M_UNRECOGNIZED") return null;
+        throw err;
+      });
       fence();
+      if (lost === null) return null;
       if (lost) throw new Error("This device's encryption keys are gone from Aether. Sign out and in again to use encryption here.");
       return open(true);
     });
     fence();
+    // There are no keys, here or there, and nobody can send any.
+    if (!file) return setEncryptionUnavailable(client, "This homeserver doesn't support encryption.");
     const prefix = cryptoPrefix(session.id);
     await startOn(file, prefix, () => client.initRustCrypto({ cryptoDatabasePrefix: prefix, storageKey: new Uint8Array(32) }));
     fence();
