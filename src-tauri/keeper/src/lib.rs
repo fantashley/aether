@@ -136,7 +136,7 @@ struct State {
 
 /// The state, while it's locked. If what was being done to it panics, the engine
 /// is refused and the file let go before anyone else gets to see it.
-struct Held(OwnedMutexGuard<State>);
+struct Held(OwnedMutexGuard<State>, Keeper);
 
 impl Deref for Held {
     type Target = State;
@@ -157,6 +157,7 @@ impl Drop for Held {
                 e.db = None;
             }
             self.lock = None;
+            self.1.tell();
         }
     }
 }
@@ -429,7 +430,7 @@ impl Keeper {
     }
 
     async fn state(&self) -> Held {
-        Held(self.0.state.clone().lock_owned().await)
+        Held(self.0.state.clone().lock_owned().await, self.clone())
     }
 
     /// Also if whoever asked stops waiting: the rest of it would come after the
@@ -512,9 +513,8 @@ impl State {
         file.read_to_end(&mut bytes).map_err(broken)?;
         let before = match bytes.try_into().map(u64::from_le_bytes) {
             Ok(before) if before < u64::MAX => before,
-            Err(bytes) if bytes.is_empty() => 0,
-            // Damaged. A turn that no process remembers refuses every engine
-            // from before, and lets new ones begin.
+            // New, or damaged. A turn that no process remembers refuses every
+            // engine from before, and lets new ones begin.
             _ => RandomState::new().hash_one(0) >> 1,
         };
         let turn = before + 1;
@@ -671,18 +671,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn closing_waits_for_what_the_runtime_has_under_way() {
+        // As the SDK's connections close: in a blocking task that it starts.
+        let dir = tempfile::tempdir().unwrap();
+        for dropped in [false, true] {
+            let db = Db::open(dir.path(), &[7; 32].into()).await.unwrap();
+            let (started, start) = std::sync::mpsc::channel();
+            let (done, end) = std::sync::mpsc::channel();
+            db.runtime.as_ref().unwrap().spawn_blocking(move || {
+                started.send(()).unwrap();
+                std::thread::sleep(Duration::from_millis(300));
+                done.send(()).unwrap();
+            });
+            start.recv().unwrap();
+            match dropped {
+                false => db.close().await,
+                true => drop(db),
+            }
+            assert!(end.try_recv().is_ok());
+        }
+    }
+
+    #[tokio::test]
     async fn refuses_the_engine_if_it_panics_itself() {
         let dir = tempfile::tempdir().unwrap();
         let k = Keeper::new(dir.path());
         k.come();
-        let keys = Keys {
+        let keys = || Keys {
             session: "one".into(),
             key: [7; 32].into(),
             user_id: "@me:example.org".into(),
             device_id: "PHONE".into(),
             may_create: true,
         };
-        let n = k.begin(keys, Duration::ZERO).await.unwrap();
+        let n = k.begin(keys(), Duration::ZERO).await.unwrap();
         let s = k.state().await;
         // In line before it panics.
         let mut next = Box::pin(k.sync_begins(n));
@@ -698,6 +720,21 @@ mod tests {
         assert!(panics.await.is_err());
         assert!(matches!(next.await, Err(Refused::Stale(_))));
         assert!(k.state().await.lock.is_none());
+
+        // Who waits for the end of a sync is told at once too.
+        let n = k.begin(keys(), Duration::ZERO).await.unwrap();
+        k.sync_begins(n).await.unwrap();
+        let mut left = Box::pin(k.leave(Duration::from_secs(600)));
+        let soon = Duration::from_millis(50);
+        assert!(tokio::time::timeout(soon, &mut left).await.is_err());
+        let s = k.state().await;
+        let panics = k.to_its_end::<(), _>(async move {
+            let _s = s;
+            panic!("on purpose");
+        });
+        assert!(panics.await.is_err());
+        let left = tokio::time::timeout(Duration::from_secs(20), left).await;
+        assert_eq!(left, Ok(Left::Ready));
         assert!(matches!(k.sync_begins(n).await, Err(Refused::Stale(_))));
     }
 }

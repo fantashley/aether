@@ -422,7 +422,7 @@ async fn refuses_all_who_wait_if_the_lock_cant_be_taken() {
 
 #[tokio::test]
 async fn begins_again_after_the_turn_was_damaged() {
-    for damaged in [&b"not a turn"[..], &[255; 8], b"no"] {
+    for damaged in [&b"not a turn"[..], &[255; 8], b"no", b""] {
         let (dir, k, _, e) = app().await;
         k.leave(LONG).await;
         std::fs::write(dir.path().join("owner.lock"), damaged).unwrap();
