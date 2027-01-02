@@ -91,6 +91,33 @@ jobs:
           cargo clippy --locked --all-targets -p aether-keeper -- -D warnings
           cargo test --locked -p aether-keeper
 
+  keys:
+    # Aether's own code on the iPhone's crypto package, the keeper and a real
+    # homeserver: no message key is lost, whatever happens as one comes in.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Where the iPhone's crypto package was built
+        # As in the first job.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/cryptoBridge.ts --attested
+      - run: npm ci
+      - name: Test
+        run: |
+          rustup update --no-self-update stable
+          rustup default stable
+          python3 -m venv "$RUNNER_TEMP/synapse"
+          "$RUNNER_TEMP/synapse/bin/pip" install --quiet matrix-synapse==1.167.1
+          printf '#!/bin/sh\nexec "%s" -m synapse.app.homeserver "$@"\n' "$RUNNER_TEMP/synapse/bin/python" > "$RUNNER_TEMP/synapse/bin/synapse_homeserver"
+          chmod +x "$RUNNER_TEMP/synapse/bin/synapse_homeserver"
+          PATH="$RUNNER_TEMP/synapse/bin:$PATH" npm run test:keys -- --silent
+
   ios:
     # Compiles the app's own plugin for an iPhone, its Swift included, and its
     # notification extension, which only a Mac can. Not the whole app: that takes much longer.

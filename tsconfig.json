@@ -14,5 +14,5 @@
     "noUnusedParameters": true,
     "types": ["vite/client", "node"]
   },
-  "include": ["src", "vite.config.ts", "elementCall.ts", "pdfFrame.ts", "scripts"]
+  "include": ["src", "vite.config.ts", "vitest.real.config.ts", "elementCall.ts", "pdfFrame.ts", "scripts"]
 }
