@@ -36,7 +36,9 @@ use tokio::{
     sync::{Mutex, OwnedMutexGuard, watch},
     time::{Instant, sleep, timeout_at},
 };
-use zeroize::Zeroizing;
+
+mod keychain;
+pub use keychain::{Key, Keychain, Owner};
 
 /// Never deleted: two processes could then each have a lock of that name.
 const LOCK: &str = "owner.lock";
@@ -68,6 +70,9 @@ pub enum Refused {
     /// The session's keys aren't here, and weren't to be made.
     #[error("MISSING: this session's keys aren't in the app's file")]
     Missing,
+    /// Try again, but not at once: the phone may have to be unlocked first.
+    #[error("LATER: {0}")]
+    Later(String),
     #[error("BROKEN: {0}")]
     Broken(String),
 }
@@ -81,7 +86,7 @@ pub struct Keys {
     /// Aether's own name for the sign-in, which is its folder's too. Never used
     /// again once it's deleted.
     pub session: String,
-    pub key: Zeroizing<[u8; 32]>,
+    pub key: Key,
     pub user_id: String,
     pub device_id: String,
     /// Whether to make a new file if there's none. Only for a device that has
@@ -596,7 +601,7 @@ impl Engine {
 }
 
 impl Db {
-    async fn open(dir: &Path, key: &Zeroizing<[u8; 32]>) -> Result<Self> {
+    async fn open(dir: &Path, key: &Key) -> Result<Self> {
         let runtime = Builder::new_multi_thread()
             .worker_threads(1)
             .enable_time()
@@ -653,7 +658,9 @@ impl Drop for Db {
 /// A session's folder. Its name comes from the page, so it can't be a way out of `dir`.
 fn folder(dir: &Path, session: &str) -> Result<PathBuf> {
     let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-    if session.is_empty() || session.starts_with(GONE) || !session.chars().all(plain) {
+    // In any case: some file systems, such as a Mac's, don't tell them apart.
+    let gone = session.to_ascii_lowercase().starts_with(GONE);
+    if session.is_empty() || gone || !session.chars().all(plain) {
         return Err(Refused::Broken("not a session's name".into()));
     }
     Ok(dir.join(session))

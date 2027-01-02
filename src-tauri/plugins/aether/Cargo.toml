@@ -16,3 +16,9 @@ serde_json = "1.0.157"
 tauri = "2.13"
 tauri-plugin-dialog = "2.9"
 tempfile = "3.27"
+
+# What keeps message keys: see src/keys.rs.
+[target.'cfg(target_os = "ios")'.dependencies]
+aether-keeper = { path = "../../keeper" }
+base64 = "0.23"
+zeroize = "1"

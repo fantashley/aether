@@ -8,6 +8,9 @@ use tauri::{
 };
 
 #[cfg(target_os = "ios")]
+pub mod keys;
+
+#[cfg(target_os = "ios")]
 tauri::ios_plugin_binding!(init_plugin_aether);
 
 /// The plugin's half in Swift or Kotlin.

@@ -130,7 +130,7 @@ async fn opens_only_this_devices_keys() {
         k.begin(wrong, SOON).await,
         Err(Refused::Broken(_))
     ));
-    for session in ["", "../one", "a/b", "gone-one", "."] {
+    for session in ["", "../one", "a/b", "gone-one", "Gone-one", "."] {
         let bad = Keys {
             session: session.into(),
             ..keys(true)
