@@ -130,7 +130,7 @@ async fn opens_only_this_devices_keys() {
         k.begin(wrong, SOON).await,
         Err(Refused::Broken(_))
     ));
-    for session in ["", "../one", "a/b", "gone-one", "."] {
+    for session in ["", "../one", "a/b", "gone-one", "Gone-one", "."] {
         let bad = Keys {
             session: session.into(),
             ..keys(true)
@@ -149,12 +149,13 @@ async fn opens_only_this_devices_keys() {
 #[tokio::test]
 async fn answers_only_the_newest_engine() {
     let (_dir, k, n, old) = app().await;
-    let new = engine(&k, k.begin(keys(false), SOON).await.unwrap());
+    let m = k.begin(keys(false), SOON).await.unwrap();
+    let new = engine(&k, m);
     assert!(stale(old.set_custom_value("k", vec![1]).await));
     assert!(stale(k.sync_begins(n).await));
     assert_eq!(new.get_custom_value("k").await.unwrap(), None);
     // Nor does the old one's end of a sync end the new one's.
-    k.sync_begins(n + 1).await.unwrap();
+    k.sync_begins(m).await.unwrap();
     k.sync_ends(n).await;
     assert_eq!(k.leave(SOON).await, Left::CutOff);
 }
@@ -177,7 +178,8 @@ async fn one_process_at_a_time() {
     extension.leave(LONG).await;
     assert!(stale(parked.await));
     assert!(stale(k.sync_begins(n).await));
-    let new = engine(&k, k.begin(keys(false), SOON).await.unwrap());
+    let m = k.begin(keys(false), SOON).await.unwrap();
+    let new = engine(&k, m);
     assert_eq!(new.get_custom_value("k").await.unwrap(), Some(vec![2]));
 }
 

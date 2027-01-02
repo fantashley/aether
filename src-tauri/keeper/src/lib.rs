@@ -36,7 +36,9 @@ use tokio::{
     sync::{Mutex, OwnedMutexGuard, watch},
     time::{Instant, sleep, timeout_at},
 };
-use zeroize::Zeroizing;
+
+mod keychain;
+pub use keychain::{Key, Keychain, Owner};
 
 /// Never deleted: two processes could then each have a lock of that name.
 const LOCK: &str = "owner.lock";
@@ -68,6 +70,9 @@ pub enum Refused {
     /// The session's keys aren't here, and weren't to be made.
     #[error("MISSING: this session's keys aren't in the app's file")]
     Missing,
+    /// Try again, but not at once: the phone may have to be unlocked first.
+    #[error("LATER: {0}")]
+    Later(String),
     #[error("BROKEN: {0}")]
     Broken(String),
 }
@@ -81,7 +86,7 @@ pub struct Keys {
     /// Aether's own name for the sign-in, which is its folder's too. Never used
     /// again once it's deleted.
     pub session: String,
-    pub key: Zeroizing<[u8; 32]>,
+    pub key: Key,
     pub user_id: String,
     pub device_id: String,
     /// Whether to make a new file if there's none. Only for a device that has
@@ -179,7 +184,19 @@ struct Shared {
     state: Arc<Mutex<State>>,
     /// Also told of every change of the state that someone may be waiting for.
     phase: watch::Sender<Phase>,
-    numbers: AtomicU32,
+}
+
+/// An engine's number, which goes up with each. Taken when it's asked for, as
+/// another may be let in first: of two, the one asked for later is kept.
+#[derive(Debug)]
+pub struct Number(u32);
+
+impl Number {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        static LAST: AtomicU32 = AtomicU32::new(0);
+        Self(LAST.fetch_add(1, Ordering::Relaxed) + 1)
+    }
 }
 
 /// Cheap to clone. What it's asked is carried out one at a time. Whoever stops
@@ -203,7 +220,6 @@ impl Keeper {
                 app: App::Away,
                 n: 0,
             }),
-            numbers: AtomicU32::new(0),
         }))
     }
 
@@ -216,10 +232,22 @@ impl Keeper {
     /// Start a new engine, and refuse the last one from now on. Waits for the
     /// foreground, then up to `wait` for another process to let go.
     pub async fn begin(&self, keys: Keys, wait: Duration) -> Result<u32> {
+        let key = keys.key.clone();
+        let key = |_| async { Ok(key) };
+        self.begin_with(Number::new(), keys, wait, key).await
+    }
+
+    /// `begin`, with the file's key from `key`, which is told whether there's a file.
+    /// It's asked with the lock, and never for a session that was deleted.
+    async fn begin_with<F: Future<Output = Result<Key>> + Send + 'static>(
+        &self,
+        Number(number): Number,
+        keys: Keys,
+        wait: Duration,
+        key: impl FnOnce(bool) -> F + Send + 'static,
+    ) -> Result<u32> {
         let dir = folder(&self.0.dir, &keys.session)?;
         let gone = gone(&self.0.dir, &keys.session);
-        // Numbered as they're asked for: a reloaded page's may be let in first.
-        let number = self.0.numbers.fetch_add(1, Ordering::Relaxed) + 1;
         let allowed = |s: &State| match &s.engine {
             // Looked at with the lock too: another process may just have done it.
             _ if gone.try_exists().map_err(broken)? => Err(Refused::Missing),
@@ -239,7 +267,12 @@ impl Keeper {
                 syncing: false,
             });
             sweep(&k.0.dir);
-            let begun = engine.open(&dir, engine.keys.may_create).await;
+            let begun = async {
+                let has_file = dir.join(FILE).try_exists().map_err(broken)?;
+                engine.keys.key = key(has_file).await?;
+                engine.open(&dir, engine.keys.may_create).await
+            }
+            .await;
             if begun.is_err() {
                 s.refuse("its keys couldn't be opened");
                 s.let_go().await;
@@ -349,6 +382,16 @@ impl Keeper {
     /// cut short goes the next time. After an error they may still be there, for
     /// another process too: ask again. No process makes keys under that name again.
     pub async fn delete(&self, session: String, wait: Duration) -> Result<()> {
+        self.delete_and(session, wait, || async { Ok(()) }).await
+    }
+
+    /// `delete`, and then `also`, with the lock. Not if the file couldn't be deleted.
+    async fn delete_and<F: Future<Output = Result<()>> + Send + 'static>(
+        &self,
+        session: String,
+        wait: Duration,
+        also: impl FnOnce() -> F + Send + 'static,
+    ) -> Result<()> {
         let dir = folder(&self.0.dir, &session)?;
         let mut s = self.admit(false, Some(wait), |_| Ok(())).await?;
         let k = self.clone();
@@ -358,12 +401,15 @@ impl Keeper {
                 s.close().await;
             }
             sweep(&k.0.dir);
-            let deleted = bury(&dir, &gone(&k.0.dir, &session));
+            let deleted = match bury(&dir, &gone(&k.0.dir, &session)) {
+                Ok(()) => also().await,
+                Err(e) => Err(broken(e)),
+            };
             if s.engine.as_ref().is_none_or(|e| e.db.is_none()) {
                 s.let_go().await;
             }
             k.tell();
-            deleted.map_err(broken)
+            deleted
         })
         .await
     }
@@ -596,7 +642,7 @@ impl Engine {
 }
 
 impl Db {
-    async fn open(dir: &Path, key: &Zeroizing<[u8; 32]>) -> Result<Self> {
+    async fn open(dir: &Path, key: &Key) -> Result<Self> {
         let runtime = Builder::new_multi_thread()
             .worker_threads(1)
             .enable_time()
@@ -653,7 +699,9 @@ impl Drop for Db {
 /// A session's folder. Its name comes from the page, so it can't be a way out of `dir`.
 fn folder(dir: &Path, session: &str) -> Result<PathBuf> {
     let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-    if session.is_empty() || session.starts_with(GONE) || !session.chars().all(plain) {
+    // In any case: some file systems, such as a Mac's, don't tell them apart.
+    let gone = session.to_ascii_lowercase().starts_with(GONE);
+    if session.is_empty() || gone || !session.chars().all(plain) {
         return Err(Refused::Broken("not a session's name".into()));
     }
     Ok(dir.join(session))

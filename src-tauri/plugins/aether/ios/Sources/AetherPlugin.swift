@@ -73,6 +73,22 @@ class AetherPlugin: Plugin, UIDocumentPickerDelegate {
     invoke.resolve()
   }
 
+  /// For the file of message keys: see KeyFile.swift, as for the next two.
+  @objc public func findFileKey(_ invoke: Invoke) throws {
+    let key = try KeyFile.find(try invoke.parseArgs(FileKeyArgs.self).session)
+    invoke.resolve(FileKey(key: key?.base64EncodedString()))
+  }
+
+  @objc public func makeFileKey(_ invoke: Invoke) throws {
+    let key = try KeyFile.make(try invoke.parseArgs(FileKeyArgs.self).session)
+    invoke.resolve(FileKey(key: key.base64EncodedString()))
+  }
+
+  @objc public func forgetFileKey(_ invoke: Invoke) throws {
+    try KeyFile.forget(try invoke.parseArgs(FileKeyArgs.self).session)
+    invoke.resolve()
+  }
+
   /// Make the clock and icons over the page readable, and the system's dialogs
   /// match it, whichever way the phone is set.
   @objc public func matchTheme(_ invoke: Invoke) throws {
