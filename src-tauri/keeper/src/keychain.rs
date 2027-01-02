@@ -61,7 +61,7 @@ impl Keeper {
             device_id,
             may_create,
         };
-        let key = move |has_file| async move {
+        let key = move |has_file: bool| async move {
             match soon(chain.find(&session)).await? {
                 Some(key) => Ok(key),
                 // Kept before there's a file, which would be lost without it.
