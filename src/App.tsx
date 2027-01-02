@@ -158,7 +158,7 @@ export function App({ finishingSignIn }: { finishingSignIn: Promise<Session> | n
         // (Aborted without being gone: another tab has the device now.)
         if (gone || ending || abort.signal.aborted || startedAgain.current.has(done)) return false;
         // Encryption may need it more than once: each time, the server has just said it may start, or a while has passed.
-        if (why !== "keys" && why !== "unsaved") startedAgain.current.add(done);
+        if (why !== "keys" && why !== "unsaved" && why !== "taken") startedAgain.current.add(done);
         setAttempt((n) => n + 1);
         return true;
       });

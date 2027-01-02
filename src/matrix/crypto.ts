@@ -1,6 +1,9 @@
 import { EventType, Method, type MatrixClient, type MatrixEvent } from "matrix-js-sdk";
+import { removeAppKeys } from "./appKeys";
+import { appKeysOn } from "./appKeysOn";
 import { DecryptionFailureCode } from "matrix-js-sdk/lib/crypto-api";
 import {
+  APP_KEYS_MARK,
   markRetired,
   newCryptoKey,
   readSession,
@@ -232,17 +235,20 @@ export async function deviceCryptoBlocked(client: MatrixClient, session: Session
   // Once blocked, blocked for good (the keys never come here), so the next
   // start doesn't wait on the server to say so again.
   if (keysElsewhere(session.id)) return KEYS_ELSEWHERE;
-  const userId = session.userId;
-  const deviceId = session.deviceId!;
+  if (!(await deviceHasKeys(client, session.userId, session.deviceId!))) return null;
+  localStorage.setItem(BLOCKED_MARK + session.id, "1");
+  return KEYS_ELSEWHERE;
+}
+
+/** Whether the server has encryption keys for a device. */
+export async function deviceHasKeys(client: MatrixClient, userId: string, deviceId: string): Promise<boolean> {
   const res = await client.http.authedRequest<{ device_keys?: Record<string, Record<string, unknown>> }>(
     Method.Post,
     "/keys/query",
     undefined,
     { device_keys: { [userId]: [deviceId] } },
   );
-  if (!res.device_keys?.[userId]?.[deviceId]) return null;
-  localStorage.setItem(BLOCKED_MARK + session.id, "1");
-  return KEYS_ELSEWHERE;
+  return !!res.device_keys?.[userId]?.[deviceId];
 }
 
 // ---------------------------------------------------------------------------
@@ -268,10 +274,13 @@ function deleteDatabase(name: string): Promise<void> {
  */
 export async function deleteCryptoStore(sessionId: string): Promise<void> {
   markRetired(sessionId);
+  // Also in a version that no longer puts keys there. And where it does, whatever the mark says: asking for nothing to be deleted does no harm.
+  if (localStorage.getItem(APP_KEYS_MARK + sessionId) !== null || (appKeysOn() && /^[\w-]+$/.test(sessionId))) await removeAppKeys(sessionId);
   await Promise.all([...cryptoDatabases(sessionId), syncDatabase(sessionId)].map(deleteDatabase));
   localStorage.removeItem(STORE_MARK + sessionId);
   localStorage.removeItem(BLOCKED_MARK + sessionId);
   localStorage.removeItem(REBUILD_MARK + sessionId);
+  localStorage.removeItem(APP_KEYS_MARK + sessionId);
   await unmarkRetired(sessionId);
 }
 
@@ -282,7 +291,9 @@ export async function deleteCryptoStore(sessionId: string): Promise<void> {
 export async function purgeRetiredCryptoStores(): Promise<void> {
   if (!canOwnDevices() || typeof indexedDB === "undefined") return;
   const current = readSession()?.id;
-  for (const id of retiredSessionIds()) {
+  // An earlier version takes a session with its keys in the app's file for none, and forgets it without retiring it.
+  const marked = Object.keys(localStorage).filter((k) => k.startsWith(APP_KEYS_MARK)).map((k) => k.slice(APP_KEYS_MARK.length));
+  for (const id of new Set([...retiredSessionIds(), ...marked])) {
     if (id === current) continue;
     await navigator.locks
       .request(lockName(id), { mode: "exclusive", ifAvailable: true }, async (lock) => {

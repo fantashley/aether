@@ -38,7 +38,13 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             save_room_names,
             keep_tokens,
             kept_tokens,
-            forget_tokens
+            forget_tokens,
+            open_keys,
+            has_keys,
+            call_keys,
+            keys_sync_begins,
+            keys_sync_ends,
+            remove_keys
         ])
         .setup(|app, _api| {
             app.manage(Saving::default());
@@ -66,13 +72,7 @@ async fn save_file<R: Runtime>(
     saving: State<'_, Saving>,
     request: Request<'_>,
 ) -> Result<bool, String> {
-    let bytes = match request.body() {
-        InvokeBody::Raw(bytes) => bytes.clone(),
-        // How it comes where a request can't have a body.
-        InvokeBody::Json(json) => {
-            serde_json::from_value(json.clone()).map_err(|err| err.to_string())?
-        }
-    };
+    let bytes = body(&request)?;
     let name = request
         .headers()
         .get("name")
@@ -84,6 +84,17 @@ async fn save_file<R: Runtime>(
     save(webview, name, bytes)
         .await
         .map_err(|err| format!("Couldn't save the file: {err}"))
+}
+
+/// The bytes that came with a request.
+fn body(request: &Request<'_>) -> Result<Vec<u8>, String> {
+    match request.body() {
+        InvokeBody::Raw(bytes) => Ok(bytes.clone()),
+        // How they come where a request can't have a body.
+        InvokeBody::Json(json) => {
+            serde_json::from_value(json.clone()).map_err(|err| err.to_string())
+        }
+    }
 }
 
 /// The longest name to suggest, in bytes.
@@ -369,6 +380,110 @@ async fn forget_tokens<R: Runtime>(
 ) -> Result<(), String> {
     let _one_at_a_time = one.0.lock().await;
     delete_tokens(&tokens_folder(&webview)?, &session_id).map_err(|err| err.to_string())
+}
+
+/// What the page may ask of the iPhone's file of message keys: see keys.rs and
+/// src/matrix/appKeys.ts. Only an iPhone has one. What's refused starts with why,
+/// as `aether_keeper::Refused` puts it.
+#[cfg(not(target_os = "ios"))]
+const NO_KEY_FILE: &str = "BROKEN: only an iPhone keeps message keys in a file";
+
+/// How long to wait for another process to let go of the keys.
+#[cfg(target_os = "ios")]
+const KEYS_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Start an engine on a session's keys, in place of any before it. Says its number.
+#[tauri::command]
+async fn open_keys<R: Runtime>(
+    _app: tauri::AppHandle<R>,
+    _session: String,
+    _user_id: String,
+    _device_id: String,
+    _may_create: bool,
+) -> Result<u32, String> {
+    #[cfg(target_os = "ios")]
+    {
+        let owner = aether_keeper::Owner {
+            session: _session,
+            user_id: _user_id,
+            device_id: _device_id,
+            may_create: _may_create,
+        };
+        let opened = keys::open(_app, owner, KEYS_WAIT).await;
+        opened.map_err(|err| err.to_string())
+    }
+    #[cfg(not(target_os = "ios"))]
+    Err(NO_KEY_FILE.to_owned())
+}
+
+/// Whether there's a file for a session.
+#[tauri::command]
+async fn has_keys(_session: String) -> Result<bool, String> {
+    #[cfg(target_os = "ios")]
+    return keys::keeper()
+        .and_then(|keeper| keeper.has(&_session))
+        .map_err(|err| err.to_string());
+    #[cfg(not(target_os = "ios"))]
+    Err(NO_KEY_FILE.to_owned())
+}
+
+/// One of an engine's storage calls: the request's body, answered in bytes. The
+/// engine's number is its `engine` header.
+#[tauri::command]
+async fn call_keys(request: Request<'_>) -> Result<tauri::ipc::Response, String> {
+    let engine = request.headers().get("engine");
+    let engine = engine.and_then(|engine| engine.to_str().ok()?.parse::<u32>().ok());
+    let _engine = engine.ok_or("BROKEN: a storage call of no engine")?;
+    let _bytes = body(&request).map_err(|err| format!("BROKEN: {err}"))?;
+    #[cfg(target_os = "ios")]
+    {
+        let keeper = keys::keeper().map_err(|err| err.to_string())?;
+        let answer = keeper.call(_engine, _bytes).await;
+        Ok(tauri::ipc::Response::new(answer))
+    }
+    #[cfg(not(target_os = "ios"))]
+    Err(NO_KEY_FILE.to_owned())
+}
+
+/// An engine is about to take in a sync. Waits while the app is away.
+#[tauri::command]
+async fn keys_sync_begins(_engine: u32) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    {
+        let keeper = keys::keeper().map_err(|err| err.to_string())?;
+        let begun = keeper.sync_begins(_engine).await;
+        begun.map_err(|err| err.to_string())
+    }
+    #[cfg(not(target_os = "ios"))]
+    Err(NO_KEY_FILE.to_owned())
+}
+
+/// It has taken it in, and how far it got is saved.
+#[tauri::command]
+async fn keys_sync_ends(_engine: u32) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    {
+        let keeper = keys::keeper().map_err(|err| err.to_string())?;
+        keeper.sync_ends(_engine).await;
+        Ok(())
+    }
+    #[cfg(not(target_os = "ios"))]
+    Err(NO_KEY_FILE.to_owned())
+}
+
+/// Delete a session's file and its key, for good. After an error, ask again.
+#[tauri::command]
+async fn remove_keys<R: Runtime>(
+    _app: tauri::AppHandle<R>,
+    _session: String,
+) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    {
+        let removed = keys::remove(_app, _session, KEYS_WAIT).await;
+        removed.map_err(|err| err.to_string())
+    }
+    #[cfg(not(target_os = "ios"))]
+    Err(NO_KEY_FILE.to_owned())
 }
 
 /// Tell a phone how the page looks, for what the system draws over it.

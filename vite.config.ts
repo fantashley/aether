@@ -13,6 +13,8 @@ export default defineConfig({
   plugins: [react(), elementCall(), pdfFrame()],
   define: {
     __ELEMENT_CALL_PATH__: JSON.stringify(ELEMENT_CALL_PATH),
+    // Whether an iPhone build keeps new sign-ins' message keys in the app's file (#322): not yet, but to try it out.
+    __APP_KEYS__: JSON.stringify(process.env.TAURI_ENV_PLATFORM === "ios" && process.env.AETHER_APP_KEYS === "1"),
     __APP_VERSION__: JSON.stringify(version),
     // Which build of that version: the commit on the website (flake.nix), a number in TestFlight (scripts/testflight.ts).
     __APP_BUILD__: JSON.stringify(process.env.AETHER_BUILD ?? ""),

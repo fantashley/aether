@@ -10,6 +10,32 @@
 <tr>
 <td>
 
+`aether:allow-call-keys`
+
+</td>
+<td>
+
+Enables the call_keys command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aether:deny-call-keys`
+
+</td>
+<td>
+
+Denies the call_keys command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `aether:allow-clear-pushed`
 
 </td>
@@ -88,6 +114,32 @@ Denies the haptic command without any pre-configured scope.
 <tr>
 <td>
 
+`aether:allow-has-keys`
+
+</td>
+<td>
+
+Enables the has_keys command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aether:deny-has-keys`
+
+</td>
+<td>
+
+Denies the has_keys command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `aether:allow-keep-tokens`
 
 </td>
@@ -133,6 +185,58 @@ Enables the kept_tokens command without any pre-configured scope.
 <td>
 
 Denies the kept_tokens command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aether:allow-keys-sync-begins`
+
+</td>
+<td>
+
+Enables the keys_sync_begins command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aether:deny-keys-sync-begins`
+
+</td>
+<td>
+
+Denies the keys_sync_begins command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aether:allow-keys-sync-ends`
+
+</td>
+<td>
+
+Enables the keys_sync_ends command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aether:deny-keys-sync-ends`
+
+</td>
+<td>
+
+Denies the keys_sync_ends command without any pre-configured scope.
 
 </td>
 </tr>
@@ -192,6 +296,32 @@ Denies the note_notified command without any pre-configured scope.
 <tr>
 <td>
 
+`aether:allow-open-keys`
+
+</td>
+<td>
+
+Enables the open_keys command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aether:deny-open-keys`
+
+</td>
+<td>
+
+Denies the open_keys command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `aether:allow-push-token`
 
 </td>
@@ -237,6 +367,32 @@ Enables the pushed command without any pre-configured scope.
 <td>
 
 Denies the pushed command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aether:allow-remove-keys`
+
+</td>
+<td>
+
+Enables the remove_keys command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aether:deny-remove-keys`
+
+</td>
+<td>
+
+Denies the remove_keys command without any pre-configured scope.
 
 </td>
 </tr>

@@ -1,9 +1,12 @@
 import { forgetTokens, keptTokens } from "./keptTokens";
+import { appKeysOn } from "./appKeysOn";
 import { secureBaseUrl, secureUrl } from "./urls";
 
 export const STORAGE_KEY = "aether.session";
 /** What the session's server supports, as last heard (serverVersions.ts). */
 export const VERSIONS_KEY = "aether.serverVersions";
+/** Set for a session with its keys in the app's file, until that has been deleted. */
+export const APP_KEYS_MARK = "aether.crypto.file.";
 const LOCK_NAME = "aether.session";
 
 /**
@@ -49,7 +52,16 @@ export interface Session {
    * protects a copy of the store taken without this record.
    */
   cryptoKey?: string;
+  /**
+   * The device's keys are in the app's file (appKeys.ts), and nowhere else.
+   * Settled when signing in, for good: if they aren't there, there's no
+   * encryption and no syncing, rather than other keys in another place.
+   */
+  keysIn?: "file";
 }
+
+/** Where a new device's message keys are to be kept, as saved in its session. */
+export const newKeys = (): Pick<Session, "cryptoKey" | "keysIn"> => (appKeysOn() ? { keysIn: "file" } : { cryptoKey: newCryptoKey() });
 
 /** A base64 crypto store key, if it is one: exactly 32 bytes. */
 function parseKey(v: unknown): string | undefined {
@@ -107,7 +119,8 @@ export function readSession(): Session | null {
     const s = JSON.parse(raw) as Record<string, unknown>;
     const baseUrl = str(s.baseUrl);
     const userId = str(s.userId);
-    const accessToken = str(s.accessToken);
+    const keysIn = s.keysIn === "file" ? s.keysIn : undefined;
+    const accessToken = str(keysIn ? s.fileToken : s.accessToken);
     if (!baseUrl || !userId || !accessToken) return null;
     const deviceId = str(s.deviceId);
     return {
@@ -119,7 +132,8 @@ export function readSession(): Session | null {
       accessToken,
       deviceId,
       oauth: parseGrant(s.oauth),
-      cryptoKey: parseKey(s.cryptoKey),
+      cryptoKey: keysIn ? undefined : parseKey(s.cryptoKey),
+      keysIn,
     };
   } catch {
     return null;
@@ -159,7 +173,11 @@ export function saveSession(session: Session) {
   }
   const stub = retiredStub();
   if (stub) tryMarkRetired(stub);
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
+  // An earlier version would make new keys for a device that has its keys in the
+  // app's file. Without a token where it looks for one, it takes it for no session.
+  if (session.keysIn) localStorage.setItem(APP_KEYS_MARK + session.id, "1");
+  const { accessToken, ...rest } = session;
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(session.keysIn ? { ...rest, fileToken: accessToken } : session));
 }
 
 /**

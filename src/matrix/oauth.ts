@@ -25,7 +25,7 @@ import {
   clearSession,
   randomId,
   readSession,
-  newCryptoKey,
+  newKeys,
   retireAndForget,
   saveSession,
   withSessionLock,
@@ -429,7 +429,7 @@ export async function completeOAuthSignIn(callback: OAuthCallback, native = isNa
 
   const session: Session = {
     id: randomId(),
-    cryptoKey: newCryptoKey(),
+    ...newKeys(),
     baseUrl: pending.baseUrl,
     userId: who.user_id,
     accessToken: tokens.access_token,
