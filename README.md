@@ -161,6 +161,7 @@ The version is at the bottom of your profile, with the commit it was built from 
 ```bash
 npm test             # once
 npm run test:watch   # while working
+npm run test:keys    # an iPhone's message keys, on a real homeserver: needs Rust and Synapse
 ```
 
 CI runs the typecheck, tests and build on every pull request and on main.
