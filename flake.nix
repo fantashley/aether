@@ -43,7 +43,7 @@
 
           # Regenerate after any change to package-lock.json:
           #   nix run nixpkgs#prefetch-npm-deps -- package-lock.json
-          npmDepsHash = "sha256-eDCuSxu2IeaGcNcvTVYyeXDyyADPj6euicQwy/VZgvA=";
+          npmDepsHash = "sha256-RXYtsTsMQz7ZGpqc5eU+L0jfnl4N6INweROl0JLjzj0=";
           nodejs = pkgs.nodejs_26;
 
           # Shown next to the version, in the profile drawer.

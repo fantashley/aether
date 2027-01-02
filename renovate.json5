@@ -61,6 +61,17 @@
       groupName: 'npm (non-major)',
     },
     {
+      description: "By itself: it says which crypto package goes with it, and the iPhone's must be built from the same version first. CI fails until it is. See src-tauri/crypto-bridge/README.md.",
+      matchManagers: ['npm'],
+      matchPackageNames: ['matrix-js-sdk'],
+      groupName: null,
+    },
+    {
+      description: "The iPhone's crypto package moves by hand, with its source.",
+      matchPackageNames: ['@fantashley/matrix-sdk-crypto-wasm-bridged'],
+      enabled: false,
+    },
+    {
       description: "The Node range in package.json follows the Node releases jsdom and Vite support; it moves by hand.",
       matchManagers: ['npm'],
       matchDepTypes: ['engines'],

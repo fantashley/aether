@@ -22,6 +22,12 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
+      - name: Where the iPhone's crypto package was built
+        # Before npm installs it, and could run something of its. In each job that
+        # does: one that waited for another would be skipped if that failed, and GitHub takes that for a pass.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/cryptoBridge.ts --attested
       - run: npm ci
       - name: Version and release notes
         run: npm run release:check
@@ -30,7 +36,13 @@ jobs:
       - name: Test
         run: npm test
       - name: Build
-        run: npm run build
+        run: |
+          npm run build
+          npm run crypto:check -- --built=web
+      - name: Build for the iPhone
+        run: |
+          TAURI_ENV_PLATFORM=ios npx vite build --logLevel warn
+          npm run crypto:check -- --built=ios
 
   nix:
     # The package the dotfiles deploy: catches an npmDepsHash that no longer
@@ -40,6 +52,14 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - name: Where the iPhone's crypto package was built
+        # As in the job above: Nix's build runs npm too.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/cryptoBridge.ts --attested
       # It authenticates GitHub API calls with the job's token by default.
       - uses: cachix/install-nix-action@v32
       - name: nix flake check
