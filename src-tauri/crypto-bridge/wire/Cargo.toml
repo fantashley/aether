@@ -1,0 +1,25 @@
+[package]
+name = "crypto-wire"
+version = "0.0.0"
+description = "Carries the crypto engine's storage calls from the page to the app"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+# Exactly the versions the crypto package is built with (upstream's Cargo.lock),
+# as what's sent is their data.
+[dependencies]
+async-trait = "0.1"
+matrix-sdk-common = "=0.21.0"
+matrix-sdk-crypto = { version = "=0.21.0", default-features = false, features = [
+  "automatic-room-key-forwarding",
+  "experimental-encrypted-state-events",
+  "experimental-push-secrets",
+  "experimental-x509-identity-verification",
+] }
+ruma = "=0.18.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", default-features = false, features = ["sync"] }
+zeroize = "1"
