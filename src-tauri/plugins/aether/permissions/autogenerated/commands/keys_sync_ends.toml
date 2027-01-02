@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-keys-sync-ends"
+description = "Enables the keys_sync_ends command without any pre-configured scope."
+commands.allow = ["keys_sync_ends"]
+
+[[permission]]
+identifier = "deny-keys-sync-ends"
+description = "Denies the keys_sync_ends command without any pre-configured scope."
+commands.deny = ["keys_sync_ends"]

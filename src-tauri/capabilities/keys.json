@@ -1,0 +1,19 @@
+{
+  "$schema": "../gen/schemas/iOS-schema.json",
+  "identifier": "keys",
+  "description": "An iPhone keeps message keys in a file of the app's: src/matrix/appKeys.ts",
+  "platforms": [
+    "iOS"
+  ],
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "aether:allow-open-keys",
+    "aether:allow-has-keys",
+    "aether:allow-call-keys",
+    "aether:allow-keys-sync-begins",
+    "aether:allow-keys-sync-ends",
+    "aether:allow-remove-keys"
+  ]
+}

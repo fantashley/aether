@@ -1,4 +1,6 @@
 import { EventType, Method, type MatrixClient, type MatrixEvent } from "matrix-js-sdk";
+import { removeAppKeys } from "./appKeys";
+import { appKeysOn } from "./appKeysOn";
 import { DecryptionFailureCode } from "matrix-js-sdk/lib/crypto-api";
 import {
   markRetired,
@@ -232,17 +234,20 @@ export async function deviceCryptoBlocked(client: MatrixClient, session: Session
   // Once blocked, blocked for good (the keys never come here), so the next
   // start doesn't wait on the server to say so again.
   if (keysElsewhere(session.id)) return KEYS_ELSEWHERE;
-  const userId = session.userId;
-  const deviceId = session.deviceId!;
+  if (!(await deviceHasKeys(client, session.userId, session.deviceId!))) return null;
+  localStorage.setItem(BLOCKED_MARK + session.id, "1");
+  return KEYS_ELSEWHERE;
+}
+
+/** Whether the server has encryption keys for a device. */
+export async function deviceHasKeys(client: MatrixClient, userId: string, deviceId: string): Promise<boolean> {
   const res = await client.http.authedRequest<{ device_keys?: Record<string, Record<string, unknown>> }>(
     Method.Post,
     "/keys/query",
     undefined,
     { device_keys: { [userId]: [deviceId] } },
   );
-  if (!res.device_keys?.[userId]?.[deviceId]) return null;
-  localStorage.setItem(BLOCKED_MARK + session.id, "1");
-  return KEYS_ELSEWHERE;
+  return !!res.device_keys?.[userId]?.[deviceId];
 }
 
 // ---------------------------------------------------------------------------
@@ -268,6 +273,8 @@ function deleteDatabase(name: string): Promise<void> {
  */
 export async function deleteCryptoStore(sessionId: string): Promise<void> {
   markRetired(sessionId);
+  // Whether its keys were there is no longer known, and asking for nothing to be deleted does no harm.
+  if (appKeysOn() && /^[\w-]+$/.test(sessionId)) await removeAppKeys(sessionId);
   await Promise.all([...cryptoDatabases(sessionId), syncDatabase(sessionId)].map(deleteDatabase));
   localStorage.removeItem(STORE_MARK + sessionId);
   localStorage.removeItem(BLOCKED_MARK + sessionId);

@@ -295,6 +295,18 @@
       "type": "string",
       "oneOf": [
         {
+          "description": "Enables the call_keys command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-call-keys",
+          "markdownDescription": "Enables the call_keys command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the call_keys command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-call-keys",
+          "markdownDescription": "Denies the call_keys command without any pre-configured scope."
+        },
+        {
           "description": "Enables the clear_pushed command without any pre-configured scope.",
           "type": "string",
           "const": "allow-clear-pushed",
@@ -331,6 +343,18 @@
           "markdownDescription": "Denies the haptic command without any pre-configured scope."
         },
         {
+          "description": "Enables the has_keys command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-has-keys",
+          "markdownDescription": "Enables the has_keys command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the has_keys command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-has-keys",
+          "markdownDescription": "Denies the has_keys command without any pre-configured scope."
+        },
+        {
           "description": "Enables the keep_tokens command without any pre-configured scope.",
           "type": "string",
           "const": "allow-keep-tokens",
@@ -353,6 +377,30 @@
           "type": "string",
           "const": "deny-kept-tokens",
           "markdownDescription": "Denies the kept_tokens command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the keys_sync_begins command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-keys-sync-begins",
+          "markdownDescription": "Enables the keys_sync_begins command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the keys_sync_begins command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-keys-sync-begins",
+          "markdownDescription": "Denies the keys_sync_begins command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the keys_sync_ends command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-keys-sync-ends",
+          "markdownDescription": "Enables the keys_sync_ends command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the keys_sync_ends command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-keys-sync-ends",
+          "markdownDescription": "Denies the keys_sync_ends command without any pre-configured scope."
         },
         {
           "description": "Enables the match_theme command without any pre-configured scope.",
@@ -379,6 +427,18 @@
           "markdownDescription": "Denies the note_notified command without any pre-configured scope."
         },
         {
+          "description": "Enables the open_keys command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-keys",
+          "markdownDescription": "Enables the open_keys command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_keys command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-keys",
+          "markdownDescription": "Denies the open_keys command without any pre-configured scope."
+        },
+        {
           "description": "Enables the push_token command without any pre-configured scope.",
           "type": "string",
           "const": "allow-push-token",
@@ -401,6 +461,18 @@
           "type": "string",
           "const": "deny-pushed",
           "markdownDescription": "Denies the pushed command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the remove_keys command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-remove-keys",
+          "markdownDescription": "Enables the remove_keys command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the remove_keys command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-remove-keys",
+          "markdownDescription": "Denies the remove_keys command without any pre-configured scope."
         },
         {
           "description": "Enables the save_file command without any pre-configured scope.",

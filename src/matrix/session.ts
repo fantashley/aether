@@ -4,16 +4,19 @@ import { AutoDiscovery, ClientEvent, HttpApiEvent, SyncState, createClient, type
 import type { ValidatedAuthMetadata } from "matrix-js-sdk";
 import { disposeMedia } from "./media";
 import { forgetPush, stopPushToSignOut } from "./push";
+import { AppKeys, type AppKeysError, gateSyncs, hasAppKeys, startOn } from "./appKeys";
+import { appKeysOn } from "./appKeysOn";
 import { OAuthSetupError, OAuthTokens, dropPendingSignIn, keepPasswordsHome, discoverOAuth, haltClient, revokeOAuthSession } from "./oauth";
 import { cryptoCallbacksFor } from "./verification";
 import { tokensSettled } from "./keptTokens";
-import { cryptoKeyFor, cryptoPrefix, deviceCryptoBlocked, encryptionHasRun, markStoreOpened, prepareStoreMark, setEncryptionUnavailable } from "./crypto";
+import { cryptoKeyFor, cryptoPrefix, deviceCryptoBlocked, deviceHasKeys, encryptionHasRun, markStoreOpened, prepareStoreMark, setEncryptionUnavailable } from "./crypto";
 import {
   STORAGE_KEY,
   clearSession,
   randomId,
   readSession,
   newCryptoKey,
+  newKeys,
   saveSession,
   withSessionLock,
   type Session,
@@ -104,7 +107,7 @@ export async function loginWithPassword(baseUrl: string, username: string, passw
 
   const session: Session = {
     id: randomId(),
-    cryptoKey: newCryptoKey(),
+    ...newKeys(),
     baseUrl: res.well_known?.["m.homeserver"]?.base_url ? secureBaseUrl(res.well_known["m.homeserver"].base_url) : baseUrl,
     userId: res.user_id,
     accessToken: res.access_token,
@@ -126,6 +129,7 @@ export async function loginWithAccessToken(baseUrl: string, accessToken: string)
     userId: who.user_id,
     accessToken: token,
     deviceId: who.device_id,
+    // Not the app's file: another app may have made this device, and have its keys.
     cryptoKey: newCryptoKey(),
   };
   await withSessionLock(() => {
@@ -152,9 +156,9 @@ function justAllowed(sessionId: string): boolean {
  * Why a client is to be started again: its rooms need fetching afresh (the
  * server refused where they left off, or part of a sync wasn't taken in),
  * the server supports something else, encryption may start, or its message
- * keys couldn't be saved.
+ * keys couldn't be saved, or something else has used the file they're in.
  */
-export type StartAgain = "refused" | "incomplete" | "versions" | "keys" | "unsaved";
+export type StartAgain = "refused" | "incomplete" | "versions" | "keys" | "unsaved" | "taken";
 
 /** Teardown for each running client: listeners outside the SDK. */
 const teardowns = new WeakMap<MatrixClient, () => Promise<void>>();
@@ -207,14 +211,15 @@ export async function startClient(
   const tokens = session.oauth ? new OAuthTokens(session, end) : null;
   let syncAfter: Promise<void> | null = null;
   const saved = cryptoMode === "owned" ? savedRooms(session.id) : null;
+  let keyFile: AppKeys | null = null;
   const client = createClient({
     ...(saved ? { store: saved.store } : {}),
     fetchFn: refuseWhenStale(
-      rememberVersions(keepPasswordsHome(tokens?.fetch ?? ((input, init) => fetch(input, init))), secureBaseUrl(session.baseUrl), session.id, {
+      gateSyncs(rememberVersions(keepPasswordsHome(tokens?.fetch ?? ((input, init) => fetch(input, init))), secureBaseUrl(session.baseUrl), session.id, {
         // The SDK sets itself up by the first answer (threads, say).
         onNewer: () => !ended && !signal?.aborted && onStartAgain?.("versions"),
         patience: saved ? PATIENCE_MS : undefined,
-      }),
+      }), () => keyFile, async () => saved?.store.save(true)),
       () => client,
       () => (syncsHeld(client) ? never() : syncAfter),
     ),
@@ -283,6 +288,15 @@ export async function startClient(
     if (ended || signal?.aborted) return;
     retry = setTimeout(() => onStartAgain?.("unsaved"), nextRetryMs(session.id));
   };
+  const onFile = (file: AppKeys) => (keyFile = file);
+  const onFileLost = (file: { why: string; message: string }) => {
+    if (file.why !== "STALE") return onSyncKeys(new Error(file.message));
+    // Nothing is wrong: the keys are only newer than what this client knows.
+    if (syncsHeld(client)) return;
+    holdSyncs(client, "Aether is catching up with this device's encryption keys.");
+    void saved?.close();
+    if (!ended && !signal?.aborted) onStartAgain?.("taken");
+  };
   const onSyncKeys = (err: Error | null) => {
     if (!err) return keysSaved(session.id);
     hold(`Aether couldn't save the keys to new messages on this device, so it has stopped fetching messages until it can. It keeps trying. (${err.message})`);
@@ -307,7 +321,7 @@ export async function startClient(
     // Both read this device's own databases, so side by side.
     const opened = saved?.open();
     const toShow = opened?.then(async () => !!(await client.store.getSavedSyncToken())).catch(() => false);
-    await Promise.all([startCrypto(client, session, cryptoMode, fence, { onSyncKeys, onFailed: hold }, toShow, (settled) => {
+    await Promise.all([startCrypto(client, session, cryptoMode, fence, { onSyncKeys, onFailed: hold, onFile, onFileLost }, toShow, (settled) => {
         // Taking in a sync tells the server that messages with room keys in
         // it have arrived, so none is asked for until it's known whether
         // encryption is to have them. If it is, this client never asks: the
@@ -339,17 +353,24 @@ export async function startClient(
  * have sent this device keys, it then doesn't sync either (`onFailed`), and
  * only shows its saved rooms.
  */
-async function startCrypto(client: MatrixClient, session: Session, mode: CryptoMode, fence: () => void, keys: { onSyncKeys: OnSyncKeys; onFailed: (reason: string) => void }, toShow?: Promise<boolean>, onLate?: (settled: Promise<string | null>) => void) {
+async function startCrypto(client: MatrixClient, session: Session, mode: CryptoMode, fence: () => void, keys: { onSyncKeys: OnSyncKeys; onFailed: (reason: string) => void; onFile: (file: AppKeys) => void; onFileLost: (why: { why: string; message: string }) => void }, toShow?: Promise<boolean>, onLate?: (settled: Promise<string | null>) => void) {
   // Encryption isn't starting, for `why`. No sync either, then, if others may have sent this device keys.
-  const without = async (why: string) => {
+  const without = async (why: string, hasKeys = !!session.keysIn) => {
     setEncryptionUnavailable(client, why);
-    if (!(await encryptionHasRun(session.id))) return;
+    // With keys in the app's file, never: whether it has run is for the app to say, and it may not be able to.
+    if (!hasKeys && !(await encryptionHasRun(session.id))) return;
     if (!(await toShow)) throw new EncryptionNotStarted(why);
     keys.onFailed(`Aether isn't fetching new messages, as it couldn't keep their keys. It keeps trying. ${why}`);
   };
   if (mode !== "owned") return without(mode.without);
   if (!session.deviceId) {
+    if (session.keysIn) return without("This sign-in has no device ID. Sign out and in again.");
     return setEncryptionUnavailable(client, "This sign-in has no device ID. Sign out and in again to use encryption.");
+  }
+  if (session.keysIn) return startOnFile(client, session, session.deviceId, fence, without, keys);
+  // (If the app can't say, this sign-in's own store is still the one it always had.)
+  if (appKeysOn() && (await hasAppKeys(session.id).catch(() => false))) {
+    return without("This device's encryption keys are in Aether's own file, but its sign-in doesn't say so. Sign out and in again.", true);
   }
   const storageKey = await cryptoKeyFor(session);
   fence();
@@ -401,6 +422,40 @@ async function startCrypto(client: MatrixClient, session: Session, mode: CryptoM
     }
   } catch (err) {
     if (err instanceof StartStopped || err instanceof EncryptionNotStarted) throw err;
+    fence();
+    await without(`Encryption couldn't start: ${(err as Error).message ?? err}`);
+  }
+}
+
+/**
+ * As startCrypto, with the keys in the app's file. Whatever goes wrong, there's
+ * no syncing without them, and no others are made: only if the server has just
+ * said that this device never had any.
+ */
+async function startOnFile(client: MatrixClient, session: Session, deviceId: string, fence: () => void, without: (why: string) => Promise<void>, keys: { onSyncKeys: OnSyncKeys; onFile: (file: AppKeys) => void; onFileLost: (why: { why: string; message: string }) => void }) {
+  try {
+    if (!appKeysOn()) throw new Error("This version of Aether can't use this device's encryption keys. Update Aether.");
+    let started = false;
+    const open = (mayCreate: boolean) => AppKeys.open({ id: session.id, userId: session.userId, deviceId }, mayCreate, (why) => started && keys.onFileLost(why));
+    const file = await open(false).catch(async (err: AppKeysError) => {
+      if (err.why !== "MISSING") throw err;
+      // It's new, or was closed before it had made any; or they're lost.
+      fence();
+      const lost = await deviceHasKeys(client, session.userId, deviceId);
+      fence();
+      if (lost) throw new Error("This device's encryption keys are gone from Aether. Sign out and in again to use encryption here.");
+      return open(true);
+    });
+    fence();
+    const prefix = cryptoPrefix(session.id);
+    await startOn(file, prefix, () => client.initRustCrypto({ cryptoDatabasePrefix: prefix, storageKey: new Uint8Array(32) }));
+    fence();
+    if (file.lost) throw file.lost;
+    started = true;
+    keys.onFile(file);
+    takeTurns(client, keys.onSyncKeys);
+  } catch (err) {
+    if (err instanceof StartStopped) throw err;
     fence();
     await without(`Encryption couldn't start: ${(err as Error).message ?? err}`);
   }

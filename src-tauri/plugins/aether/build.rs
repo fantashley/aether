@@ -13,6 +13,12 @@ fn main() {
         "keep_tokens",
         "kept_tokens",
         "forget_tokens",
+        "open_keys",
+        "has_keys",
+        "call_keys",
+        "keys_sync_begins",
+        "keys_sync_ends",
+        "remove_keys",
     ])
     .android_path("android")
     .ios_path("ios")
