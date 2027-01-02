@@ -5,6 +5,8 @@ import { secureBaseUrl, secureUrl } from "./urls";
 export const STORAGE_KEY = "aether.session";
 /** What the session's server supports, as last heard (serverVersions.ts). */
 export const VERSIONS_KEY = "aether.serverVersions";
+/** Set for a session with its keys in the app's file, until that has been deleted. */
+export const APP_KEYS_MARK = "aether.crypto.file.";
 const LOCK_NAME = "aether.session";
 
 /**
@@ -173,6 +175,7 @@ export function saveSession(session: Session) {
   if (stub) tryMarkRetired(stub);
   // An earlier version would make new keys for a device that has its keys in the
   // app's file. Without a token where it looks for one, it takes it for no session.
+  if (session.keysIn) localStorage.setItem(APP_KEYS_MARK + session.id, "1");
   const { accessToken, ...rest } = session;
   localStorage.setItem(STORAGE_KEY, JSON.stringify(session.keysIn ? { ...rest, fileToken: accessToken } : session));
 }

@@ -72,13 +72,7 @@ async fn save_file<R: Runtime>(
     saving: State<'_, Saving>,
     request: Request<'_>,
 ) -> Result<bool, String> {
-    let bytes = match request.body() {
-        InvokeBody::Raw(bytes) => bytes.clone(),
-        // How it comes where a request can't have a body.
-        InvokeBody::Json(json) => {
-            serde_json::from_value(json.clone()).map_err(|err| err.to_string())?
-        }
-    };
+    let bytes = body(&request)?;
     let name = request
         .headers()
         .get("name")
@@ -90,6 +84,17 @@ async fn save_file<R: Runtime>(
     save(webview, name, bytes)
         .await
         .map_err(|err| format!("Couldn't save the file: {err}"))
+}
+
+/// The bytes that came with a request.
+fn body(request: &Request<'_>) -> Result<Vec<u8>, String> {
+    match request.body() {
+        InvokeBody::Raw(bytes) => Ok(bytes.clone()),
+        // How they come where a request can't have a body.
+        InvokeBody::Json(json) => {
+            serde_json::from_value(json.clone()).map_err(|err| err.to_string())
+        }
+    }
 }
 
 /// The longest name to suggest, in bytes.
@@ -428,13 +433,12 @@ async fn has_keys(_session: String) -> Result<bool, String> {
 async fn call_keys(request: Request<'_>) -> Result<tauri::ipc::Response, String> {
     let engine = request.headers().get("engine");
     let engine = engine.and_then(|engine| engine.to_str().ok()?.parse::<u32>().ok());
-    let (Some(_engine), InvokeBody::Raw(_bytes)) = (engine, request.body()) else {
-        return Err("BROKEN: not a storage call".to_owned());
-    };
+    let _engine = engine.ok_or("BROKEN: a storage call of no engine")?;
+    let _bytes = body(&request).map_err(|err| format!("BROKEN: {err}"))?;
     #[cfg(target_os = "ios")]
     {
         let keeper = keys::keeper().map_err(|err| err.to_string())?;
-        let answer = keeper.call(_engine, _bytes.clone()).await;
+        let answer = keeper.call(_engine, _bytes).await;
         Ok(tauri::ipc::Response::new(answer))
     }
     #[cfg(not(target_os = "ios"))]

@@ -147,6 +147,10 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const allowed = new Map<string, number>();
 /** How long after being told to start again a client may take it as still so. */
 const ALLOWED_MS = 10_000;
+/** When each session's keys were last found to have been used elsewhere. */
+const taken = new Map<string, number>();
+/** How soon after that the same again isn't just that. */
+const TAKEN_MS = 10_000;
 function justAllowed(sessionId: string): boolean {
   const at = allowed.get(sessionId);
   allowed.delete(sessionId);
@@ -275,7 +279,9 @@ export async function startClient(
   // before that, so they're saved as it's put away too: every sync taken in
   // so far, however the connection is now.
   const onHidden = () => {
-    if (document.visibilityState === "hidden" && !ended && isLive(client)) void saved?.store.save(true);
+    // With keys in the app's file, that's done after each sync. (Done here too,
+    // the SDK could take this older save for the one of the sync after it.)
+    if (document.visibilityState === "hidden" && !keyFile && !ended && isLive(client)) void saved?.store.save(true);
   };
   document.addEventListener("visibilitychange", onHidden);
   // Message keys can't be saved: this client asks for nothing more, and one
@@ -295,7 +301,12 @@ export async function startClient(
     if (syncsHeld(client)) return;
     holdSyncs(client, "Aether is catching up with this device's encryption keys.");
     void saved?.close();
-    if (!ended && !signal?.aborted) onStartAgain?.("taken");
+    if (ended || signal?.aborted) return;
+    const last = taken.get(session.id) ?? -Infinity;
+    taken.set(session.id, Date.now());
+    // At once, but not over and over.
+    if (Date.now() - last > TAKEN_MS && onStartAgain?.("taken")) return;
+    retry = setTimeout(() => onStartAgain?.("unsaved"), nextRetryMs(session.id));
   };
   const onSyncKeys = (err: Error | null) => {
     if (!err) return keysSaved(session.id);

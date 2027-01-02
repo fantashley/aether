@@ -187,7 +187,9 @@ it.each<[string, () => Promise<unknown>]>([
   expect(syncsHeld(c)).toContain("couldn't save the keys");
   expect(h.closed).toBe(1);
   delete app.call_keys;
+  h.log = [];
   await expect(bridge(bytes("x"))).rejects.toThrow();
+  expect(h.log).toEqual([]); // Nor is the app asked.
   expect(again).not.toHaveBeenCalled(); // In a while.
 });
 
@@ -195,7 +197,8 @@ it("doesn't ask for the next sync, nor save how far it got, if the file is lost 
   app.keys_sync_begins = () => void bridge();
   const c = await start();
   await settle();
-  expect(syncs()).toEqual(["sync saved", "keys_sync_begins"]);
+  // The app needn't wait for it.
+  expect(syncs()).toEqual(["sync saved", "keys_sync_begins", "keys_sync_ends"]);
   expect(syncsHeld(c)).not.toBeNull();
 });
 
@@ -207,6 +210,92 @@ it("gives the SDK no sync that the app refuses, and starts again at once if the 
   expect(syncs()).toEqual(["sync saved", "keys_sync_begins"]);
   expect(c.store.getSyncToken()).not.toBe("n1");
   expect(again).toHaveBeenCalledTimes(1);
+});
+
+it("starts again in a while if that happens over and over", async () => {
+  const timer = vi.spyOn(globalThis, "setTimeout");
+  const retries = () => timer.mock.calls.filter(([fn]) => String(fn).includes("unsaved"));
+  app.keys_sync_begins = () => Promise.reject("STALE: another process had the keys");
+  const id = session.id;
+  session.id = "over-and-over";
+  try {
+    await start();
+    await vi.waitFor(() => expect(again).toHaveBeenCalledTimes(1));
+    expect(retries()).toHaveLength(0);
+    const c = await start();
+    await vi.waitFor(() => expect(syncsHeld(c)).not.toBeNull());
+    expect(again).toHaveBeenCalledTimes(1);
+    expect(retries()).toHaveLength(1);
+  } finally {
+    session.id = id;
+    timer.mockRestore();
+  }
+});
+
+it("starts again in a while if it can't at once", async () => {
+  const timer = vi.spyOn(globalThis, "setTimeout");
+  app.keys_sync_begins = () => Promise.reject("STALE: another process had the keys");
+  const id = session.id;
+  session.id = "not-at-once";
+  again.mockImplementation((why) => why !== "taken");
+  try {
+    await start();
+    await vi.waitFor(() => expect(timer.mock.calls.filter(([fn]) => String(fn).includes("unsaved"))).toHaveLength(1));
+  } finally {
+    again.mockImplementation(() => true);
+    session.id = id;
+    timer.mockRestore();
+  }
+});
+
+it("sends nothing more, and answers nothing, once another call has failed meanwhile", async () => {
+  const { AppKeys, gateSyncs } = await import("./appKeys");
+  const open = () => AppKeys.open({ id: "s1", userId: "u", deviceId: "D" }, true, () => {});
+  const url = "https://hs.example/_matrix/client/v3/sync";
+  const sent = vi.fn(async () => new Response("{}"));
+  let keys = await open();
+  const send = gateSyncs(sent, () => keys, async () => {});
+  await send(url);
+  app.keys_sync_ends = () => void keys.call();
+  void send(url);
+  await settle();
+  expect(sent).toHaveBeenCalledTimes(1);
+
+  keys = await open();
+  app.call_keys = async () => (void keys.lose("BROKEN: another"), bytes('{"Ok":1}').buffer);
+  await expect(keys.call(bytes("x"))).rejects.toThrow("another");
+});
+
+it("has the app wait for no sync once the file is lost to the page alone", async () => {
+  const { AppKeys } = await import("./appKeys");
+  const ends = () => h.log.filter((l) => l === "keys_sync_ends").length;
+  const during = await AppKeys.open({ id: "s1", userId: "u", deviceId: "D" }, true, () => {});
+  await during.syncBegins();
+  await during.call();
+  expect(ends()).toBe(1);
+  const before = await AppKeys.open({ id: "s1", userId: "u", deviceId: "D" }, true, () => {});
+  app.keys_sync_begins = () => void before.call();
+  await expect(before.syncBegins()).rejects.toThrow();
+  expect(ends()).toBe(2);
+});
+
+it("doesn't save the position as the app is put away: a sync's own save could be taken for that one", async () => {
+  await start();
+  await vi.waitFor(() => expect(syncs()).toContain("sync n2"));
+  const before = syncs().length;
+  const hidden = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  document.dispatchEvent(new Event("visibilitychange"));
+  hidden.mockRestore();
+  expect(syncs()).toHaveLength(before);
+});
+
+it("needs what lets one window own the device", async () => {
+  const { appKeysOn } = await vi.importActual<typeof import("./appKeysOn")>("./appKeysOn");
+  vi.stubGlobal("navigator", { locks: {} });
+  expect(appKeysOn(true)).toBe(true);
+  expect(appKeysOn()).toBe(false);
+  vi.stubGlobal("navigator", {});
+  expect(appKeysOn(true)).toBe(false);
 });
 
 it("passes the library's calls on, with its engine's number", async () => {
@@ -260,11 +349,16 @@ it("is settled when signing in, and unreadable to earlier versions", async () =>
 
 it("deletes the file when signed out, and asks again until it's gone", async () => {
   vi.stubGlobal("indexedDB", { deleteDatabase: () => { const r = new EventTarget() as EventTarget & { onsuccess?: () => void }; queueMicrotask(() => r.onsuccess?.()); return r; } });
+  // Also in a version that no longer puts keys there.
+  h.on = false;
   app.remove_keys = () => Promise.reject("BUSY: taken");
   await expect(deleteCryptoStore("s1")).rejects.toThrow("taken");
   expect(retiredSessionIds()).toEqual(["s1"]);
   delete app.remove_keys;
   await deleteCryptoStore("s1");
   expect(retiredSessionIds()).toEqual([]);
+  expect(h.log.filter((l) => l === "remove_keys")).toHaveLength(2);
+  // And nothing is asked for sign-ins that never had one.
+  await deleteCryptoStore("s2");
   expect(h.log.filter((l) => l === "remove_keys")).toHaveLength(2);
 });

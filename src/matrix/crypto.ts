@@ -3,6 +3,7 @@ import { removeAppKeys } from "./appKeys";
 import { appKeysOn } from "./appKeysOn";
 import { DecryptionFailureCode } from "matrix-js-sdk/lib/crypto-api";
 import {
+  APP_KEYS_MARK,
   markRetired,
   newCryptoKey,
   readSession,
@@ -273,12 +274,13 @@ function deleteDatabase(name: string): Promise<void> {
  */
 export async function deleteCryptoStore(sessionId: string): Promise<void> {
   markRetired(sessionId);
-  // Whether its keys were there is no longer known, and asking for nothing to be deleted does no harm.
-  if (appKeysOn() && /^[\w-]+$/.test(sessionId)) await removeAppKeys(sessionId);
+  // Also in a version that no longer puts keys there. And where it does, whatever the mark says: asking for nothing to be deleted does no harm.
+  if (localStorage.getItem(APP_KEYS_MARK + sessionId) !== null || (appKeysOn() && /^[\w-]+$/.test(sessionId))) await removeAppKeys(sessionId);
   await Promise.all([...cryptoDatabases(sessionId), syncDatabase(sessionId)].map(deleteDatabase));
   localStorage.removeItem(STORE_MARK + sessionId);
   localStorage.removeItem(BLOCKED_MARK + sessionId);
   localStorage.removeItem(REBUILD_MARK + sessionId);
+  localStorage.removeItem(APP_KEYS_MARK + sessionId);
   await unmarkRetired(sessionId);
 }
 

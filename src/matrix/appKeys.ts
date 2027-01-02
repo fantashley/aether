@@ -61,9 +61,17 @@ export class AppKeys {
   lose(err: unknown): AppKeysError {
     if (!this.lost) {
       this.lost = err instanceof AppKeysError ? err : new AppKeysError(err);
+      this.#abandon();
       this.#onLost(this.lost);
     }
     return this.lost;
+  }
+
+  /** Nobody finishes taking in what it was given: the app needn't wait for it. */
+  #abandon() {
+    if (!this.#taking) return;
+    this.#taking = false;
+    void ask<void>("keys_sync_ends", { engine: this.#engine }).catch(() => {});
   }
 
   /** What the library calls: with a request, or with nothing once a call of its failed. */
@@ -74,6 +82,8 @@ export class AppKeys {
       // A copy: the library's memory may move while this is on its way.
       const answer = new Uint8Array(await ask<ArrayBuffer>("call_keys", req.slice(), { engine: String(this.#engine) }));
       if (refused(answer)) throw new AppKeysError((JSON.parse(new TextDecoder().decode(answer)) as { Err: unknown }).Err);
+      // Another call may have failed meanwhile.
+      if (this.lost) throw this.lost;
       return answer;
     } catch (err) {
       throw this.lose(err);
@@ -92,10 +102,13 @@ export class AppKeys {
     }
     if (signal?.aborted) {
       // The SDK gave up waiting. Nobody takes this one in, unless it has asked again since.
-      if (sync === this.#syncs) await this.syncEnds(async () => {});
+      if (sync === this.#syncs) this.#abandon();
       throw new DOMException("Aborted", "AbortError");
     }
-    if (this.lost) throw this.lost;
+    if (this.lost) {
+      this.#abandon();
+      throw this.lost;
+    }
   }
 
   /** The SDK has taken in what it was given: `save` how far it got, and let the app close the file. */
@@ -109,6 +122,7 @@ export class AppKeys {
     await ask<void>("keys_sync_ends", { engine: this.#engine }).catch((err) => {
       throw this.lose(err);
     });
+    if (this.lost) throw this.lost;
   }
 }
 
