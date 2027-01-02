@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { notificationsOn, notificationsSupported, notificationsUndecided, onNotificationSetting, setNotifications } from "../matrix/notify";
 import { usePushFailed } from "../matrix/push";
+import { Trial } from "./Trial";
 import { deviceName, isIOSApp, isMobileApp } from "../native";
 
 /** Notification settings, in their own drawer beside Appearance. */
@@ -26,6 +27,7 @@ export function NotificationsPanel({ onClose }: { onClose(): void }) {
         </header>
 
         <NotificationSetting />
+        {isIOSApp && <Trial />}
       </aside>
     </>
   );

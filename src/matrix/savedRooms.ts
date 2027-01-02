@@ -1,4 +1,5 @@
 import { IndexedDBStore, MemoryStore } from "matrix-js-sdk";
+import { timed } from "../trialTimes";
 import { REBUILD_MARK, syncDatabase, syncStoreName } from "./crypto";
 
 // A session's saved copy of its rooms, so the app opens on them at once and
@@ -69,7 +70,9 @@ export function savedRooms(sessionId: string): SavedRooms | null {
           if (NO_FALLBACK.has(key)) return Reflect.apply(Reflect.get(memory, key) as (...a: unknown[]) => unknown, memory, args);
           throw new Error("The saved rooms are closed.");
         }
-        const run = Promise.resolve((value as (...a: unknown[]) => unknown).apply(target, args));
+        const job = async () => (value as (...a: unknown[]) => unknown).apply(target, args);
+        // Test build: only timed, when it's saved anyway.
+        const run = key === "syncToDatabase" ? timed(sessionId.startsWith("trial-") ? "saving the test account's rooms" : "saving your own rooms", job) : job();
         pending.add(run);
         try {
           return await run;

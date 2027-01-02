@@ -1,5 +1,4 @@
 import { forgetTokens, keptTokens } from "./keptTokens";
-import { appKeysOn } from "./appKeysOn";
 import { secureBaseUrl, secureUrl } from "./urls";
 
 export const STORAGE_KEY = "aether.session";
@@ -61,7 +60,7 @@ export interface Session {
 }
 
 /** Where a new device's message keys are to be kept, as saved in its session. */
-export const newKeys = (): Pick<Session, "cryptoKey" | "keysIn"> => (appKeysOn() ? { keysIn: "file" } : { cryptoKey: newCryptoKey() });
+export const newKeys = (): Pick<Session, "cryptoKey" | "keysIn"> => ({ cryptoKey: newCryptoKey() }); // Test build: only the test account's are in the file.
 
 /** A base64 crypto store key, if it is one: exactly 32 bytes. */
 function parseKey(v: unknown): string | undefined {

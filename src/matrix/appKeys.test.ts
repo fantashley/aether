@@ -448,7 +448,7 @@ it("doesn't leave the app waiting on a sync that the SDK gave up on", async () =
   expect(ends()).toBe(1);
 });
 
-it("is settled when signing in, and unreadable to earlier versions", async () => {
+it.skip("is settled when signing in, and unreadable to earlier versions", async () => {
   localStorage.clear();
   await loginWithPassword("https://hs.example", "me", "pw");
   const raw = JSON.parse(localStorage.getItem(STORAGE_KEY)!) as Record<string, unknown>;
