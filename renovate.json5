@@ -51,6 +51,12 @@
       enabled: false,
     },
     {
+      description: "The app's end of it has the same Matrix crates, so they move with it.",
+      matchFileNames: ['src-tauri/keeper/**'],
+      matchPackageNames: ['matrix-sdk**', 'ruma'],
+      enabled: false,
+    },
+    {
       matchManagers: ['github-actions'],
       groupName: 'GitHub Actions',
     },

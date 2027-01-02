@@ -75,6 +75,22 @@ jobs:
             exit 1
           fi
 
+  keeper:
+    # What keeps the iPhone's message keys. All but the key's own place in the
+    # Keychain works the same here.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test
+        working-directory: src-tauri
+        run: |
+          rustup update --no-self-update stable
+          rustup default stable
+          cargo fmt --check -p aether-keeper
+          cargo clippy --locked --all-targets -p aether-keeper -- -D warnings
+          cargo test --locked -p aether-keeper
+
   ios:
     # Compiles the app's own plugin for an iPhone, its Swift included, and its
     # notification extension, which only a Mac can. Not the whole app: that takes much longer.
@@ -119,7 +135,7 @@ jobs:
     # A version that reaches main without a tag is a new one: tag it, and
     # publish its notes from CHANGELOG.md. `npm run release` starts one.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [check, nix]
+    needs: [check, nix, keeper]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

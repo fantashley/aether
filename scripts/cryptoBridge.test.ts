@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BRIDGED, builtProblems, type Lock, problems, UPSTREAM } from "./cryptoBridge.ts";
 
@@ -51,4 +53,16 @@ describe("a build", () => {
     expect(builtProblems(new Map([["crypto_bg-1.wasm", ours], ["module.wasm", Buffer.from("upstream's")]]), BRIDGED, packages)).toEqual([expect.stringContaining("2 crypto packages")]);
     expect(builtProblems(new Map([other]), BRIDGED, packages)).toEqual([expect.stringContaining("0 crypto packages")]);
   });
+});
+
+it("meets the same Matrix crates in the app as it was built with", () => {
+  // What crosses to the app is their data: another version could read it wrongly.
+  const crates = (lock: string) => {
+    const text = readFileSync(join(import.meta.dirname, "../src-tauri", lock), "utf8");
+    return [...text.matchAll(/name = "((?:matrix-sdk|ruma|vodozemac)[^"]*)"\nversion = "([^"]+)"/g)].map(([, name, version]) => `${name} ${version}`);
+  };
+  const built = crates("crypto-bridge/Cargo.lock");
+  const app = crates("Cargo.lock");
+  expect(app.length).toBeGreaterThan(8);
+  expect(app.filter((crate) => !built.includes(crate))).toEqual([]);
 });
