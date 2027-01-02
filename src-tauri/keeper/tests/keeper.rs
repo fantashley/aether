@@ -384,6 +384,27 @@ async fn makes_no_store_of_an_emptied_file() {
 }
 
 #[tokio::test]
+async fn makes_no_cipher_for_a_store_without_one() {
+    let dir = tempdir().unwrap();
+    let k = here(dir.path()).await;
+    let n = k.begin(keys(true), SOON).await.unwrap();
+    k.leave(LONG).await;
+    // As if the SDK had been stopped between the version and the cipher. How many
+    // there were is how many this deletes.
+    let delete_cipher = || {
+        let file = dir.path().join("one/matrix-sdk-crypto.sqlite3");
+        let db = rusqlite::Connection::open(file).unwrap();
+        db.execute("DELETE FROM kv WHERE key = 'cipher'", ())
+            .unwrap()
+    };
+    assert_eq!(delete_cipher(), 1);
+    k.come();
+    assert_eq!(k.sync_begins(n).await, Err(Refused::Missing));
+    assert_eq!(k.begin(keys(false), SOON).await, Err(Refused::Missing));
+    assert_eq!(delete_cipher(), 0);
+}
+
+#[tokio::test]
 async fn deletes_another_sessions_keys_beside_a_running_engine() {
     let (dir, k, _, e) = app().await;
     std::fs::create_dir(dir.path().join("two")).unwrap();

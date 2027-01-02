@@ -184,6 +184,8 @@ struct Shared {
 
 /// Cheap to clone. What it's asked is carried out one at a time. Whoever stops
 /// waiting before its turn is forgotten; after that, it's carried out to its end.
+/// Wait for it on a Tokio runtime with a clock. `leave` and `come` can be called
+/// from anywhere.
 #[derive(Clone)]
 pub struct Keeper(Arc<Shared>);
 
@@ -661,9 +663,9 @@ fn gone(dir: &Path, session: &str) -> PathBuf {
     dir.join(format!("{GONE}{session}"))
 }
 
-/// Whether the SDK has set this file up as a store. It does so in one step, so
-/// without a version it never was one, or has been emptied since. Changes
-/// nothing. Only with the lock.
+/// Whether the SDK has set this file up as a store: with a version, and then a
+/// cipher of its own. It makes whichever is missing, so without both it never
+/// was one, or has been damaged since. Changes nothing. Only with the lock.
 fn is_store(file: &Path) -> Result<bool> {
     if !file.try_exists().map_err(broken)? {
         return Ok(false);
@@ -672,9 +674,9 @@ fn is_store(file: &Path) -> Result<bool> {
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let db = Connection::open_with_flags(file, flags).map_err(broken)?;
     let table = "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'kv')";
-    let version = "SELECT EXISTS (SELECT 1 FROM kv WHERE key = 'version')";
+    let both = "SELECT COUNT(*) = 2 FROM kv WHERE key IN ('version', 'cipher')";
     let has = |sql| db.query_row(sql, [], |row| row.get::<_, bool>(0));
-    let set_up = has(table).and_then(|kv| if kv { has(version) } else { Ok(false) });
+    let set_up = has(table).and_then(|kv| if kv { has(both) } else { Ok(false) });
     set_up.map_err(broken)
 }
 
