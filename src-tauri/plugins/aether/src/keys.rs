@@ -3,11 +3,15 @@
 //! of the app coming and going are from KeyFile.swift.
 //!
 //! Nothing calls this yet: see #322.
-use std::{sync::OnceLock, time::Duration};
+use std::{
+    ffi::{CStr, c_char, c_void},
+    sync::OnceLock,
+    time::Duration,
+};
 
-use aether_keeper::{Keeper, Key, Keychain, Owner, Refused};
+use aether_keeper::{Keeper, Key, Keychain, Left, Owner, Refused};
 use base64::{Engine, prelude::BASE64_STANDARD};
-use tauri::{Runtime, plugin::PluginHandle};
+use tauri::{AppHandle, Manager, Runtime};
 use zeroize::Zeroizing;
 
 /// One for the whole app, as there's one foreground. Made when it's first needed:
@@ -17,6 +21,9 @@ static KEEPER: OnceLock<Keeper> = OnceLock::new();
 unsafe extern "C" {
     fn aether_keys_watch(come: extern "C" fn(), leave: extern "C" fn(f64, isize));
     safe fn aether_keys_left(task: isize);
+    /// To be freed, unless it's null.
+    safe fn aether_keys_folder() -> *mut c_char;
+    fn free(memory: *mut c_void);
 }
 
 extern "C" fn come() {
@@ -30,28 +37,33 @@ extern "C" fn leave(seconds: f64, task: isize) {
     // It begins now, and not when it's first waited on.
     let left = KEEPER.get().map(|keeper| keeper.leave(within));
     tauri::async_runtime::spawn(async move {
-        if let Some(left) = left {
-            left.await;
+        // Overtaken, it let go of nothing: the app is back, which then needs
+        // iOS's word for that itself, or was told to hurry, which says so later.
+        if let Some(left) = left
+            && left.await == Left::Overtaken
+        {
+            return;
         }
         aether_keys_left(task);
     });
 }
 
-/// The Keychain, and the folder.
-struct Phone<'a, R: Runtime>(&'a PluginHandle<R>);
+/// The phone's Keychain.
+struct Chain<R: Runtime>(AppHandle<R>);
 
 #[derive(serde::Deserialize)]
 struct FileKey {
     key: Option<String>,
 }
 
-impl<R: Runtime> Phone<'_, R> {
+impl<R: Runtime> Chain<R> {
     async fn ask<T: serde::de::DeserializeOwned>(
         &self,
         command: &str,
         args: serde_json::Value,
     ) -> Result<T, String> {
-        let asked = self.0.run_mobile_plugin_async(command, args);
+        let phone = self.0.state::<crate::Phone<R>>();
+        let asked = phone.0.run_mobile_plugin_async(command, args);
         asked.await.map_err(|err| err.to_string())
     }
 
@@ -75,7 +87,7 @@ fn key_in(text: String) -> Result<Key, String> {
     Ok(key)
 }
 
-impl<R: Runtime> Keychain for Phone<'_, R> {
+impl<R: Runtime> Keychain for Chain<R> {
     async fn find(&self, session: &str) -> Result<Option<Key>, String> {
         self.key("findFileKey", session).await
     }
@@ -89,19 +101,24 @@ impl<R: Runtime> Keychain for Phone<'_, R> {
     }
 }
 
-/// The keeper, in its folder.
-pub async fn keeper<R: Runtime>(phone: &PluginHandle<R>) -> Result<&'static Keeper, Refused> {
-    #[derive(serde::Deserialize)]
-    struct Folder {
-        path: String,
-    }
+/// The keeper, in its folder. At once, so that nobody overtakes whoever was first
+/// to need it.
+pub fn keeper() -> Result<&'static Keeper, Refused> {
     if let Some(keeper) = KEEPER.get() {
         return Ok(keeper);
     }
-    let phone = Phone(phone);
-    let folder = phone.ask::<Folder>("keysFolder", serde_json::json!({}));
-    let folder = folder.await.map_err(Refused::Later)?;
-    let keeper = KEEPER.get_or_init(|| Keeper::new(folder.path));
+    let text = aether_keys_folder();
+    if text.is_null() {
+        let why = "the folder for message keys can't be used now";
+        return Err(Refused::Later(why.to_owned()));
+    }
+    // SAFETY: Swift made it with strdup, and keeps no hold of it.
+    let folder = unsafe {
+        let folder = CStr::from_ptr(text).to_string_lossy().into_owned();
+        free(text.cast());
+        folder
+    };
+    let keeper = KEEPER.get_or_init(|| Keeper::new(folder));
     // Once there's someone to tell.
     // SAFETY: as KeyFile.swift declares it, and both can be called at any time.
     unsafe { aether_keys_watch(come, leave) };
@@ -110,19 +127,18 @@ pub async fn keeper<R: Runtime>(phone: &PluginHandle<R>) -> Result<&'static Keep
 
 /// See `Keeper::open`.
 pub async fn open<R: Runtime>(
-    phone: &PluginHandle<R>,
+    app: AppHandle<R>,
     owner: Owner,
     wait: Duration,
 ) -> Result<u32, Refused> {
-    keeper(phone).await?.open(&Phone(phone), owner, wait).await
+    keeper()?.open(Chain(app), owner, wait).await
 }
 
 /// See `Keeper::remove`.
 pub async fn remove<R: Runtime>(
-    phone: &PluginHandle<R>,
-    session: &str,
+    app: AppHandle<R>,
+    session: String,
     wait: Duration,
 ) -> Result<(), Refused> {
-    let keeper = keeper(phone).await?;
-    keeper.remove(&Phone(phone), session, wait).await
+    keeper()?.remove(Chain(app), session, wait).await
 }

@@ -73,11 +73,7 @@ class AetherPlugin: Plugin, UIDocumentPickerDelegate {
     invoke.resolve()
   }
 
-  /// Where message keys go: see KeyFile.swift, as for the next three.
-  @objc public func keysFolder(_ invoke: Invoke) throws {
-    invoke.resolve(KeysFolder(path: try KeyFile.folder().path))
-  }
-
+  /// For the file of message keys: see KeyFile.swift, as for the next two.
   @objc public func findFileKey(_ invoke: Invoke) throws {
     let key = try KeyFile.find(try invoke.parseArgs(FileKeyArgs.self).session)
     invoke.resolve(FileKey(key: key?.base64EncodedString()))

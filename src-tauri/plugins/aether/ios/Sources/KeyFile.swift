@@ -11,10 +11,6 @@ struct FileKey: Encodable {
   let key: String?
 }
 
-struct KeysFolder: Encodable {
-  let path: String
-}
-
 /// The iPhone's part in keeping message keys, whose file the app and its
 /// notification extension share. Rust does the rest: see src/keys.rs, and
 /// src-tauri/keeper.
@@ -97,17 +93,18 @@ enum KeyFile {
 
 /// Tells Rust when the app comes to the foreground and leaves it, and has iOS wait
 /// until the key file is let go: it kills an app that it suspends with one locked.
-/// All of this is used on the main thread.
+/// All of this is used on the main thread, except `Closing`.
 private class Presence {
   static let shared = Presence()
 
   private var come: (@convention(c) () -> Void)?
   private var leave: (@convention(c) (Double, Int) -> Void)?
   private var isHere = false
-  /// What iOS has been asked to wait for, and not yet told is over.
+  /// What iOS has agreed to wait for, and not yet been told is over.
   private var held: Set<Int> = []
-  /// The one for this stay in the foreground.
-  private var current = UIBackgroundTaskIdentifier.invalid
+  /// The one for this stay in the foreground. Rust is only told of it with one:
+  /// until then, it takes no lock.
+  private var current: Int?
 
   /// At most how long the sync being taken in may still go on, in seconds.
   private static let longest = 10.0
@@ -133,42 +130,101 @@ private class Presence {
   private func arrive() {
     guard !isHere else { return }
     isHere = true
-    // Before the lock can be taken: once in the background, iOS may refuse.
-    current = hold()
+    take()
+  }
+
+  /// Ask iOS to wait, and then tell Rust that the app is here. If it won't, ask
+  /// again while the app stays.
+  private func take() {
+    guard isHere, current == nil else { return }
+    guard let task = hold() else {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.take() }
+      return
+    }
+    // From an earlier stay that hadn't ended: this one covers it.
+    let before = held.subtracting([task])
+    current = task
     come?()
+    before.forEach(release)
   }
 
   private func depart() {
     guard isHere else { return }
     isHere = false
-    if !held.contains(current.rawValue) { current = hold() }
-    let task = current
-    current = .invalid
+    guard let task = current else { return }
+    current = nil
     let left = UIApplication.shared.backgroundTimeRemaining
-    leave?(max(0, min(Presence.longest, left - Presence.spare)), task.rawValue)
+    leave?(max(0, min(Presence.longest, left - Presence.spare)), task)
   }
 
-  private func hold() -> UIBackgroundTaskIdentifier {
+  private func hold() -> Int? {
     var task = UIBackgroundTaskIdentifier.invalid
     task = UIApplication.shared.beginBackgroundTask(withName: "Close the message keys") {
-      // Out of time. Not saying so gets the app killed, whatever it's doing.
-      self.release(task.rawValue)
+      self.expire(task.rawValue)
     }
-    if task != .invalid { held.insert(task.rawValue) }
-    return task
+    guard task != .invalid else { return nil }
+    held.insert(task.rawValue)
+    return task.rawValue
+  }
+
+  /// iOS waits no longer, and would kill the app if it weren't told that it needn't.
+  /// It can't suspend it before this returns, so have the file let go now.
+  private func expire(_ task: Int) {
+    guard held.contains(task) else { return }
+    if current == task { current = nil }
+    let closed = Closing.expect(task)
+    leave?(0, task)
+    _ = closed.wait(timeout: .now() + 1)
+    release(task)
+    // It shouldn't happen in the foreground. If it does, start again.
+    if isHere { DispatchQueue.main.async { self.take() } }
   }
 
   func release(_ task: Int) {
+    Closing.forget(task)
     guard held.remove(task) != nil else { return }
     UIApplication.shared.endBackgroundTask(UIBackgroundTaskIdentifier(rawValue: task))
   }
 }
 
+/// Who waits, on the main thread, to be told from another that the file was let go.
+private enum Closing {
+  private static let lock = NSLock()
+  private static var waiting: [Int: DispatchSemaphore] = [:]
+
+  static func expect(_ task: Int) -> DispatchSemaphore {
+    lock.lock()
+    defer { lock.unlock() }
+    let closed = DispatchSemaphore(value: 0)
+    waiting[task] = closed
+    return closed
+  }
+
+  static func done(_ task: Int) {
+    lock.lock()
+    defer { lock.unlock() }
+    waiting[task]?.signal()
+  }
+
+  static func forget(_ task: Int) {
+    lock.lock()
+    defer { lock.unlock() }
+    waiting[task] = nil
+  }
+}
+
+/// The folder's path, for the caller to free; null if it can't be used now.
+// Public, or an optimized build leaves it out, as for the next two.
+@_cdecl("aether_keys_folder")
+public func keysFolder() -> UnsafeMutablePointer<CChar>? {
+  (try? KeyFile.folder()).flatMap { strdup($0.path) }
+}
+
 /// From now on, call `come` and `leave` as the app comes and goes; `come` at once
 /// if it's here. `leave` gets how many seconds there are for the sync being taken
-/// in, and what to call `aether_keys_left` with once the file is let go. Only the
-/// first call does anything.
-// Public, or an optimized build leaves it out.
+/// in, and what to call `aether_keys_left` with once the file is let go. With 0,
+/// it's wanted at once, maybe of a file that's still being let go. Only the first
+/// call of this does anything.
 @_cdecl("aether_keys_watch")
 public func watchKeys(
   come: @escaping @convention(c) () -> Void, leave: @escaping @convention(c) (Double, Int) -> Void
@@ -176,7 +232,9 @@ public func watchKeys(
   DispatchQueue.main.async { Presence.shared.watch(come: come, leave: leave) }
 }
 
+/// From any thread.
 @_cdecl("aether_keys_left")
 public func keysLeft(_ task: Int) {
+  Closing.done(task)
   DispatchQueue.main.async { Presence.shared.release(task) }
 }

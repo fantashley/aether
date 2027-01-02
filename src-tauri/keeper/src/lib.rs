@@ -221,6 +221,18 @@ impl Keeper {
     /// Start a new engine, and refuse the last one from now on. Waits for the
     /// foreground, then up to `wait` for another process to let go.
     pub async fn begin(&self, keys: Keys, wait: Duration) -> Result<u32> {
+        let key = keys.key.clone();
+        self.begin_with(keys, wait, |_| async { Ok(key) }).await
+    }
+
+    /// `begin`, with the file's key from `key`, which is told whether there's a file.
+    /// It's asked with the lock, and never for a session that was deleted.
+    async fn begin_with<F: Future<Output = Result<Key>> + Send + 'static>(
+        &self,
+        keys: Keys,
+        wait: Duration,
+        key: impl FnOnce(bool) -> F + Send + 'static,
+    ) -> Result<u32> {
         let dir = folder(&self.0.dir, &keys.session)?;
         let gone = gone(&self.0.dir, &keys.session);
         // Numbered as they're asked for: a reloaded page's may be let in first.
@@ -244,7 +256,12 @@ impl Keeper {
                 syncing: false,
             });
             sweep(&k.0.dir);
-            let begun = engine.open(&dir, engine.keys.may_create).await;
+            let begun = async {
+                let has_file = dir.join(FILE).try_exists().map_err(broken)?;
+                engine.keys.key = key(has_file).await?;
+                engine.open(&dir, engine.keys.may_create).await
+            }
+            .await;
             if begun.is_err() {
                 s.refuse("its keys couldn't be opened");
                 s.let_go().await;
@@ -354,6 +371,16 @@ impl Keeper {
     /// cut short goes the next time. After an error they may still be there, for
     /// another process too: ask again. No process makes keys under that name again.
     pub async fn delete(&self, session: String, wait: Duration) -> Result<()> {
+        self.delete_and(session, wait, || async { Ok(()) }).await
+    }
+
+    /// `delete`, and then `also`, with the lock. Not if the file couldn't be deleted.
+    async fn delete_and<F: Future<Output = Result<()>> + Send + 'static>(
+        &self,
+        session: String,
+        wait: Duration,
+        also: impl FnOnce() -> F + Send + 'static,
+    ) -> Result<()> {
         let dir = folder(&self.0.dir, &session)?;
         let mut s = self.admit(false, Some(wait), |_| Ok(())).await?;
         let k = self.clone();
@@ -363,12 +390,15 @@ impl Keeper {
                 s.close().await;
             }
             sweep(&k.0.dir);
-            let deleted = bury(&dir, &gone(&k.0.dir, &session));
+            let deleted = match bury(&dir, &gone(&k.0.dir, &session)) {
+                Ok(()) => also().await,
+                Err(e) => Err(broken(e)),
+            };
             if s.engine.as_ref().is_none_or(|e| e.db.is_none()) {
                 s.let_go().await;
             }
             k.tell();
-            deleted.map_err(broken)
+            deleted
         })
         .await
     }
