@@ -1,0 +1,111 @@
+name: Crypto package
+
+# Builds and tests the crypto package for the iPhone app, and publishes it from
+# main: see src-tauri/crypto-bridge/README.md.
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - src-tauri/crypto-bridge/**
+      - "!src-tauri/crypto-bridge/README.md"
+      - .github/workflows/crypto-wasm.yml
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crypto-wasm-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    working-directory: src-tauri/crypto-bridge
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      tag: ${{ steps.source.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - name: Read what to build
+        id: source
+        run: |
+          tag=$(node -p 'const s = require("./source.json"); `crypto-wasm-${s.upstream.version}-aether.${s.revision}`')
+          # Fails on an error, rather than taking it for a missing tag.
+          taken=$(git ls-remote origin "refs/tags/$tag")
+          if [ -n "$taken" ]; then
+            echo "::error file=src-tauri/crypto-bridge/source.json::$tag is already published: raise the revision"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Install the tools
+        run: |
+          rust=$(node -p 'require("./source.json").rust')
+          rustup toolchain install "$rust" --profile minimal --target wasm32-unknown-unknown
+          rustup default "$rust"
+          npm install --global --ignore-scripts pnpm@12.18.0
+      - name: Build the package
+        run: ./build.sh
+      - name: Test the package
+        run: |
+          cargo build --locked -p suite --example serve
+          node --test test.mjs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package
+          path: src-tauri/crypto-bridge/out/*.tgz
+          if-no-files-found: error
+
+  storage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run the SDK's storage tests across the bridge
+        run: |
+          rust=$(node -p 'require("./source.json").rust')
+          rustup toolchain install "$rust" --profile minimal
+          rustup default "$rust"
+          # Two of them share a file name.
+          cargo test --locked -p suite -- --test-threads=1
+
+  publish:
+    # Apart from the build, so that nothing it runs can publish.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [package, storage]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      attestations: write
+      contents: write
+      id-token: write
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+          path: out
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: out/*.tgz
+      - name: Publish it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.package.outputs.tag }}
+        run: |
+          # Make the tag first, which fails if there's one by now: a release would take that one as it is.
+          # This commit's own is from an earlier attempt.
+          at=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" "refs/tags/$TAG" | cut -f1)
+          [ "$at" = "$GITHUB_SHA" ] || gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA"
+          gh release create "$TAG" out/*.tgz --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false \
+            --title "Crypto package ${TAG#crypto-wasm-}" \
+            --notes "matrix-sdk-crypto-wasm, patched for Aether's iPhone app. Not a version of Aether: see src-tauri/crypto-bridge/README.md."

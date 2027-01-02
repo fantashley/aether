@@ -1,0 +1,7 @@
+# Aether's crypto engine with its keys in the app's own file: see README.md.
+# A workspace of its own: what's built here goes into the crypto package, and
+# only `wire` into the app too.
+[workspace]
+members = ["wire", "suite"]
+exclude = ["upstream"]
+resolver = "3"

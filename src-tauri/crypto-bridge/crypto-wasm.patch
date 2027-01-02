@@ -1,0 +1,107 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 7014e24..587ff94 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -391,6 +391,21 @@ dependencies = [
+  "rand_core 0.10.1",
+ ]
+ 
++[[package]]
++name = "crypto-wire"
++version = "0.0.0"
++dependencies = [
++ "async-trait",
++ "matrix-sdk-common",
++ "matrix-sdk-crypto",
++ "ruma",
++ "serde",
++ "serde_json",
++ "thiserror",
++ "tokio",
++ "zeroize",
++]
++
+ [[package]]
+ name = "ctr"
+ version = "0.10.1"
+@@ -1451,7 +1466,9 @@ dependencies = [
+ name = "matrix-sdk-crypto-wasm"
+ version = "0.0.0"
+ dependencies = [
++ "async-trait",
+  "console_error_panic_hook",
++ "crypto-wire",
+  "futures-util",
+  "http",
+  "js-sys",
+diff --git a/Cargo.toml b/Cargo.toml
+index f70a2bb..1fb6602 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -67,6 +67,8 @@ matrix-sdk-common = { features = ["js",  "experimental-encrypted-state-events"]
+ matrix-sdk-indexeddb = { default-features = false, features = ["e2e-encryption"] , version = "0.21.0"}
+ matrix-sdk-qrcode = { optional = true , version = "0.21.0" }
+ rustls-pki-types = { version = "1.15.1", optional = true, default-features = false, features = ["alloc", "web"] }
++async-trait = "0.1"
++crypto-wire = { path = "../wire" }
+ serde = "1.0.230"
+ serde_json = "1.0.157"
+ serde-wasm-bindgen = "0.6.5"
+diff --git a/src/store.rs b/src/store.rs
+index 2300982..d0e0e83 100644
+--- a/src/store.rs
++++ b/src/store.rs
+@@ -8,7 +8,7 @@ use matrix_sdk_crypto::{
+     types::BackupSecrets,
+ };
+ use tracing::{dispatcher, instrument::WithSubscriber};
+-use wasm_bindgen::prelude::*;
++use wasm_bindgen::{prelude::*, JsCast};
+ use zeroize::{Zeroize, Zeroizing};
+ 
+ use crate::{
+@@ -149,6 +149,44 @@ impl StoreHandle {
+     }
+ }
+ 
++/// Sends the engine's storage calls to a function in the page.
++struct JsTransport(js_sys::Function);
++impl std::fmt::Debug for JsTransport {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.write_str("JsTransport")
++    }
++}
++#[async_trait::async_trait(?Send)]
++impl crypto_wire::Transport for JsTransport {
++    async fn call(&self, req: Vec<u8>) -> Result<Vec<u8>, String> {
++        let text = |e: JsValue| format!("{e:?}");
++        let arg = js_sys::Uint8Array::from(req.as_slice());
++        // Checked, not assumed: what throws in a binding that isn't declared to
++        // is no `Err`, and would skip `failed`.
++        let p = Promise::resolve(&self.0.call1(&JsValue::NULL, &arg).map_err(text)?);
++        let r = wasm_bindgen_futures::JsFuture::from(p).await.map_err(text)?;
++        let r: js_sys::Uint8Array = r.dyn_into().map_err(|_| "the answer isn't a Uint8Array")?;
++        // A detached one has no length either, and can't be copied from.
++        if r.length() == 0 {
++            return Err("the answer is empty".into());
++        }
++        Ok(r.to_vec())
++    }
++    fn failed(&self) {
++        let _ = self.0.call0(&JsValue::NULL);
++    }
++}
++
++#[wasm_bindgen]
++impl StoreHandle {
++    /// Open a store kept outside the page: `call` takes one request's bytes
++    /// and resolves to its answer's. Called with nothing, a storage call failed.
++    #[wasm_bindgen(js_name = "openBridged")]
++    pub fn open_bridged(call: js_sys::Function) -> StoreHandle {
++        StoreHandle { store: crypto_wire::BridgeStore::new(JsTransport(call)).into_crypto_store() }
++    }
++}
++
+ impl IntoCryptoStore for StoreHandle {
+     fn into_crypto_store(self) -> Arc<DynCryptoStore> {
+         self.store.clone()

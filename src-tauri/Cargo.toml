@@ -7,6 +7,8 @@ rust-version = "1.100"
 
 [workspace]
 members = ["plugins/aether"]
+# A workspace of its own, as most of it is for the crypto package, not the app.
+exclude = ["crypto-bridge"]
 
 [lib]
 # Mobile builds load the app as a library; the suffix avoids a clash with the binary on Windows.
