@@ -1,9 +1,10 @@
 //! Where the key of each session's file is kept, and when there may be a new one.
 use std::time::Duration;
 
+use tokio::time::timeout;
 use zeroize::Zeroizing;
 
-use crate::{Keeper, Keys, Refused, Result};
+use crate::{Keeper, Keys, Number, Refused, Result};
 
 pub type Key = Zeroizing<[u8; 32]>;
 
@@ -26,10 +27,27 @@ pub struct Owner {
     pub may_create: bool,
 }
 
+/// How long the Keychain may take. The lock is held meanwhile, and the app may be
+/// leaving. What it still does after that does no harm: a key that it made is
+/// found the next time, and one is only forgotten once its file is gone.
+const LONGEST: Duration = Duration::from_secs(3);
+
+async fn soon<T>(asked: impl Future<Output = Result<T, String>>) -> Result<T> {
+    let answer = timeout(LONGEST, asked).await;
+    let answer = answer.unwrap_or_else(|_| Err("the Keychain didn't answer".to_owned()));
+    answer.map_err(Refused::Later)
+}
+
 impl Keeper {
     /// `begin`, with the key from the Keychain. A new key is only made where a new
     /// file may be, and there's none: it couldn't open one that's there.
-    pub async fn open(&self, chain: impl Keychain, owner: Owner, wait: Duration) -> Result<u32> {
+    pub async fn open(
+        &self,
+        number: Number,
+        chain: impl Keychain,
+        owner: Owner,
+        wait: Duration,
+    ) -> Result<u32> {
         let Owner {
             session,
             user_id,
@@ -44,16 +62,14 @@ impl Keeper {
             may_create,
         };
         let key = move |has_file| async move {
-            match chain.find(&session).await.map_err(Refused::Later)? {
+            match soon(chain.find(&session)).await? {
                 Some(key) => Ok(key),
                 // Kept before there's a file, which would be lost without it.
-                None if may_create && !has_file => {
-                    chain.make(&session).await.map_err(Refused::Later)
-                }
+                None if may_create && !has_file => soon(chain.make(&session)).await,
                 None => Err(Refused::Missing),
             }
         };
-        self.begin_with(keys, wait, key).await
+        self.begin_with(number, keys, wait, key).await
     }
 
     /// Delete a session's file, and then its key. After an error, ask again.
@@ -64,7 +80,7 @@ impl Keeper {
         wait: Duration,
     ) -> Result<()> {
         let name = session.clone();
-        let forget = move || async move { chain.forget(&name).await.map_err(Refused::Later) };
+        let forget = move || async move { soon(chain.forget(&name)).await };
         self.delete_and(session, wait, forget).await
     }
 }

@@ -184,7 +184,19 @@ struct Shared {
     state: Arc<Mutex<State>>,
     /// Also told of every change of the state that someone may be waiting for.
     phase: watch::Sender<Phase>,
-    numbers: AtomicU32,
+}
+
+/// An engine's number, which goes up with each. Taken when it's asked for, as
+/// another may be let in first: of two, the one asked for later is kept.
+#[derive(Debug)]
+pub struct Number(u32);
+
+impl Number {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        static LAST: AtomicU32 = AtomicU32::new(0);
+        Self(LAST.fetch_add(1, Ordering::Relaxed) + 1)
+    }
 }
 
 /// Cheap to clone. What it's asked is carried out one at a time. Whoever stops
@@ -208,7 +220,6 @@ impl Keeper {
                 app: App::Away,
                 n: 0,
             }),
-            numbers: AtomicU32::new(0),
         }))
     }
 
@@ -222,21 +233,21 @@ impl Keeper {
     /// foreground, then up to `wait` for another process to let go.
     pub async fn begin(&self, keys: Keys, wait: Duration) -> Result<u32> {
         let key = keys.key.clone();
-        self.begin_with(keys, wait, |_| async { Ok(key) }).await
+        let key = |_| async { Ok(key) };
+        self.begin_with(Number::new(), keys, wait, key).await
     }
 
     /// `begin`, with the file's key from `key`, which is told whether there's a file.
     /// It's asked with the lock, and never for a session that was deleted.
     async fn begin_with<F: Future<Output = Result<Key>> + Send + 'static>(
         &self,
+        Number(number): Number,
         keys: Keys,
         wait: Duration,
         key: impl FnOnce(bool) -> F + Send + 'static,
     ) -> Result<u32> {
         let dir = folder(&self.0.dir, &keys.session)?;
         let gone = gone(&self.0.dir, &keys.session);
-        // Numbered as they're asked for: a reloaded page's may be let in first.
-        let number = self.0.numbers.fetch_add(1, Ordering::Relaxed) + 1;
         let allowed = |s: &State| match &s.engine {
             // Looked at with the lock too: another process may just have done it.
             _ if gone.try_exists().map_err(broken)? => Err(Refused::Missing),

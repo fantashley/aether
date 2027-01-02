@@ -100,8 +100,12 @@ private class Presence {
   private var come: (@convention(c) () -> Void)?
   private var leave: (@convention(c) (Double, Int) -> Void)?
   private var isHere = false
-  /// What iOS has agreed to wait for, and not yet been told is over.
-  private var held: Set<Int> = []
+  /// What iOS has agreed to wait for, and not yet been told is over. By a number of
+  /// our own, as iOS may use its own again, and word of one can come late.
+  private var held: [Int: UIBackgroundTaskIdentifier] = [:]
+  private var last = 0
+  /// Whether iOS refused, and is about to be asked again.
+  private var refused = false
   /// The one for this stay in the foreground. Rust is only told of it with one:
   /// until then, it takes no lock.
   private var current: Int?
@@ -138,11 +142,16 @@ private class Presence {
   private func take() {
     guard isHere, current == nil else { return }
     guard let task = hold() else {
-      DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.take() }
+      guard !refused else { return }
+      refused = true
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+        self.refused = false
+        self.take()
+      }
       return
     }
     // From an earlier stay that hadn't ended: this one covers it.
-    let before = held.subtracting([task])
+    let before = held.keys.filter { $0 != task }
     current = task
     come?()
     before.forEach(release)
@@ -158,19 +167,20 @@ private class Presence {
   }
 
   private func hold() -> Int? {
-    var task = UIBackgroundTaskIdentifier.invalid
-    task = UIApplication.shared.beginBackgroundTask(withName: "Close the message keys") {
-      self.expire(task.rawValue)
+    last += 1
+    let number = last
+    let task = UIApplication.shared.beginBackgroundTask(withName: "Close the message keys") {
+      self.expire(number)
     }
     guard task != .invalid else { return nil }
-    held.insert(task.rawValue)
-    return task.rawValue
+    held[number] = task
+    return number
   }
 
   /// iOS waits no longer, and would kill the app if it weren't told that it needn't.
   /// It can't suspend it before this returns, so have the file let go now.
   private func expire(_ task: Int) {
-    guard held.contains(task) else { return }
+    guard held[task] != nil else { return }
     if current == task { current = nil }
     let closed = Closing.expect(task)
     leave?(0, task)
@@ -182,8 +192,8 @@ private class Presence {
 
   func release(_ task: Int) {
     Closing.forget(task)
-    guard held.remove(task) != nil else { return }
-    UIApplication.shared.endBackgroundTask(UIBackgroundTaskIdentifier(rawValue: task))
+    guard let held = held.removeValue(forKey: task) else { return }
+    UIApplication.shared.endBackgroundTask(held)
   }
 }
 

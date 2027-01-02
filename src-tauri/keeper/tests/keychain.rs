@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use aether_keeper::{Keeper, Key, Keychain, Left, Owner, Refused};
+use aether_keeper::{Keeper, Key, Keychain, Left, Number, Owner, Refused};
 use tempfile::tempdir;
 use tokio::{
     sync::Semaphore,
@@ -96,15 +96,19 @@ fn later<T>(r: Result<T, Refused>) -> bool {
 async fn makes_a_key_once_and_before_the_file() {
     let dir = tempdir().unwrap();
     let (k, c) = (here(dir.path()), Chain::new(dir.path()));
-    k.open(c.clone(), owner(true), SOON).await.unwrap();
+    k.open(Number::new(), c.clone(), owner(true), SOON)
+        .await
+        .unwrap();
     assert!(k.has("one").unwrap());
     assert_eq!(k.leave(LONG).await, Left::Ready);
     // The same key opens it again: another would be refused.
     let k = here(dir.path());
-    k.open(c.clone(), owner(true), SOON).await.unwrap();
+    k.open(Number::new(), c.clone(), owner(true), SOON)
+        .await
+        .unwrap();
     assert_eq!(c.made(), [false]);
     *c.0.keys.lock().unwrap().get_mut("one").unwrap() = Key::new([9; 32]);
-    let opened = k.open(c, owner(true), SOON).await;
+    let opened = k.open(Number::new(), c, owner(true), SOON).await;
     assert!(matches!(opened, Err(Refused::Broken(_))), "{opened:?}");
 }
 
@@ -113,12 +117,21 @@ async fn makes_none_unasked_or_for_a_file_thats_there() {
     let dir = tempdir().unwrap();
     let (k, c) = (here(dir.path()), Chain::new(dir.path()));
     let missing = Err(Refused::Missing);
-    assert_eq!(k.open(c.clone(), owner(false), SOON).await, missing);
+    assert_eq!(
+        k.open(Number::new(), c.clone(), owner(false), SOON).await,
+        missing
+    );
     assert!(c.made().is_empty());
-    k.open(c.clone(), owner(true), SOON).await.unwrap();
+    k.open(Number::new(), c.clone(), owner(true), SOON)
+        .await
+        .unwrap();
     c.forget("one").await.unwrap();
     for may_create in [false, true] {
-        assert_eq!(k.open(c.clone(), owner(may_create), SOON).await, missing);
+        assert_eq!(
+            k.open(Number::new(), c.clone(), owner(may_create), SOON)
+                .await,
+            missing
+        );
     }
     assert!(!c.has("one") && k.has("one").unwrap());
     assert_eq!(c.made().len(), 1);
@@ -129,13 +142,18 @@ async fn takes_no_error_for_a_missing_key() {
     let dir = tempdir().unwrap();
     let (k, c) = (here(dir.path()), Chain::new(dir.path()));
     c.lock(true);
-    assert!(later(k.open(c.clone(), owner(true), SOON).await));
+    assert!(later(
+        k.open(Number::new(), c.clone(), owner(true), SOON).await
+    ));
     assert!(!k.has("one").unwrap());
     assert!(c.made().is_empty());
     // Nor does it keep others out.
     let other = here(dir.path());
     c.lock(false);
-    other.open(c, owner(true), SOON).await.unwrap();
+    other
+        .open(Number::new(), c, owner(true), SOON)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -144,12 +162,16 @@ async fn keeps_a_key_that_was_there_whatever_goes_wrong() {
     let (k, c) = (here(dir.path()), Chain::new(dir.path()));
     c.make("one").await.unwrap();
     // As if the app was closed before it made the file.
-    let opened = k.open(c.clone(), owner(false), SOON).await;
+    let opened = k.open(Number::new(), c.clone(), owner(false), SOON).await;
     assert_eq!(opened, Err(Refused::Missing));
     assert!(c.has("one"));
-    k.open(c.clone(), owner(true), SOON).await.unwrap();
+    k.open(Number::new(), c.clone(), owner(true), SOON)
+        .await
+        .unwrap();
     let other = here(dir.path());
-    let opened = other.open(c.clone(), owner(true), SOON).await;
+    let opened = other
+        .open(Number::new(), c.clone(), owner(true), SOON)
+        .await;
     assert_eq!(opened, Err(Refused::Busy));
     assert!(c.has("one"));
 }
@@ -158,7 +180,9 @@ async fn keeps_a_key_that_was_there_whatever_goes_wrong() {
 async fn deletes_the_file_and_then_its_key() {
     let dir = tempdir().unwrap();
     let (k, c) = (here(dir.path()), Chain::new(dir.path()));
-    k.open(c.clone(), owner(true), SOON).await.unwrap();
+    k.open(Number::new(), c.clone(), owner(true), SOON)
+        .await
+        .unwrap();
     // While another has the file, neither goes.
     let other = here(dir.path());
     let removed = other.remove(c.clone(), "one".into(), SOON).await;
@@ -180,7 +204,9 @@ async fn keeps_the_key_of_a_file_it_couldnt_delete() {
     use std::{fs::Permissions, os::unix::fs::PermissionsExt};
     let dir = tempdir().unwrap();
     let (k, c) = (here(dir.path()), Chain::new(dir.path()));
-    k.open(c.clone(), owner(true), SOON).await.unwrap();
+    k.open(Number::new(), c.clone(), owner(true), SOON)
+        .await
+        .unwrap();
     let allow = |mode| std::fs::set_permissions(dir.path(), Permissions::from_mode(mode)).unwrap();
     allow(0o500);
     let removed = k.remove(c.clone(), "one".into(), SOON).await;
@@ -193,16 +219,18 @@ async fn keeps_the_key_of_a_file_it_couldnt_delete() {
 async fn asks_for_no_key_of_a_deleted_session() {
     let dir = tempdir().unwrap();
     let (k, c) = (here(dir.path()), Chain::new(dir.path()));
-    k.open(c.clone(), owner(true), SOON).await.unwrap();
+    k.open(Number::new(), c.clone(), owner(true), SOON)
+        .await
+        .unwrap();
     // As if the app was closed halfway through deleting it.
     k.leave(LONG).await;
     std::fs::rename(dir.path().join("one"), dir.path().join("gone-one")).unwrap();
     k.come();
-    let opened = k.open(c.clone(), owner(true), SOON).await;
+    let opened = k.open(Number::new(), c.clone(), owner(true), SOON).await;
     assert_eq!(opened, Err(Refused::Missing));
     assert!(c.has("one"));
     k.remove(c.clone(), "one".into(), SOON).await.unwrap();
-    let opened = k.open(c.clone(), owner(true), SOON).await;
+    let opened = k.open(Number::new(), c.clone(), owner(true), SOON).await;
     assert_eq!(opened, Err(Refused::Missing));
     assert!(!c.has("one"));
     assert_eq!(c.made().len(), 1);
@@ -214,9 +242,9 @@ async fn opens_and_deletes_one_at_a_time_in_the_order_asked() {
     let (k, c) = (here(dir.path()), Chain::new(dir.path()));
     c.0.finds.forget_permits(1000);
     // The first waits for the Keychain.
-    let mut first = Box::pin(k.open(c.clone(), owner(true), LONG));
+    let mut first = Box::pin(k.open(Number::new(), c.clone(), owner(true), LONG));
     assert!(timeout(SOON, &mut first).await.is_err());
-    let mut second = Box::pin(k.open(c.clone(), owner(true), LONG));
+    let mut second = Box::pin(k.open(Number::new(), c.clone(), owner(true), LONG));
     assert!(timeout(SOON, &mut second).await.is_err());
     let mut removed = Box::pin(k.remove(c.clone(), "one".into(), LONG));
     assert!(timeout(SOON, &mut removed).await.is_err());
@@ -231,12 +259,39 @@ async fn opens_and_deletes_one_at_a_time_in_the_order_asked() {
         session: "two".into(),
         ..owner(true)
     };
-    let mut opened = Box::pin(k.open(c.clone(), two, LONG));
+    let mut opened = Box::pin(k.open(Number::new(), c.clone(), two, LONG));
     assert!(timeout(SOON, &mut opened).await.is_err());
     let other = here(dir.path());
     let removed = other.remove(c.clone(), "two".into(), SOON).await;
     assert_eq!(removed, Err(Refused::Busy));
     c.0.finds.add_permits(1);
     sleep(SOON).await;
+    opened.await.unwrap();
+}
+
+#[tokio::test]
+async fn an_earlier_request_doesnt_replace_a_later_one() {
+    let dir = tempdir().unwrap();
+    let (k, c) = (here(dir.path()), Chain::new(dir.path()));
+    // Held up before it got as far as the keeper.
+    let earlier = Number::new();
+    let later = k.open(Number::new(), c.clone(), owner(true), SOON);
+    let later = later.await.unwrap();
+    let opened = k.open(earlier, c, owner(true), SOON).await;
+    assert!(matches!(opened, Err(Refused::Stale(_))), "{opened:?}");
+    k.sync_begins(later).await.unwrap();
+}
+
+#[tokio::test]
+async fn waits_for_no_keychain_that_doesnt_answer() {
+    let dir = tempdir().unwrap();
+    let (k, c) = (here(dir.path()), Chain::new(dir.path()));
+    c.0.finds.forget_permits(1000);
+    let opened = k.open(Number::new(), c.clone(), owner(true), SOON);
+    assert!(later(timeout(LONG, opened).await.expect("an answer")));
+    // And lets go.
+    c.0.finds.add_permits(1);
+    let other = here(dir.path());
+    let opened = other.open(Number::new(), c, owner(true), SOON);
     opened.await.unwrap();
 }

@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use aether_keeper::{Keeper, Key, Keychain, Left, Owner, Refused};
+use aether_keeper::{Keeper, Key, Keychain, Left, Number, Owner, Refused};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use tauri::{AppHandle, Manager, Runtime};
 use zeroize::Zeroizing;
@@ -101,8 +101,7 @@ impl<R: Runtime> Keychain for Chain<R> {
     }
 }
 
-/// The keeper, in its folder. At once, so that nobody overtakes whoever was first
-/// to need it.
+/// The keeper, in its folder.
 pub fn keeper() -> Result<&'static Keeper, Refused> {
     if let Some(keeper) = KEEPER.get() {
         return Ok(keeper);
@@ -125,13 +124,14 @@ pub fn keeper() -> Result<&'static Keeper, Refused> {
     Ok(keeper)
 }
 
-/// See `Keeper::open`.
-pub async fn open<R: Runtime>(
+/// See `Keeper::open`. Numbered when it's called, before anything can hold it up.
+pub fn open<R: Runtime>(
     app: AppHandle<R>,
     owner: Owner,
     wait: Duration,
-) -> Result<u32, Refused> {
-    keeper()?.open(Chain(app), owner, wait).await
+) -> impl Future<Output = Result<u32, Refused>> + Send {
+    let number = Number::new();
+    async move { keeper()?.open(number, Chain(app), owner, wait).await }
 }
 
 /// See `Keeper::remove`.
