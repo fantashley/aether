@@ -18,7 +18,9 @@
 use std::{
     collections::HashSet,
     fs::{File, TryLockError},
+    hash::{BuildHasher, RandomState},
     io::{Read, Seek, Write},
+    ops::{Deref, DerefMut},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -30,7 +32,7 @@ use std::{
 use matrix_sdk_crypto::store::CryptoStore;
 use matrix_sdk_sqlite::SqliteCryptoStore;
 use tokio::{
-    runtime::Runtime,
+    runtime::{Handle, Runtime},
     sync::{Mutex, OwnedMutexGuard, watch},
     time::{Instant, sleep, timeout_at},
 };
@@ -132,15 +134,44 @@ struct State {
     deleted: HashSet<String>,
 }
 
+/// The state, while it's locked. If what was being done to it panics, the engine
+/// is refused and the file let go before anyone else gets to see it.
+struct Held(OwnedMutexGuard<State>);
+
+impl Deref for Held {
+    type Target = State;
+    fn deref(&self) -> &State {
+        &self.0
+    }
+}
+impl DerefMut for Held {
+    fn deref_mut(&mut self) -> &mut State {
+        &mut self.0
+    }
+}
+impl Drop for Held {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.refuse("the keeper panicked");
+            if let Some(e) = &mut self.engine {
+                e.db = None;
+            }
+            self.lock = None;
+        }
+    }
+}
+
 struct Shared {
     dir: PathBuf,
+    /// Where it was made, so that it can be told things from any thread.
+    runtime: Handle,
     state: Arc<Mutex<State>>,
     /// Also told of every change of the state that someone may be waiting for.
     phase: watch::Sender<Phase>,
     numbers: AtomicU32,
 }
 
-/// Used within a Tokio runtime. Cheap to clone. What it's asked is carried out one at a time. Whoever stops
+/// Made within a Tokio runtime. Cheap to clone. What it's asked is carried out one at a time. Whoever stops
 /// waiting before its turn is forgotten; after that, it's carried out to its end.
 #[derive(Clone)]
 pub struct Keeper(Arc<Shared>);
@@ -150,6 +181,7 @@ impl Keeper {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         Self(Arc::new(Shared {
             dir: dir.into(),
+            runtime: Handle::current(),
             state: Arc::new(Mutex::new(State {
                 engine: None,
                 lock: None,
@@ -246,7 +278,7 @@ impl Keeper {
 
     /// It has, and has saved how far it got.
     pub async fn sync_ends(&self, engine: u32) {
-        let mut s = self.0.state.lock().await;
+        let mut s = self.state().await;
         if let Some(e) = s.engine.as_mut().filter(|e| e.number == engine) {
             e.syncing = false;
             self.tell();
@@ -264,7 +296,7 @@ impl Keeper {
         let left = self.to_its_end(async move {
             loop {
                 let mut changed = k.0.phase.subscribe();
-                let mut s = k.0.state.lock().await;
+                let mut s = k.state().await;
                 if k.phase().n != n {
                     return Ok(Left::Overtaken);
                 }
@@ -337,11 +369,11 @@ impl Keeper {
         leaving: bool,
         wait: Option<Duration>,
         allowed: impl Fn(&State) -> Result<()>,
-    ) -> Result<OwnedMutexGuard<State>> {
+    ) -> Result<Held> {
         let mut deadline = None;
         loop {
             let mut changed = self.0.phase.subscribe();
-            let mut s = self.0.state.clone().lock_owned().await;
+            let mut s = self.state().await;
             allowed(&s)?;
             let now = match self.phase().app {
                 App::Here => true,
@@ -396,22 +428,17 @@ impl Keeper {
         s.engine.as_ref().and_then(|e| e.db.as_ref()).ok_or(NONE)
     }
 
+    async fn state(&self) -> Held {
+        Held(self.0.state.clone().lock_owned().await)
+    }
+
     /// Also if whoever asked stops waiting: the rest of it would come after the
-    /// state was unlocked, and maybe after the file was let go. If it panics,
-    /// the engine is refused.
+    /// state was unlocked, and maybe after the file was let go.
     fn to_its_end<T: Send + 'static, F: Future<Output = Result<T>> + Send + 'static>(
         &self,
         f: F,
     ) -> impl Future<Output = Result<T>> + Send + use<T, F> {
-        let k = self.clone();
-        let task = tokio::spawn(async move {
-            let done = tokio::spawn(f).await;
-            if done.is_err() {
-                k.0.state.lock().await.refuse("the keeper panicked");
-                k.tell();
-            }
-            done.map_err(broken)?
-        });
+        let task = self.0.runtime.spawn(f);
         async { task.await.map_err(broken)? }
     }
 
@@ -483,13 +510,17 @@ impl State {
         }
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).map_err(broken)?;
-        let before = match bytes.is_empty() {
-            true => 0,
-            false => u64::from_le_bytes(bytes.try_into().map_err(|_| broken("no turn"))?),
+        let before = match bytes.try_into().map(u64::from_le_bytes) {
+            Ok(before) if before < u64::MAX => before,
+            Err(bytes) if bytes.is_empty() => 0,
+            // Damaged. A turn that no process remembers refuses every engine
+            // from before, and lets new ones begin.
+            _ => RandomState::new().hash_one(0) >> 1,
         };
-        let turn = before.checked_add(1).ok_or_else(|| broken("no turn"))?;
+        let turn = before + 1;
         file.rewind().map_err(broken)?;
         file.write_all(&turn.to_le_bytes()).map_err(broken)?;
+        file.set_len(8).map_err(broken)?;
         Ok(Some((file, before)))
     }
 
@@ -628,8 +659,8 @@ fn sweep(dir: &Path) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn numbers_each_coming_and_leaving() {
+    #[tokio::test]
+    async fn numbers_each_coming_and_leaving() {
         let k = Keeper::new("unused");
         let many = || (0..50_000).map(|_| k.enter(App::Here)).collect::<Vec<_>>();
         let all: HashSet<u64> = std::thread::scope(|s| {
@@ -652,12 +683,21 @@ mod tests {
             may_create: true,
         };
         let n = k.begin(keys, Duration::ZERO).await.unwrap();
-        let s = k.0.state.clone().lock_owned().await;
+        let s = k.state().await;
+        // In line before it panics.
+        let mut next = Box::pin(k.sync_begins(n));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut next)
+                .await
+                .is_err()
+        );
         let panics = k.to_its_end::<(), _>(async move {
             let _s = s;
             panic!("on purpose");
         });
         assert!(panics.await.is_err());
+        assert!(matches!(next.await, Err(Refused::Stale(_))));
+        assert!(k.state().await.lock.is_none());
         assert!(matches!(k.sync_begins(n).await, Err(Refused::Stale(_))));
     }
 }

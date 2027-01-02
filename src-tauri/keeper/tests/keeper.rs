@@ -410,12 +410,41 @@ async fn refuses_all_who_wait_if_the_lock_cant_be_taken() {
     k.leave(LONG).await;
     let mut sync = Box::pin(k.sync_begins(n));
     assert!(waits(&mut sync).await);
-    std::fs::write(dir.path().join("owner.lock"), "not a turn").unwrap();
+    let lock = dir.path().join("owner.lock");
+    std::fs::remove_file(&lock).unwrap();
+    std::fs::create_dir(lock).unwrap();
     k.come();
     let refused = timeout(LONG, e.get_custom_value("k")).await;
     assert!(refused.expect("an answer").is_err());
     assert!(timeout(LONG, sync).await.expect("an answer").is_err());
     assert!(stale(e.get_custom_value("k").await));
+}
+
+#[tokio::test]
+async fn begins_again_after_the_turn_was_damaged() {
+    for damaged in [&b"not a turn"[..], &[255; 8], b"no"] {
+        let (dir, k, _, e) = app().await;
+        k.leave(LONG).await;
+        std::fs::write(dir.path().join("owner.lock"), damaged).unwrap();
+        k.come();
+        assert!(stale(e.get_custom_value("k").await));
+        let e = engine(&k, k.begin(keys(false), SOON).await.unwrap());
+        k.leave(LONG).await;
+        k.come();
+        identity(&e).await;
+    }
+}
+
+#[test]
+fn can_be_told_to_leave_from_any_thread() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (dir, k, _, _) = runtime.block_on(app());
+    // Not one of the runtime's.
+    drop(k.leave(LONG));
+    runtime.block_on(async {
+        let extension = here(dir.path()).await;
+        extension.begin(keys(false), LONG).await.unwrap();
+    });
 }
 
 #[tokio::test]
