@@ -175,21 +175,50 @@ export const keysElsewhere = (sessionId: string) => localStorage.getItem(BLOCKED
 const KEYS_ELSEWHERE =
   "This device's encryption keys aren't in this browser (it was signed in by another app, or its data was cleared). Sign out and in again to use encryption here.";
 
-export function markStoreOpened(sessionId: string) {
-  localStorage.setItem(STORE_MARK + sessionId, "1");
+/**
+ * Make sure that encryption running here can be noted, before it runs: once
+ * it has, and its keys are published, a later start must be able to tell
+ * (session.ts startCrypto). Throws if nothing can be written.
+ */
+export async function prepareStoreMark(sessionId: string) {
+  // As long as the mark itself, so that one fits in its place.
+  if (!(await encryptionHasRun(sessionId))) localStorage.setItem(STORE_MARK + sessionId, "0");
 }
 
-async function hasLocalStore(sessionId: string): Promise<boolean> {
-  if (typeof indexedDB !== "undefined" && typeof indexedDB.databases === "function") {
-    try {
-      const names = new Set((await indexedDB.databases()).map((d) => d.name));
-      return cryptoDatabases(sessionId).every((n) => names.has(n));
-    } catch {
-      // Fall back to the marker.
-    }
+/** Note that encryption has run here. Throws if a later start couldn't tell. */
+export async function markStoreOpened(sessionId: string) {
+  if (localStorage.getItem(STORE_MARK + sessionId) === "1") return;
+  try {
+    localStorage.setItem(STORE_MARK + sessionId, "1");
+  } catch (err) {
+    if (!(await encryptionHasRun(sessionId))) throw err;
   }
-  return localStorage.getItem(STORE_MARK + sessionId) === "1";
 }
+
+/**
+ * Whether encryption has ever run for this session here. Until it has, its
+ * device has published no keys, so nobody can have sent it any. Told by the
+ * mark; with none at all, by the databases: a start that only got as far as
+ * making them leaves its "0" (prepareStoreMark), so these had it running
+ * without being able to note it.
+ */
+export async function encryptionHasRun(sessionId: string): Promise<boolean> {
+  const mark = localStorage.getItem(STORE_MARK + sessionId);
+  return mark === null ? (await storeListed(sessionId)) === true : mark === "1";
+}
+
+/** Whether the session's databases are here, or null where the browser can't say. */
+async function storeListed(sessionId: string): Promise<boolean | null> {
+  if (typeof indexedDB === "undefined" || typeof indexedDB.databases !== "function") return null;
+  try {
+    const names = new Set((await indexedDB.databases()).map((d) => d.name));
+    return cryptoDatabases(sessionId).every((n) => names.has(n));
+  } catch {
+    return null;
+  }
+}
+
+const hasLocalStore = async (sessionId: string) => (await storeListed(sessionId)) ?? localStorage.getItem(STORE_MARK + sessionId) === "1";
 
 /**
  * Why crypto mustn't start for this device, or null if it may. With no

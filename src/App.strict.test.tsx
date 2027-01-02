@@ -10,8 +10,10 @@ import { installNamedLocks } from "./test/locks";
 const started = vi.hoisted(() => ({ count: 0 }));
 vi.mock("./matrix/session", async () => {
   class StartStopped extends Error {}
+  class EncryptionNotStarted extends Error {}
   return {
     StartStopped,
+    EncryptionNotStarted,
     loadSession: () => JSON.parse(localStorage.getItem("aether.session") ?? "null"),
     startClient: vi.fn(() => {
       started.count++;

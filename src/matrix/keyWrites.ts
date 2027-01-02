@@ -25,8 +25,11 @@ export class KeysClosed extends Error {
 // The SDK keeps the library to itself (as in keyCounts).
 const machineOf = (client: MatrixClient) => (client.getCrypto?.() as unknown as { olmMachine?: Record<string, Writer | undefined> } | undefined)?.olmMachine;
 
+/** Told how a sync's keys fared: null once they're saved, or why they weren't. Called before the SDK hears of it. */
+export type OnSyncKeys = (err: Error | null) => void;
+
 /** From here on, this client's writes of message keys take turns. Call it once encryption has started, before syncing. */
-export function takeTurns(client: MatrixClient): void {
+export function takeTurns(client: MatrixClient, onSyncKeys?: OnSyncKeys): void {
   const machine = machineOf(client);
   if (!machine || turns.has(machine)) return;
   const t: Turns = { last: Promise.resolve(), stopped: false };
@@ -35,9 +38,19 @@ export function takeTurns(client: MatrixClient): void {
     const write = machine[name];
     if (typeof write !== "function") continue;
     machine[name] = (...args) => {
-      const mine = t.last.then(() => {
+      const mine = t.last.then(async () => {
         if (t.stopped) throw new KeysClosed();
-        return write.apply(machine, args);
+        if (!onSyncKeys || !name.startsWith("receiveSyncChanges")) return write.apply(machine, args);
+        let done: unknown;
+        try {
+          done = await write.apply(machine, args);
+        } catch (err) {
+          // The library may throw anything, or before it returns a promise.
+          onSyncKeys(err instanceof Error ? err : new Error(String(err)));
+          throw err;
+        }
+        onSyncKeys(null);
+        return done;
       });
       t.last = mine.catch(() => {});
       return mine;

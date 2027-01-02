@@ -107,6 +107,21 @@ describe("signOut", () => {
   });
 });
 
+describe("signOut with no client, as when encryption couldn't start", () => {
+  it("still signs out at the server", async () => {
+    installLocks();
+    const session: Session = { id: "s1", baseUrl: "https://matrix.example.org", userId: "@alice:example.org", accessToken: "at-1", deviceId: "DEV" };
+    saveSession(session);
+    const fetch = vi.fn(async (..._: unknown[]) => new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } }));
+    vi.stubGlobal("fetch", fetch);
+    await signOut(null, session);
+    const [url, opts] = fetch.mock.calls.find(([u]) => String(u).endsWith("/logout"))! as [unknown, RequestInit];
+    expect(String(url)).toContain("https://matrix.example.org/");
+    expect(new Headers(opts.headers).get("Authorization")).toBe("Bearer at-1");
+    expect(readSession()).toBeNull();
+  });
+});
+
 describe("loginWithPassword", () => {
   it("doesn't follow a redirect with the password, and says why", async () => {
     const fetchFn = vi.fn(async (_url: unknown, _init?: RequestInit) => ({ type: "opaqueredirect", status: 0, ok: false }) as Response);

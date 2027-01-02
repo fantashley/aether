@@ -31,8 +31,10 @@ const h = vi.hoisted(() => ({
 
 vi.mock("./matrix/session", async () => {
   class StartStopped extends Error {}
+  class EncryptionNotStarted extends Error {}
   return {
     StartStopped,
+    EncryptionNotStarted,
     loadSession: () => JSON.parse(localStorage.getItem("aether.session") ?? "null"),
     startClient: vi.fn((_s: Session, loggedOut: () => void, _mode: unknown, _signal: unknown, again: (why: string) => boolean) => {
       log.push("start");
@@ -268,5 +270,28 @@ describe("admin access", () => {
     await signOutBy("shell sign out");
     expect(ended()).toBe(true);
     expect(log).not.toContain("signOut ends");
+  });
+});
+
+describe("App when message keys can't be kept", () => {
+  it("starts the client again each time it asks", async () => {
+    render(<App finishingSignIn={null} />);
+    await tick();
+    for (let n = 2; n <= 4; n++) {
+      await act(async () => void expect(h.again!("unsaved")).toBe(true));
+      await act(async () => h.start!.resolve(client));
+      await tick();
+      expect(log.filter((l) => l === "start")).toHaveLength(n);
+    }
+  });
+
+  it("says so, not that it couldn't connect, if encryption couldn't start and there's nothing to show", async () => {
+    render(<App finishingSignIn={null} />);
+    await tick();
+    const { EncryptionNotStarted } = await import("./matrix/session");
+    await act(async () => h.start!.reject(new EncryptionNotStarted("Encryption couldn't start: no database")));
+    expect(screen.getByText(/Encryption couldn't start.*no database/)).toBeTruthy();
+    expect(screen.queryByText(/Couldn't connect/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
   });
 });

@@ -16,6 +16,8 @@ import { NotificationsPanel } from "./NotificationsPanel";
 import { ProfilePanel } from "./ProfilePanel";
 import { SecurityBanner } from "./Security";
 import { ConnectionNotice } from "./ConnectionNotice";
+import { HeldNotice } from "./HeldNotice";
+import { useSyncsHeld } from "../matrix/syncHold";
 import { useLive, useOpened } from "../matrix/freshness";
 import { SidebarResizer, useSidebarWidth } from "./SidebarResizer";
 import { watchNotifications } from "../matrix/notify";
@@ -30,6 +32,7 @@ export function Shell({ onSignOut, oauth }: { onSignOut(): void; oauth?: { accou
   const sync = useSyncState(client);
   const opened = useOpened(client);
   const live = useLive(client);
+  const held = useSyncsHeld(client) !== null;
   const rooms = useRoomList(client);
   const { roomId, setRoomId, room, space, chooseSpace } = useSelection(client);
   // The drawer open over the app, if any.
@@ -90,6 +93,7 @@ export function Shell({ onSignOut, oauth }: { onSignOut(): void; oauth?: { accou
     <CallsProvider calls={call.calls}>
     <div className="frame">
       {/* Above both panes, so it shows on narrow screens whichever pane is open. */}
+      <HeldNotice client={client} />
       <SecurityBanner client={client} />
       <CallStrip state={call} />
       <Tooltips />
@@ -111,7 +115,7 @@ export function Shell({ onSignOut, oauth }: { onSignOut(): void; oauth?: { accou
       />
       <SidebarResizer width={sidebarWidth} max={sidebarMax} onResize={setSidebarWidth} />
       <main className="stage" {...swipe.handlers} style={swipe.style} inert={call.shown}>
-        <ConnectionNotice sync={sync} live={live} />
+        {!held && <ConnectionNotice sync={sync} live={live} />}
         {room ? (
           <NavigateContext.Provider value={navigate}>
             <RoomView
